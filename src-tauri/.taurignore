@@ -1,0 +1,6 @@
+# Build output must not trigger another development build.
+/target/
+/resources/native/
+
+# Ignore temporary library folders left by older bundler runs.
+/resources/oris-native-*/

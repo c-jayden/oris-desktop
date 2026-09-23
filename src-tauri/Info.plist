@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>NSCameraUsageDescription</key>
+  <string>ORIS 通过短时、本机摄像头核验确认你是否在电脑前，照片不会保存或上传。</string>
+  <key>NSCameraUseContinuityCameraDeviceType</key><true/>
+  <key>LSUIElement</key><true/>
+</dict></plist>

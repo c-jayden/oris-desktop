@@ -1,0 +1,356 @@
+// Typed calls from React to Tauri. The real app state and queue stay in Rust.
+import { invoke, isTauri } from "@tauri-apps/api/core"
+import { listen } from "@tauri-apps/api/event"
+
+export type SourceKind = "webhook" | "mail" | "notification"
+export type JobAction =
+  | "play"
+  | "pause"
+  | "skip"
+  | "retry"
+  | "replay"
+  | "handled"
+  | "unhandled"
+  | "cancel"
+export type PresenceAction =
+  | "enroll"
+  | "enroll_add"
+  | "verify"
+  | "forget"
+  | "unlock_identity"
+  | "request_camera"
+  | "request_accessibility"
+  | "request_input_monitoring"
+  | "open_input_monitoring_settings"
+  | "open_camera_settings"
+  | "open_accessibility_settings"
+  | "open_full_disk_settings"
+export interface NotificationApp {
+  aliases?: string[]
+  bundle_id: string
+  name: string
+  icon?: string | null
+}
+export interface CameraDevice {
+  id: string
+  name: string
+  is_default: boolean
+}
+export interface CameraPreview {
+  session_id: string
+  device_id: string
+  device_name: string
+}
+export interface CameraFrame {
+  active: boolean
+  image: string | null
+  sequence: number
+  error: string | null
+}
+export interface FaceResult {
+  outcome: string
+  detail: string
+  enrolled: boolean
+  elapsed_ms: number
+  captured_frames: number
+  detected_frames: number
+  usable_frames: number
+  enhanced_frames: number
+  profile_count: number
+}
+
+export interface PermissionReport {
+  camera: string
+  accessibility: boolean
+  input_monitoring: boolean
+  full_disk_access: string
+  full_disk_detail: string
+}
+export interface Settings {
+  show_in_dock: boolean
+  salutation: string
+  speech: {
+    base_url: string
+    model: string
+    voice_id: string
+    speed: number
+    pitch: number
+    volume: number
+    pronunciation_dict: { tone: string[] }
+  }
+  summary: { base_url: string; model: string }
+  server: { enabled: boolean; host: string; port: number }
+  notifications_enabled: boolean
+  presence_enabled: boolean
+  paused: boolean
+  quiet: boolean
+  quiet_schedule_enabled: boolean
+  quiet_start: string
+  quiet_end: string
+  pause_during_meetings: boolean
+  retention_days: number
+  merge_window_seconds: number
+  idle_seconds: number
+  identity_ttl_seconds: number
+  away_poll_seconds: number
+  output_device: string
+  camera_device_id: string
+  onboarding_completed: boolean
+  autostart: boolean
+}
+export type SettingsPatch = Partial<
+  Omit<Settings, "speech" | "summary" | "server">
+> & {
+  speech?: Partial<Settings["speech"]>
+  summary?: Partial<Settings["summary"]>
+  server?: Partial<Settings["server"]>
+}
+export interface Source {
+  id: string
+  name: string
+  kind: SourceKind | "local"
+  enabled: boolean
+  sensitivity: string
+  summary_enabled: boolean
+  token_hint: string | null
+  config: Record<string, unknown>
+  created_at: number
+}
+export interface EventRecord {
+  id: string
+  source_id: string
+  source: string
+  title: string
+  body: string
+  conversation_id: string
+  priority: string
+  sensitivity: string
+  created_at: number
+  handled: boolean
+}
+export interface Job {
+  id: string
+  source_id: string
+  source_name: string
+  kind: string
+  title: string
+  text: string
+  original_text: string
+  event_ids: string[]
+  status: string
+  wait_reason: string | null
+  error: string | null
+  priority: string
+  sensitivity: string
+  created_at: number
+  updated_at: number
+  ready_at: number
+  expires_at: number | null
+  handled: boolean
+}
+export interface AutomationRule {
+  id: string
+  name: string
+  trigger: string
+  source_id: string | null
+  enabled: boolean
+  executable: string
+  args: string[]
+  timeout_seconds: number
+}
+export interface AutomationRun {
+  id: string
+  rule_id: string
+  rule_name: string
+  event: string
+  started_at: number
+  finished_at: number | null
+  success: boolean
+  output: string
+  error: string | null
+}
+export interface Presence {
+  state: string
+  identity_valid: boolean
+  identity_expires_at: number | null
+  last_verified_at: number | null
+  last_verification_ms?: number | null
+  reason: string
+  locked: boolean
+  idle_seconds: number
+  camera_permission: string
+  camera_busy: boolean
+  accessibility: boolean
+  input_monitoring: boolean
+  enrolled: boolean
+  identity_storage_error?: string | null
+  identity_samples?: number
+}
+export interface OutputDevice {
+  id: string
+  name: string
+  is_default: boolean
+}
+// One complete view of backend state used to render the app.
+export interface Snapshot {
+  onboarding?: {
+    voice_tested: boolean
+    mail_tested: Record<string, boolean>
+    sample_completed: boolean
+    sample_job_id: string | null
+  }
+  settings: Settings
+  secret_status: { minimax: boolean; summary: boolean }
+  secret_origins?: { minimax: string; summary: string }
+  presence: Presence
+  sources: Source[]
+  jobs: Job[]
+  events: EventRecord[]
+  automations: AutomationRule[]
+  automation_runs: AutomationRun[]
+  playback: {
+    job_id: string | null
+    status: string
+    elapsed_ms: number
+    duration_ms: number | null
+  }
+  diagnostics: {
+    api_running: boolean
+    api_error: string | null
+    notification_access: Record<string, unknown>
+    mail: Record<string, string>
+    env_loaded: boolean
+    env_path: string | null
+  }
+}
+export const desktopAvailable = () => isTauri()
+export const defaultSettings: Settings = {
+  show_in_dock: true,
+  salutation: "先生",
+  speech: {
+    base_url: "https://api.minimaxi.com/v1/t2a_v2",
+    model: "speech-2.8-hd",
+    voice_id: "Chinese (Mandarin)_Gentleman",
+    speed: 1.2,
+    pitch: -1,
+    volume: 1,
+    pronunciation_dict: { tone: ["ORIS/Oris"] },
+  },
+  summary: { base_url: "https://api.openai.com/v1", model: "" },
+  server: { enabled: true, host: "127.0.0.1", port: 17653 },
+  notifications_enabled: false,
+  presence_enabled: false,
+  paused: false,
+  quiet: false,
+  quiet_schedule_enabled: false,
+  quiet_start: "23:00",
+  quiet_end: "08:00",
+  pause_during_meetings: true,
+  retention_days: 7,
+  merge_window_seconds: 5,
+  idle_seconds: 120,
+  identity_ttl_seconds: 300,
+  away_poll_seconds: 60,
+  output_device: "default",
+  camera_device_id: "default",
+  onboarding_completed: false,
+  autostart: false,
+}
+// Empty preview data for a browser; it does not claim real device access.
+export const previewSnapshot: Snapshot = {
+  settings: defaultSettings,
+  secret_status: { minimax: false, summary: false },
+  secret_origins: { minimax: "missing", summary: "missing" },
+  presence: {
+    state: "unknown",
+    identity_valid: false,
+    identity_expires_at: null,
+    last_verified_at: null,
+    reason: "浏览器预览不连接本机服务",
+    locked: false,
+    idle_seconds: 0,
+    camera_permission: "unknown",
+    camera_busy: false,
+    accessibility: false,
+    input_monitoring: false,
+    enrolled: false,
+  },
+  sources: [],
+  jobs: [],
+  events: [],
+  automations: [],
+  automation_runs: [],
+  playback: { job_id: null, status: "idle", elapsed_ms: 0, duration_ms: null },
+  diagnostics: {
+    api_running: false,
+    api_error: null,
+    notification_access: {},
+    mail: {},
+    env_loaded: false,
+    env_path: null,
+  },
+}
+// Keep Tauri calls in one place so pages do not depend on the native transport.
+async function command<T>(
+  name: string,
+  args?: Record<string, unknown>
+): Promise<T> {
+  if (!desktopAvailable())
+    throw new Error("当前为界面预览。请在 ORIS macOS 应用中执行此操作。")
+  return invoke<T>(name, args)
+}
+// Small UI-facing methods map to Rust command names and argument shapes.
+export const api = {
+  chooseScript: () => command<{ path: string | null }>("choose_script"),
+  authorizeSecret: (name: string) =>
+    command<void>("authorize_secret", { name }),
+  cameraDevices: () => command<CameraDevice[]>("get_camera_devices"),
+  startCamera: () => command<CameraPreview>("start_camera_preview"),
+  cameraFrame: (session_id: string) =>
+    command<CameraFrame>("get_camera_frame", { session_id }),
+  stopCamera: (session_id: string) =>
+    command<void>("stop_camera_preview", { session_id }),
+  verifyIdentity: (action: "enroll" | "verify" | "enroll_add") =>
+    command<FaceResult>("presence_action", { action }),
+  permissions: () => command<PermissionReport>("get_permissions"),
+  snapshot: () =>
+    desktopAvailable()
+      ? command<Snapshot>("get_snapshot")
+      : Promise.resolve(previewSnapshot),
+  settings: (patch: SettingsPatch) =>
+    command<Settings>("update_settings", { patch }),
+  secret: (name: string, value: string) =>
+    command<void>("save_secret", { name, value }),
+  createSource: (name: string, kind: SourceKind) =>
+    command<{ source: Source; token: string | null }>("create_source", {
+      name,
+      kind,
+    }),
+  saveSource: (source: Source) => command<Source>("save_source", { source }),
+  rotateToken: (id: string) =>
+    command<{ token: string }>("rotate_source_token", { id }),
+  deleteSource: (id: string) => command<void>("delete_source", { id }),
+  notificationApps: () => command<NotificationApp[]>("get_notification_apps"),
+  sample: (text: string) => command<Job>("submit_sample", { text }),
+  speak: (text: string) => command<Job>("submit_speech", { text }),
+  job: (id: string, action: JobAction, confirm_private = false) =>
+    command<void>("job_action", { id, action, confirm_private }),
+  player: (action: "pause" | "resume" | "stop" | "skip") =>
+    command<void>("player_action", { action }),
+  presence: (action: PresenceAction) =>
+    command<unknown>("presence_action", { action }),
+  test: (kind: string, source_id: string | null = null) =>
+    command<string>("test_connection", { kind, source_id }),
+  automation: (rule: AutomationRule) =>
+    command<AutomationRule>("save_automation", { rule }),
+  deleteAutomation: (id: string) => command<void>("delete_automation", { id }),
+  clearHistory: () => command<void>("clear_history"),
+  outputDevices: () =>
+    desktopAvailable()
+      ? command<OutputDevice[]>("get_output_devices")
+      : Promise.resolve([]),
+  onChanged: (callback: () => void) =>
+    desktopAvailable()
+      ? listen("oris:changed", callback)
+      : Promise.resolve(() => {}),
+}

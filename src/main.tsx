@@ -1,3 +1,4 @@
+// Mount the React app and apply its shared theme.
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 

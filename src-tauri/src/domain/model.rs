@@ -1,0 +1,429 @@
+// Shared data shapes for settings, messages, jobs, and current device state.
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PronunciationDictionary {
+    pub tone: Vec<String>,
+}
+impl Default for PronunciationDictionary {
+    fn default() -> Self {
+        Self {
+            tone: vec!["ORIS/Oris".into()],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpeechSettings {
+    pub base_url: String,
+    pub model: String,
+    pub voice_id: String,
+    pub speed: f32,
+    pub pitch: i32,
+    pub volume: f32,
+    pub pronunciation_dict: PronunciationDictionary,
+}
+impl Default for SpeechSettings {
+    fn default() -> Self {
+        Self {
+            base_url: "https://api.minimaxi.com/v1/t2a_v2".into(),
+            model: "speech-2.8-hd".into(),
+            voice_id: "Chinese (Mandarin)_Gentleman".into(),
+            speed: 1.2,
+            pitch: -1,
+            volume: 1.0,
+            pronunciation_dict: Default::default(),
+        }
+    }
+}
+// f32 is used by the audio engine. Round only at JSON/UI boundaries, not in fingerprints.
+pub fn decimal_value(value: f32, places: i32) -> f64 {
+    let scale = 10_f64.powi(places);
+    (f64::from(value) * scale).round() / scale
+}
+impl Settings {
+    pub fn api_value(&self) -> Value {
+        let mut value = serde_json::json!(self);
+        value["speech"]["speed"] = serde_json::json!(decimal_value(self.speech.speed, 2));
+        value["speech"]["volume"] = serde_json::json!(decimal_value(self.speech.volume, 1));
+        value
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SummarySettings {
+    pub base_url: String,
+    pub model: String,
+}
+impl Default for SummarySettings {
+    fn default() -> Self {
+        Self {
+            base_url: "https://api.openai.com/v1".into(),
+            model: String::new(),
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerSettings {
+    pub enabled: bool,
+    pub host: String,
+    pub port: u16,
+}
+impl Default for ServerSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            host: "127.0.0.1".into(),
+            port: 17653,
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub salutation: String,
+    pub show_in_dock: bool,
+    pub speech: SpeechSettings,
+    pub summary: SummarySettings,
+    pub server: ServerSettings,
+    pub notifications_enabled: bool,
+    pub presence_enabled: bool,
+    pub paused: bool,
+    pub quiet: bool,
+    pub quiet_schedule_enabled: bool,
+    pub quiet_start: String,
+    pub quiet_end: String,
+    pub pause_during_meetings: bool,
+    pub retention_days: u32,
+    pub merge_window_seconds: u64,
+    pub idle_seconds: u64,
+    // How long one successful identity check stays valid. Keyboard use does not renew it.
+    pub identity_ttl_seconds: u64,
+    // How often to check again after the camera found nobody.
+    pub away_poll_seconds: u64,
+    pub output_device: String,
+    pub camera_device_id: String,
+    pub onboarding_completed: bool,
+    pub autostart: bool,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            salutation: "先生".into(),
+            show_in_dock: true,
+            speech: Default::default(),
+            summary: Default::default(),
+            server: Default::default(),
+            notifications_enabled: false,
+            presence_enabled: false,
+            paused: false,
+            quiet: false,
+            quiet_schedule_enabled: false,
+            quiet_start: "23:00".into(),
+            quiet_end: "08:00".into(),
+            pause_during_meetings: true,
+            retention_days: 7,
+            merge_window_seconds: 5,
+            idle_seconds: 120,
+            identity_ttl_seconds: 300,
+            away_poll_seconds: 60,
+            output_device: "default".into(),
+            camera_device_id: "default".into(),
+            onboarding_completed: false,
+            autostart: false,
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Source {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub enabled: bool,
+    pub sensitivity: String,
+    pub summary_enabled: bool,
+    pub token_hint: Option<String>,
+    pub config: Value,
+    pub created_at: i64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+// The original message. Keep it even when a job uses a shorter summary.
+pub struct EventRecord {
+    pub id: String,
+    pub source_id: String,
+    pub source: String,
+    pub title: String,
+    pub body: String,
+    pub conversation_id: String,
+    pub priority: String,
+    pub sensitivity: String,
+    pub created_at: i64,
+    pub handled: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+// One unit of queued speech. It may refer to several original messages.
+pub struct Job {
+    pub id: String,
+    pub source_id: String,
+    pub source_name: String,
+    pub kind: String,
+    pub title: String,
+    pub text: String,
+    pub original_text: String,
+    // Keep links to every original message included in this job.
+    pub event_ids: Vec<String>,
+    pub status: String,
+    pub wait_reason: Option<String>,
+    pub error: Option<String>,
+    pub priority: String,
+    pub sensitivity: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+    // Earliest time the scheduler may process this job, in milliseconds.
+    pub ready_at: i64,
+    #[serde(default)]
+    // Fixed end of the short message batch; new messages do not move it.
+    pub merge_until: i64,
+    pub expires_at: Option<i64>,
+    pub handled: bool,
+}
+// Replaying a replay keeps one marker instead of growing the title each time.
+pub fn replay_title(title: &str) -> String {
+    format!("重播 · {}", title.trim_start_matches("重播 · "))
+}
+impl Job {
+    pub fn terminal(&self) -> bool {
+        matches!(
+            self.status.as_str(),
+            "completed" | "skipped" | "expired" | "cancelled"
+        )
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MailConfig {
+    pub id: String,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub mailbox: String,
+    pub secret_env: String,
+}
+impl Default for MailConfig {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            host: String::new(),
+            port: 993,
+            username: String::new(),
+            mailbox: "INBOX".into(),
+            secret_env: "ORIS_IMAP_PASSWORD".into(),
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AutomationRule {
+    pub id: String,
+    pub name: String,
+    pub trigger: String,
+    pub source_id: Option<String>,
+    pub enabled: bool,
+    pub executable: String,
+    pub args: Vec<String>,
+    pub timeout_seconds: u64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AutomationRun {
+    pub id: String,
+    pub rule_id: String,
+    pub rule_name: String,
+    pub event: String,
+    pub started_at: i64,
+    pub finished_at: Option<i64>,
+    pub success: bool,
+    pub output: String,
+    pub error: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+// What the app currently knows about the user, identity, and device permissions.
+pub struct Presence {
+    pub state: String,
+    pub identity_valid: bool,
+    pub identity_expires_at: Option<i64>,
+    pub last_verified_at: Option<i64>,
+    pub last_verification_ms: Option<u64>,
+    pub reason: String,
+    pub locked: bool,
+    pub idle_seconds: f64,
+    pub camera_permission: String,
+    pub camera_busy: bool,
+    pub microphone_busy: bool,
+    pub microphone_status: String,
+    pub accessibility: bool,
+    pub input_monitoring: bool,
+    pub enrolled: bool,
+    pub identity_samples: usize,
+    #[serde(default)]
+    pub identity_storage_error: Option<String>,
+}
+impl Default for Presence {
+    fn default() -> Self {
+        Self {
+            state: "unknown".into(),
+            identity_valid: false,
+            identity_expires_at: None,
+            last_verified_at: None,
+            last_verification_ms: None,
+            reason: "等待身份核验".into(),
+            locked: false,
+            idle_seconds: 0.0,
+            camera_permission: "unknown".into(),
+            camera_busy: false,
+            microphone_busy: false,
+            microphone_status: "unknown".into(),
+            accessibility: false,
+            input_monitoring: false,
+            enrolled: false,
+            identity_samples: 0,
+            identity_storage_error: None,
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Playback {
+    pub job_id: Option<String>,
+    pub status: String,
+    pub elapsed_ms: u64,
+    pub duration_ms: Option<u64>,
+}
+impl Default for Playback {
+    fn default() -> Self {
+        Self {
+            job_id: None,
+            status: "idle".into(),
+            elapsed_ms: 0,
+            duration_ms: None,
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+// Input from an external caller. Validate it and apply source rules before saving.
+pub struct Incoming {
+    pub text: String,
+    pub title: String,
+    pub body: String,
+    pub conversation_id: String,
+    pub priority: String,
+    pub sensitivity: String,
+    pub event_id: Option<String>,
+    pub ttl_seconds: Option<u64>,
+}
+impl Default for Incoming {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            title: String::new(),
+            body: String::new(),
+            conversation_id: String::new(),
+            priority: "normal".into(),
+            sensitivity: "normal".into(),
+            event_id: None,
+            ttl_seconds: Some(86400),
+        }
+    }
+}
+// A caller may request more privacy, but cannot lower the source privacy setting.
+pub fn effective_sensitivity(source: &str, requested: &str) -> String {
+    if source == "private" || requested != "normal" {
+        "private".into()
+    } else {
+        "normal".into()
+    }
+}
+// Apply only supplied settings fields and keep the other saved values.
+pub fn deep_merge(target: &mut Value, patch: Value) {
+    match (target, patch) {
+        (Value::Object(a), Value::Object(b)) => {
+            for (k, v) in b {
+                deep_merge(a.entry(k).or_insert(Value::Null), v);
+            }
+        }
+        (a, b) => *a = b,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn salutation_defaults_and_empty_values_are_backward_compatible() {
+        let old: Settings = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(old.salutation, "先生");
+        assert!(old.show_in_dock);
+        let hidden: Settings =
+            serde_json::from_value(serde_json::json!({"show_in_dock":false})).unwrap();
+        assert_eq!(hidden.api_value()["show_in_dock"], false);
+        let empty: Settings = serde_json::from_value(serde_json::json!({"salutation":""})).unwrap();
+        assert_eq!(empty.salutation, "");
+        assert_eq!(empty.api_value()["salutation"], "");
+    }
+    #[test]
+    fn settings_json_uses_control_precision_without_changing_voice_fingerprints() {
+        let mut settings = Settings::default();
+        settings.speech.volume = 0.7;
+        let value = settings.api_value();
+        assert_eq!(value["speech"]["speed"], serde_json::json!(1.2));
+        assert_eq!(value["speech"]["volume"], serde_json::json!(0.7));
+        let restored: Settings = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            serde_json::to_string(&restored.speech).unwrap(),
+            serde_json::to_string(&settings.speech).unwrap()
+        );
+        settings.speech.speed = 1.35;
+        assert_eq!(
+            settings.api_value()["speech"]["speed"],
+            serde_json::json!(1.35)
+        );
+        assert_eq!(
+            settings.api_value()["speech"]["pitch"],
+            serde_json::json!(-1)
+        );
+    }
+    #[test]
+    fn replay_titles_keep_one_marker() {
+        assert_eq!(replay_title("晚上好"), "重播 · 晚上好");
+        assert_eq!(replay_title("重播 · 晚上好"), "重播 · 晚上好");
+        assert_eq!(replay_title("重播 · 重播 · 晚上好"), "重播 · 晚上好");
+        assert_eq!(
+            replay_title(&replay_title("晚上好")),
+            replay_title("晚上好")
+        );
+        assert_eq!(replay_title("关于重播的说明"), "重播 · 关于重播的说明");
+    }
+    #[test]
+    fn privacy_cannot_be_downgraded() {
+        assert_eq!(effective_sensitivity("private", "normal"), "private");
+        assert_eq!(effective_sensitivity("normal", "normal"), "normal");
+    }
+    #[test]
+    fn partial_settings_preserve_voice() {
+        let mut v = serde_json::to_value(Settings::default()).unwrap();
+        deep_merge(&mut v, serde_json::json!({"speech":{"speed":1.1}}));
+        let s: Settings = serde_json::from_value(v).unwrap();
+        assert_eq!(s.speech.pitch, -1);
+        assert_eq!(s.speech.speed, 1.1);
+    }
+}

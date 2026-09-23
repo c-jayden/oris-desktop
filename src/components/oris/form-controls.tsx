@@ -1,0 +1,237 @@
+// Small shared form controls for busy buttons, choices, and settings rows.
+import {
+  useId,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react"
+import { ChevronDown, ChevronUp, LoaderCircle } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/components/ui/input-group"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { Switch } from "@/components/ui/switch"
+
+export function TextField({
+  label,
+  description,
+  ...props
+}: ComponentProps<typeof Input> & { label: string; description?: string }) {
+  const generated = useId()
+  const id = props.id ?? generated
+  return (
+    <Field data-disabled={props.disabled}>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <Input {...props} id={id} />
+      {description && <FieldDescription>{description}</FieldDescription>}
+    </Field>
+  )
+}
+
+// Keep an editable draft so clearing a number does not immediately turn into zero.
+export function NumberField({
+  value,
+  onValueChange,
+  precision = 0,
+  onBlur,
+  label,
+  description,
+  ...props
+}: Omit<ComponentProps<typeof TextField>, "type" | "value" | "onChange"> & {
+  value: number
+  onValueChange: (value: number) => void
+  precision?: number
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const generated = useId()
+  const id = props.id ?? generated
+  const inputRef = useRef<HTMLInputElement>(null)
+  const normalized = Number.isFinite(value)
+    ? String(Number(value.toFixed(precision)))
+    : ""
+  const raw = draft ?? normalized
+  const current =
+    raw.trim() && Number.isFinite(Number(raw)) ? Number(raw) : null
+  const unavailable = props.disabled || props.readOnly
+  const adjust = (direction: number) => {
+    const input = inputRef.current
+    if (!input || unavailable) return
+    // Native stepping preserves min/max and step-grid behavior, including empty inputs.
+    if (direction > 0) input.stepUp()
+    else input.stepDown()
+    if (!Number.isFinite(input.valueAsNumber)) return
+    const next = Number(input.valueAsNumber.toFixed(precision))
+    setDraft(String(next))
+    onValueChange(next)
+  }
+  return (
+    <Field data-disabled={props.disabled}>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <InputGroup className="number-stepper">
+        <InputGroupInput
+          {...props}
+          id={id}
+          ref={inputRef}
+          type="number"
+          step={props.step ?? 1}
+          value={raw}
+          onChange={(event) => {
+            const next = event.target.value
+            setDraft(next)
+            if (next.trim() && Number.isFinite(Number(next)))
+              onValueChange(Number(next))
+          }}
+          onBlur={(event) => {
+            const next = event.target.value
+            if (next.trim() && Number.isFinite(Number(next))) {
+              onValueChange(Number(Number(next).toFixed(precision)))
+              setDraft(null)
+            }
+            onBlur?.(event)
+          }}
+        />
+        <InputGroupAddon align="inline-end" className="number-stepper-actions">
+          <InputGroupButton
+            size="icon-sm"
+            aria-label={`减少${label}`}
+            aria-controls={id}
+            disabled={
+              unavailable ||
+              (current !== null &&
+                props.min !== undefined &&
+                current <= Number(props.min))
+            }
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => adjust(-1)}
+          >
+            <ChevronDown aria-hidden="true" />
+          </InputGroupButton>
+          <InputGroupButton
+            size="icon-sm"
+            aria-label={`增加${label}`}
+            aria-controls={id}
+            disabled={
+              unavailable ||
+              (current !== null &&
+                props.max !== undefined &&
+                current >= Number(props.max))
+            }
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => adjust(1)}
+          >
+            <ChevronUp aria-hidden="true" />
+          </InputGroupButton>
+        </InputGroupAddon>
+      </InputGroup>
+      {description && <FieldDescription>{description}</FieldDescription>}
+    </Field>
+  )
+}
+
+export function ChoiceField({
+  label,
+  value,
+  options,
+  onChange,
+  description,
+  disabled,
+}: {
+  label: string
+  value: string
+  options: { value: string; label: string }[]
+  onChange: (value: string) => void
+  description?: string
+  disabled?: boolean
+}) {
+  const id = useId()
+  return (
+    <Field data-disabled={disabled}>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <Select value={value} onValueChange={onChange} disabled={disabled}>
+        <SelectTrigger id={id} className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {options.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      {description && <FieldDescription>{description}</FieldDescription>}
+    </Field>
+  )
+}
+
+export function Preference({
+  label,
+  description,
+  checked,
+  onChange,
+  disabled,
+}: {
+  label: string
+  description: string
+  checked: boolean
+  onChange: (value: boolean) => void
+  disabled?: boolean
+}) {
+  const id = useId()
+  return (
+    <div className="preference-row">
+      <div className="preference-copy">
+        <label htmlFor={id}>{label}</label>
+        <p>{description}</p>
+      </div>
+      <Switch
+        id={id}
+        checked={checked}
+        onCheckedChange={onChange}
+        disabled={disabled}
+      />
+    </div>
+  )
+}
+
+export function BusyButton({
+  busy,
+  children,
+  disabled,
+  ...props
+}: ComponentProps<typeof Button> & { busy?: boolean; children: ReactNode }) {
+  return (
+    <Button
+      {...props}
+      disabled={disabled || busy}
+      aria-busy={Boolean(busy)}
+      className={`busy-button ${props.className || ""}`}
+    >
+      <span className="busy-button-content" data-busy={Boolean(busy)}>
+        {children}
+      </span>
+      {busy && (
+        <LoaderCircle
+          className="busy-button-spinner animate-spin"
+          aria-hidden="true"
+        />
+      )}
+    </Button>
+  )
+}

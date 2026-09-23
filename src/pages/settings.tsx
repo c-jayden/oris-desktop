@@ -1,0 +1,1114 @@
+// Settings forms send small changes to Rust. Secret values are handled separately.
+import { useEffect, useState, type FormEvent } from "react"
+import {
+  Camera,
+  Fingerprint,
+  KeyRound,
+  LockKeyhole,
+  Speaker,
+  Trash2,
+} from "lucide-react"
+import { api, type OutputDevice, type PresenceAction } from "@/lib/api"
+import { useWorkspace } from "@/lib/workspace"
+import { usePermissions } from "@/lib/permissions"
+import { SampleStatus } from "@/components/oris/sample-status"
+import { CameraPanel } from "@/components/oris/camera-panel"
+import { PermissionList } from "@/components/oris/permission-gate"
+import { fullTime, presenceLabels, sampleGreeting } from "@/lib/presentation"
+import { useTheme } from "@/components/theme-provider"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
+import { Textarea } from "@/components/ui/textarea"
+import { Separator } from "@/components/ui/separator"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import {
+  BusyButton,
+  ChoiceField,
+  Preference,
+  TextField,
+  NumberField,
+} from "@/components/oris/form-controls"
+
+const sections = [
+  { id: "general", label: "通用" },
+  { id: "voice", label: "声音" },
+  { id: "presence", label: "在场与身份" },
+  { id: "quiet", label: "打扰规则" },
+  { id: "summary", label: "AI 摘要" },
+  { id: "privacy", label: "权限与数据" },
+]
+
+// Show where a secret comes from without loading its saved value into the form.
+function SecretField({
+  name,
+  value,
+  onChange,
+}: {
+  name: "minimax" | "summary"
+  value: string
+  onChange: (value: string) => void
+}) {
+  const { snapshot, confirm, perform, pending } = useWorkspace()
+  const configured = snapshot.secret_status[name]
+  const origin = snapshot.secret_origins?.[name]
+  return (
+    <div className="flex flex-col gap-3">
+      <TextField
+        label="API Key"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        disabled={origin === "env"}
+        type="password"
+        autoComplete="new-password"
+        placeholder={
+          origin === "unavailable"
+            ? "已保存的密钥暂不可读，请恢复访问"
+            : configured
+              ? "已配置，留空保留现有密钥"
+              : "粘贴 API Key，或稍后在 .env 填写"
+        }
+        description={
+          origin === "env"
+            ? "已从 .env 加载，优先于钥匙串。请修改 .env 后重启应用；移除环境配置后才可在这里编辑。"
+            : origin === "keychain"
+              ? "已安全保存在系统钥匙串中，界面不会读取或显示原值。"
+              : "密钥仅用于对应服务，不会出现在消息或日志中。"
+        }
+      />
+      {origin === "unavailable" && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="form-hint">现有密钥暂不可读，无需重新填写。</span>
+          <BusyButton
+            type="button"
+            variant="outline"
+            size="sm"
+            busy={pending.has(`secret:${name}`)}
+            onClick={() =>
+              void perform(
+                `secret:${name}`,
+                () => api.authorizeSecret(name),
+                "钥匙串访问已恢复"
+              )
+            }
+          >
+            恢复钥匙串访问
+          </BusyButton>
+        </div>
+      )}
+      {origin === "keychain" && (
+        <Button
+          type="button"
+          className="self-start"
+          variant="ghost"
+          size="sm"
+          onClick={() =>
+            confirm({
+              title: "移除钥匙串中的密钥？",
+              description: "如果 .env 里仍有对应密钥，应用将继续使用它。",
+              label: "移除密钥",
+              destructive: true,
+              onConfirm: () => api.secret(name, ""),
+            })
+          }
+        >
+          移除保存的密钥
+        </Button>
+      )}
+    </div>
+  )
+}
+
+// Edit MiniMax voice options and the local output device.
+function VoiceSettings() {
+  const { snapshot, perform, pending } = useWorkspace()
+  const [speech, setSpeech] = useState(snapshot.settings.speech)
+  const [pronunciation, setPronunciation] = useState(
+    (snapshot.settings.speech.pronunciation_dict?.tone ?? ["ORIS/Oris"]).join(
+      "\n"
+    )
+  )
+  const [secret, setSecret] = useState("")
+  const [output, setOutput] = useState(snapshot.settings.output_device)
+  const [devices, setDevices] = useState<OutputDevice[]>([])
+  const [deviceError, setDeviceError] = useState("")
+  const sampleJob = snapshot.jobs.find(
+    (job) => job.id === snapshot.onboarding?.sample_job_id
+  )
+  const sampleActive =
+    sampleJob &&
+    ![
+      "completed",
+      "failed",
+      "cancelled",
+      "skipped",
+      "expired",
+      "interrupted",
+    ].includes(sampleJob.status)
+  const [sample, setSample] = useState(
+    sampleGreeting(snapshot.settings.salutation ?? "先生")
+  )
+  useEffect(() => {
+    let active = true
+    void api
+      .outputDevices()
+      .then((result) => {
+        if (active) setDevices(result)
+      })
+      .catch((error) => {
+        if (active) setDeviceError(String(error))
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+  const save = async (event: FormEvent) => {
+    event.preventDefault()
+    const ok = await perform(
+      "voice-save",
+      async () => {
+        await api.settings({
+          speech: {
+            ...speech,
+            pronunciation_dict: {
+              tone: pronunciation
+                .split(/\r?\n/)
+                .map((line) => line.trim())
+                .filter(Boolean),
+            },
+          },
+          output_device: output,
+        })
+        if (secret.trim()) await api.secret("minimax", secret.trim())
+      },
+      "声音设置已保存"
+    )
+    if (ok) setSecret("")
+  }
+  const outputOptions = [
+    { value: "default", label: "跟随系统默认设备" },
+    ...devices
+      .filter((device) => device.id !== "default")
+      .map((device) => ({ value: device.id, label: device.name })),
+  ]
+  if (!outputOptions.some((option) => option.value === output))
+    outputOptions.push({ value: output, label: "已选设备（当前未连接）" })
+  return (
+    <>
+      <h2 className="section-heading">让 ORIS 用熟悉的声音说话</h2>
+      <p className="section-description">
+        首版使用 MiniMax。先保留温润男声，语速 1.2、声调 −1，再按听感微调。
+      </p>
+      <form
+        onSubmit={(event) => {
+          void save(event)
+        }}
+      >
+        <FieldGroup>
+          <SecretField name="minimax" value={secret} onChange={setSecret} />
+          <ChoiceField
+            label="音色"
+            value={
+              speech.voice_id === "Chinese (Mandarin)_Gentleman"
+                ? speech.voice_id
+                : "custom"
+            }
+            onChange={(value) =>
+              setSpeech({
+                ...speech,
+                voice_id: value === "custom" ? "" : value,
+              })
+            }
+            options={[
+              { value: "Chinese (Mandarin)_Gentleman", label: "温润男声" },
+              { value: "custom", label: "自定义音色" },
+            ]}
+          />
+          {speech.voice_id !== "Chinese (Mandarin)_Gentleman" && (
+            <TextField
+              label="音色 ID"
+              value={speech.voice_id}
+              onChange={(event) =>
+                setSpeech({ ...speech, voice_id: event.target.value })
+              }
+              required
+              spellCheck={false}
+              description="温润男声：Chinese (Mandarin)_Gentleman"
+            />
+          )}
+          <details className="source-options">
+            <summary>服务与模型（高级）</summary>
+            <FieldGroup>
+              <TextField
+                label="服务地址"
+                value={speech.base_url}
+                onChange={(event) =>
+                  setSpeech({ ...speech, base_url: event.target.value })
+                }
+                required
+                type="url"
+                spellCheck={false}
+              />
+              <TextField
+                label="模型"
+                value={speech.model}
+                onChange={(event) =>
+                  setSpeech({ ...speech, model: event.target.value })
+                }
+                required
+                spellCheck={false}
+              />
+            </FieldGroup>
+          </details>
+          <div className="form-columns">
+            <NumberField
+              label="语速"
+              value={speech.speed}
+              onValueChange={(value) => setSpeech({ ...speech, speed: value })}
+              min={0.5}
+              max={2}
+              step={0.05}
+              precision={2}
+              required
+              description="0.5 至 2.0，1.0 为正常语速"
+            />
+            <NumberField
+              label="声调"
+              value={speech.pitch}
+              onValueChange={(value) => setSpeech({ ...speech, pitch: value })}
+              min={-12}
+              max={12}
+              step={1}
+              required
+              description="−12 至 12，负数更低沉"
+            />
+          </div>
+          <div className="form-columns">
+            <ChoiceField
+              label="输出设备"
+              value={output}
+              onChange={setOutput}
+              options={outputOptions}
+            />
+            <NumberField
+              label="播放音量"
+              value={speech.volume}
+              onValueChange={(value) => setSpeech({ ...speech, volume: value })}
+              min={0}
+              max={1}
+              step={0.1}
+              precision={1}
+              required
+              description="0 为静音，1 为完整音量；也可通过系统音量调整"
+            />
+          </div>
+          <Field>
+            <FieldLabel htmlFor="pronunciation-dictionary">发音词典</FieldLabel>
+            <Textarea
+              id="pronunciation-dictionary"
+              rows={3}
+              value={pronunciation}
+              onChange={(event) => setPronunciation(event.target.value)}
+              spellCheck={false}
+              placeholder="ORIS/Oris"
+            />
+            <FieldDescription>
+              每行一条「原词/读法」，例如
+              ORIS/Oris。保存后对所有播报生效，清空可关闭。
+            </FieldDescription>
+          </Field>
+          {deviceError && (
+            <p className="text-xs text-destructive">
+              设备列表未能读取：{deviceError}
+            </p>
+          )}
+        </FieldGroup>
+        <div className="form-footer">
+          <BusyButton type="submit" busy={pending.has("voice-save")}>
+            保存声音设置
+          </BusyButton>
+          <BusyButton
+            type="button"
+            variant="outline"
+            busy={pending.has("test-minimax")}
+            disabled={!snapshot.secret_status.minimax}
+            onClick={() => {
+              void perform(
+                "test-minimax",
+                () => api.test("minimax"),
+                (result) => String(result || "MiniMax 连接测试完成")
+              )
+            }}
+          >
+            测试已保存的配置
+          </BusyButton>
+        </div>
+      </form>
+      <p className="form-hint mt-3">
+        {snapshot.onboarding?.voice_tested
+          ? "当前声音配置已通过连接测试。"
+          : "保存后请测试连接，测试通过后即可完成声音配置。"}
+      </p>
+      <Separator className="form-separator" />
+      <h3 className="section-heading">听一段问候</h3>
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="voice-sample">试听文本</FieldLabel>
+          <Textarea
+            id="voice-sample"
+            value={sample}
+            onChange={(event) => setSample(event.target.value)}
+            rows={3}
+            maxLength={2000}
+          />
+          <FieldDescription>
+            使用已保存的配置，进入同一播报队列；自动播放仍遵守在场和勿扰规则。
+          </FieldDescription>
+        </Field>
+      </FieldGroup>
+      <div className="form-footer">
+        <BusyButton
+          variant="outline"
+          disabled={
+            !sample.trim() ||
+            !snapshot.secret_status.minimax ||
+            Boolean(sampleActive)
+          }
+          busy={pending.has("sample")}
+          onClick={() => {
+            void perform(
+              "sample",
+              () => api.sample(sample.trim()),
+              "试听文本已加入播报队列"
+            )
+          }}
+        >
+          <Speaker data-icon="inline-start" />
+          {sampleActive ? "试听已在队列中" : "加入试听队列"}
+        </BusyButton>
+      </div>
+      <SampleStatus />
+    </>
+  )
+}
+
+// Configure the AI used for summaries separately from the speech service.
+function SummarySettings() {
+  const { snapshot, perform, pending } = useWorkspace()
+  const [settings, setSettings] = useState(snapshot.settings.summary)
+  const [secret, setSecret] = useState("")
+  return (
+    <>
+      <h2 className="section-heading">先整理，再告诉你</h2>
+      <p className="section-description">
+        连接兼容 OpenAI Chat Completions
+        的服务。在每个消息来源中单独选择是否使用 AI
+        摘要，直接说话请求始终保留原文。
+      </p>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          void perform(
+            "summary-save",
+            async () => {
+              await api.settings({ summary: settings })
+              if (secret.trim()) await api.secret("summary", secret.trim())
+            },
+            "摘要设置已保存"
+          ).then((ok) => {
+            if (ok) setSecret("")
+          })
+        }}
+      >
+        <FieldGroup>
+          <TextField
+            label="Base URL"
+            value={settings.base_url}
+            onChange={(event) =>
+              setSettings({ ...settings, base_url: event.target.value })
+            }
+            type="url"
+            required
+            spellCheck={false}
+            description="填写以 /v1 结尾的接口前缀"
+          />
+          <TextField
+            label="模型"
+            value={settings.model}
+            onChange={(event) =>
+              setSettings({ ...settings, model: event.target.value })
+            }
+            placeholder="填写服务商提供的模型 ID"
+            required
+            spellCheck={false}
+          />
+          <SecretField name="summary" value={secret} onChange={setSecret} />
+        </FieldGroup>
+        <div className="form-footer">
+          <BusyButton type="submit" busy={pending.has("summary-save")}>
+            保存摘要设置
+          </BusyButton>
+          <BusyButton
+            type="button"
+            variant="outline"
+            busy={pending.has("test-summary")}
+            disabled={
+              !snapshot.secret_status.summary ||
+              !snapshot.settings.summary.model
+            }
+            onClick={() => {
+              void perform(
+                "test-summary",
+                () => api.test("summary"),
+                (result) => String(result || "摘要连接测试完成")
+              )
+            }}
+          >
+            测试已保存的配置
+          </BusyButton>
+        </div>
+      </form>
+      <Separator className="form-separator" />
+      <Alert>
+        <LockKeyhole />
+        <AlertTitle>只有启用摘要的来源会发送文本</AlertTitle>
+        <AlertDescription>
+          消息会发送到你填写的服务地址。摘要失败时保留原消息并等待重试，不会自动朗读整封邮件。
+        </AlertDescription>
+      </Alert>
+    </>
+  )
+}
+
+// Manage the owner profile, last check duration, and camera check intervals.
+function PresenceSettings() {
+  const { snapshot, perform, pending, confirm, saveSettings } = useWorkspace()
+  const { report } = usePermissions()
+  const [idle, setIdle] = useState(snapshot.settings.idle_seconds)
+  const [ttl, setTtl] = useState(snapshot.settings.identity_ttl_seconds)
+  const [poll, setPoll] = useState(snapshot.settings.away_poll_seconds)
+  const presence = snapshot.presence
+  const action = (name: PresenceAction, message: string) => {
+    void perform(
+      `presence:${name}`,
+      async () => {
+        if (name === "enroll" || name === "verify" || name === "enroll_add") {
+          const result = await api.verifyIdentity(name)
+          if (
+            result.outcome !== "enrolled" &&
+            result.outcome !== "owner" &&
+            result.outcome !== "updated"
+          )
+            throw new Error(result.detail)
+          return result
+        }
+        return api.presence(name)
+      },
+      message
+    )
+  }
+  return (
+    <>
+      <h2 className="section-heading">确认是你，再开口</h2>
+      <p className="section-description">
+        键鼠活动唤起核验，摄像头在本机确认身份。转头、离开或锁屏时，ORIS
+        会重新判断是否适合播放。身份有效期内，连续键鼠输入不会重复拍摄；私密内容仍在出声前重新核验。
+      </p>
+      <p className="form-hint mb-5">
+        支持弱光增强与多角度样本；每次采集最多 8 帧，至少 3
+        帧通过检查。上次核验耗时：
+        {typeof presence.last_verification_ms === "number"
+          ? `${presence.last_verification_ms} ms`
+          : "尚未测量"}
+        。
+      </p>
+      <CameraPanel
+        deviceId={snapshot.settings.camera_device_id || "default"}
+        authorized={report?.camera === "authorized"}
+        busy={
+          pending.has("presence:enroll") ||
+          pending.has("presence:verify") ||
+          pending.has("presence:enroll_add")
+        }
+        onDeviceChange={(id) => saveSettings({ camera_device_id: id })}
+      />
+      <div className="mb-5 flex flex-wrap items-center gap-2">
+        <Badge variant="secondary">
+          {presenceLabels[presence.state] || presence.state}
+        </Badge>
+        <Badge variant="outline">
+          {presence.identity_storage_error
+            ? "身份档案暂不可读"
+            : presence.enrolled
+              ? `已录入本人身份 · ${presence.identity_samples ?? 1} 组角度`
+              : "尚未录入身份"}
+        </Badge>
+      </div>
+      <Alert>
+        <Fingerprint />
+        <AlertTitle>
+          {presence.identity_storage_error
+            ? "需要恢复身份档案访问"
+            : presence.reason || "等待身份核验"}
+        </AlertTitle>
+        <AlertDescription>
+          {presence.identity_valid && presence.identity_expires_at
+            ? `身份缓存有效至 ${fullTime(presence.identity_expires_at)}。私密内容仍会在出声前重新核验。`
+            : "身份确认前，自动播报会保留在队列里。人脸照片不会保存，特征只存放在本机。"}
+        </AlertDescription>
+      </Alert>
+      <div className="form-footer">
+        {report?.camera !== "authorized" && (
+          <BusyButton
+            variant="outline"
+            busy={pending.has("presence:request_camera")}
+            onClick={() =>
+              action(
+                report?.camera === "denied" || report?.camera === "restricted"
+                  ? "open_camera_settings"
+                  : "request_camera",
+                "请在系统提示中允许摄像头访问，再录入身份"
+              )
+            }
+          >
+            <Camera data-icon="inline-start" />
+            允许使用摄像头
+          </BusyButton>
+        )}
+        {presence.identity_storage_error && (
+          <BusyButton
+            variant="outline"
+            busy={pending.has("presence:unlock_identity")}
+            onClick={() => action("unlock_identity", "档案访问已恢复")}
+          >
+            恢复身份档案访问
+          </BusyButton>
+        )}
+        {!presence.enrolled && !presence.identity_storage_error && (
+          <BusyButton
+            disabled={
+              report?.camera !== "authorized" || pending.has("presence:verify")
+            }
+            busy={pending.has("presence:enroll")}
+            onClick={() => action("enroll", "本人身份已成功录入")}
+          >
+            <Camera data-icon="inline-start" />
+            录入本人身份
+          </BusyButton>
+        )}
+        <BusyButton
+          variant={presence.enrolled ? "default" : "outline"}
+          disabled={
+            !presence.enrolled ||
+            Boolean(presence.identity_storage_error) ||
+            report?.camera !== "authorized" ||
+            pending.has("presence:enroll") ||
+            pending.has("presence:enroll_add")
+          }
+          busy={pending.has("presence:verify")}
+          onClick={() => action("verify", "本人身份核验通过")}
+        >
+          立即核验
+        </BusyButton>
+        {presence.enrolled && (
+          <BusyButton
+            variant="outline"
+            disabled={
+              (presence.identity_samples ?? 1) >= 5 ||
+              pending.has("presence:verify")
+            }
+            busy={pending.has("presence:enroll_add")}
+            onClick={() => action("enroll_add", "当前角度样本已补充")}
+          >
+            补充当前角度
+          </BusyButton>
+        )}
+        {presence.enrolled && (
+          <Button
+            variant="ghost"
+            onClick={() =>
+              confirm({
+                title: "移除本人身份？",
+                description: "本机的人脸特征将被删除，自动播报会等待重新录入。",
+                label: "移除身份",
+                destructive: true,
+                onConfirm: () => api.presence("forget").then(() => {}),
+              })
+            }
+          >
+            移除身份
+          </Button>
+        )}
+      </div>
+      {presence.enrolled && (
+        <p className="form-hint mt-3">
+          可分别补充轻微左转、右转、抬头或低头，每次保持一个姿势，最多保存 5
+          组。
+          低位摄像头可直接录入平时看屏幕的坐姿。新增样本须匹配已有身份；如需更换本人，请移除后重新录入。
+        </p>
+      )}
+      {(pending.has("presence:enroll") ||
+        pending.has("presence:verify") ||
+        pending.has("presence:enroll_add")) && (
+        <p className="form-hint mt-3" role="status">
+          请保持当前坐姿，确保五官完整入镜，采样期间尽量不要移动。不同角度请分次补充。
+        </p>
+      )}
+      <Separator className="form-separator" />
+      <Preference
+        label="自动检测在场状态"
+        description="关闭后不自动核验身份；仍可在解锁的应用中手动播放当前消息。"
+        checked={snapshot.settings.presence_enabled}
+        onChange={(value) => {
+          void saveSettings({ presence_enabled: value })
+        }}
+        disabled={pending.has("settings")}
+      />
+      <form
+        className="mt-6"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void saveSettings(
+            {
+              idle_seconds: idle,
+              identity_ttl_seconds: ttl,
+              away_poll_seconds: poll,
+            },
+            "检测时间已保存"
+          )
+        }}
+      >
+        <FieldGroup>
+          <NumberField
+            label="键鼠空闲多久后检查（秒）"
+            value={idle}
+            onValueChange={(value) => setIdle(value)}
+
+            min={15}
+            max={3600}
+            required
+          />
+          <div className="form-columns">
+            <NumberField
+              label="身份缓存最长有效期（秒）"
+              value={ttl}
+              onValueChange={(value) => setTtl(value)}
+              min={30}
+              max={300}
+              required
+              description="离开或锁屏会提前失效"
+            />
+            <NumberField
+              label="离开时的检查间隔（秒）"
+              value={poll}
+              onValueChange={(value) => setPoll(value)}
+              min={15}
+              max={600}
+              required
+              description="键鼠活动可提前触发核验"
+            />
+          </div>
+        </FieldGroup>
+        <div className="form-footer">
+          <BusyButton type="submit" busy={pending.has("settings")}>
+            保存检测节奏
+          </BusyButton>
+        </div>
+      </form>
+    </>
+  )
+}
+
+// Control when automatic speech should wait, including meeting protection.
+function QuietSettings() {
+  const { snapshot, pending, saveSettings } = useWorkspace()
+  const [start, setStart] = useState(snapshot.settings.quiet_start)
+  const [end, setEnd] = useState(snapshot.settings.quiet_end)
+  const [merge, setMerge] = useState(snapshot.settings.merge_window_seconds)
+  return (
+    <>
+      <h2 className="section-heading">让提醒有分寸</h2>
+      <p className="section-description">
+        暂停或勿扰时继续接收消息，等合适的时候再播放。消息优先级不会绕过身份和锁屏判断。
+      </p>
+      <Preference
+        label="暂停自动播报"
+        description="消息继续入队；不会清空待播内容。"
+        checked={snapshot.settings.paused}
+        onChange={(value) => {
+          void saveSettings({ paused: value })
+        }}
+        disabled={pending.has("settings")}
+      />
+      <Preference
+        label="勿扰"
+        description="暂缓自动播放，保留当前待处理消息。"
+        checked={snapshot.settings.quiet}
+        onChange={(value) => {
+          void saveSettings({ quiet: value })
+        }}
+        disabled={pending.has("settings")}
+      />
+      <Preference
+        label="定时勿扰"
+        description="使用本机时间，可跨越午夜。"
+        checked={snapshot.settings.quiet_schedule_enabled}
+        onChange={(value) => {
+          void saveSettings({ quiet_schedule_enabled: value })
+        }}
+        disabled={pending.has("settings")}
+      />
+      <Preference
+        label="会议期间暂缓播报"
+        description="根据本机可获得的设备占用信号谨慎判断；可随时手动启用勿扰。"
+        checked={snapshot.settings.pause_during_meetings}
+        onChange={(value) => {
+          void saveSettings({ pause_during_meetings: value })
+        }}
+        disabled={pending.has("settings")}
+      />
+      <form
+        className="mt-6"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void saveSettings(
+            {
+              quiet_start: start,
+              quiet_end: end,
+              merge_window_seconds: merge,
+            },
+            "播报安排已保存"
+          )
+        }}
+      >
+        <FieldGroup>
+          <div className="form-columns">
+            <TextField
+              label="勿扰开始"
+              type="time"
+              value={start}
+              onChange={(event) => setStart(event.target.value)}
+              required
+            />
+            <TextField
+              label="勿扰结束"
+              type="time"
+              value={end}
+              onChange={(event) => setEnd(event.target.value)}
+              required
+            />
+          </div>
+          <NumberField
+            label="普通消息合并窗口（秒）"
+
+            min={0}
+            max={60}
+            value={merge}
+            onValueChange={(value) => setMerge(value)}
+            required
+            description="仅合并同来源、同会话的普通消息。直接说话与紧急消息不等待合并。"
+          />
+        </FieldGroup>
+        <div className="form-footer">
+          <BusyButton type="submit" busy={pending.has("settings")}>
+            保存打扰规则
+          </BusyButton>
+        </div>
+      </form>
+    </>
+  )
+}
+
+function GeneralSettings() {
+  const { snapshot, pending, saveSettings, perform } = useWorkspace()
+  const { theme, setTheme } = useTheme()
+  const [salutation, setSalutation] = useState(
+    snapshot.settings.salutation ?? "先生"
+  )
+  const [host, setHost] = useState(snapshot.settings.server.host)
+  const [port, setPort] = useState(snapshot.settings.server.port)
+  return (
+    <>
+      <h2 className="section-heading">通用设置</h2>
+      <p className="section-description">
+        ORIS 在菜单栏安静运行。关闭主窗口后，接收和播报仍然继续。
+      </p>
+      <form
+        className="mb-6"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void perform(
+            "salutation",
+            () => api.settings({ salutation: salutation.trim() }),
+            "称呼已保存"
+          )
+        }}
+      >
+        <TextField
+          label="称呼"
+          value={salutation}
+          onChange={(event) => setSalutation(event.target.value)}
+          maxLength={40}
+          placeholder="例如：先生"
+          description="用于问候语。留空时直接问好，不添加称呼。"
+        />
+        <div className="form-footer">
+          <BusyButton type="submit" busy={pending.has("salutation")}>
+            保存称呼
+          </BusyButton>
+        </div>
+      </form>
+      <FieldGroup>
+        <ChoiceField
+          label="外观"
+          value={theme}
+          onChange={(value) => setTheme(value as "light" | "dark" | "system")}
+          options={[
+            { value: "system", label: "跟随系统" },
+            { value: "light", label: "浅色" },
+            { value: "dark", label: "深色" },
+          ]}
+        />
+      </FieldGroup>
+      <div className="mt-4">
+        <Preference
+          label="在 Dock 中显示"
+          description="关闭后仍可从菜单栏打开 ORIS。"
+          checked={snapshot.settings.show_in_dock ?? true}
+          onChange={(value) => void saveSettings({ show_in_dock: value })}
+          disabled={pending.has("settings")}
+        />
+
+        <Preference
+          label="登录时启动"
+          description="登录 macOS 后自动启动 ORIS。"
+          checked={snapshot.settings.autostart}
+          onChange={(value) => {
+            void saveSettings({ autostart: value })
+          }}
+          disabled={pending.has("settings")}
+        />
+      </div>
+      <Separator className="form-separator" />
+      <h3 className="section-heading">本地接口</h3>
+      <Preference
+        label="允许应用与 AI 接入"
+        description="需要每个来源独立的访问令牌；在“接入”中管理。"
+        checked={snapshot.settings.server.enabled}
+        onChange={(value) => {
+          void saveSettings({ server: { enabled: value } })
+        }}
+        disabled={pending.has("settings")}
+      />
+      <form
+        className="mt-6"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void saveSettings(
+            { server: { host, port } },
+            "接口设置已保存，请查看连接状态"
+          )
+        }}
+      >
+        <FieldGroup>
+          <ChoiceField
+            label="监听范围"
+            value={host}
+            onChange={setHost}
+            options={[
+              { value: "127.0.0.1", label: "仅这台 Mac（127.0.0.1）" },
+              { value: "0.0.0.0", label: "允许局域网（0.0.0.0）" },
+            ]}
+            description="外网域名、HTTPS 或隧道由你自行配置。"
+          />
+          <NumberField
+            label="端口"
+            value={port}
+            onValueChange={(value) => setPort(value)}
+
+            min={1024}
+            max={65535}
+            required
+          />
+        </FieldGroup>
+        <div className="form-footer">
+          <BusyButton type="submit" busy={pending.has("settings")}>
+            保存接口设置
+          </BusyButton>
+        </div>
+      </form>
+      <Separator className="form-separator" />
+      <Button
+        variant="outline"
+        onClick={() => {
+          void saveSettings(
+            { onboarding_completed: false },
+            "首次引导已恢复，回到收件箱继续"
+          )
+        }}
+      >
+        重新显示首次引导
+      </Button>
+    </>
+  )
+}
+
+// Show live permission checks and controls for stored app data.
+function PrivacySettings() {
+  const { snapshot, pending, confirm, saveSettings } = useWorkspace()
+  const { refreshing, preview, error, refresh } = usePermissions()
+  const [days, setDays] = useState(snapshot.settings.retention_days)
+  return (
+    <>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="section-heading">权限与数据</h2>
+        <BusyButton
+          variant="outline"
+          size="sm"
+          disabled={preview}
+          busy={refreshing}
+          onClick={() => {
+            void refresh()
+          }}
+        >
+          刷新权限状态
+        </BusyButton>
+      </div>
+      <p className="section-description">
+        以下四项是 ORIS
+        的必要权限。任意一项被撤销或无法核验时，应用会返回授权页面，暂停继续操作。
+      </p>
+      {error && (
+        <Alert variant="destructive" className="mb-4">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      <PermissionList />
+      <Separator className="form-separator" />
+      <h3 className="section-heading">凭据配置</h3>
+      <p className="section-description">
+        可先在本地 .env
+        填写密钥与邮箱授权码。环境配置优先；移除对应环境配置后，也可以在界面中保存到系统钥匙串。
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Badge variant="outline">
+          <KeyRound data-icon="inline-start" />
+          {snapshot.diagnostics.env_loaded ? ".env 已加载" : ".env 尚未加载"}
+        </Badge>
+        <Badge variant="outline">
+          MiniMax {snapshot.secret_status.minimax ? "已配置" : "待填写"}
+        </Badge>
+        <Badge variant="outline">
+          摘要 AI {snapshot.secret_status.summary ? "已配置" : "待填写"}
+        </Badge>
+      </div>
+      {snapshot.diagnostics.env_path && (
+        <p className="form-hint mt-3 font-mono break-all">
+          {snapshot.diagnostics.env_path}
+        </p>
+      )}
+      <Separator className="form-separator" />
+      <h3 className="section-heading">本地消息保留</h3>
+      <form
+        className="mt-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void saveSettings({ retention_days: days }, "保留天数已保存")
+        }}
+      >
+        <FieldGroup>
+          <NumberField
+            label="保留天数"
+            value={days}
+            onValueChange={(value) => setDays(value)}
+
+            min={1}
+            max={365}
+            required
+            description="到期清理原文与播报记录。人脸特征通过“在场与身份”单独移除。"
+          />
+        </FieldGroup>
+        <div className="form-footer">
+          <BusyButton type="submit" busy={pending.has("settings")}>
+            保存保留期限
+          </BusyButton>
+          <Button
+            variant="destructive"
+            type="button"
+            onClick={() =>
+              confirm({
+                title: "清空本地消息与播报记录？",
+                description:
+                  "将删除本地保存的原文、摘要与任务记录。来源配置、凭据和本人身份不会被删除。此操作无法撤销。",
+                label: "清空消息记录",
+                destructive: true,
+                onConfirm: () => api.clearHistory(),
+              })
+            }
+          >
+            <Trash2 data-icon="inline-start" />
+            清空消息记录
+          </Button>
+        </div>
+      </form>
+    </>
+  )
+}
+
+export function SettingsPage({
+  initialSection = "general",
+  onSectionChange,
+}: {
+  initialSection?: string
+  onSectionChange?: () => void
+}) {
+  const [section, setSection] = useState(initialSection)
+  const content =
+    section === "voice" ? (
+      <VoiceSettings />
+    ) : section === "summary" ? (
+      <SummarySettings />
+    ) : section === "presence" ? (
+      <PresenceSettings />
+    ) : section === "quiet" ? (
+      <QuietSettings />
+    ) : section === "general" ? (
+      <GeneralSettings />
+    ) : (
+      <PrivacySettings />
+    )
+  return (
+    <div className="settings-layout">
+      <nav className="settings-nav" aria-label="设置分类">
+        {sections.map((item) => (
+          <button
+            key={item.id}
+            aria-current={section === item.id ? "page" : undefined}
+            onClick={() => {
+              if (item.id !== section) {
+                onSectionChange?.()
+                setSection(item.id)
+              }
+            }}
+          >
+            {item.label}
+          </button>
+        ))}
+      </nav>
+      <div
+        className="settings-content"
+        key={section}
+        role="region"
+        aria-label="设置内容"
+        tabIndex={0}
+      >
+        {content}
+      </div>
+    </div>
+  )
+}

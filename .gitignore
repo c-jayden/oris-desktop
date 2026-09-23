@@ -11,6 +11,14 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+.env.*
+!.env.example
+.native-build/
+src-tauri/resources/native/*
+!src-tauri/resources/native/.gitkeep
+# Temporary native build folders are generated files, not source code.
+src-tauri/resources/oris-native-*/
 
 # Editor directories and files
 .vscode/*
@@ -22,3 +30,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Python checks and local integration credentials
+__pycache__/
+*.py[cod]
+codex-hook.json

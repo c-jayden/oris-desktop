@@ -1,0 +1,51 @@
+# Rust dependencies and app build options. Runtime user settings live outside this file.
+[package]
+name = "oris-desktop"
+version = "0.1.0"
+description = "ORIS desktop presence and voice companion"
+authors = ["Jayden H"]
+license = ""
+repository = ""
+edition = "2021"
+rust-version = "1.95"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+name = "oris_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.6.3", features = [] }
+
+[dependencies]
+serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+log = "0.4"
+tauri = { version = "2.11.6", features = ["tray-icon"] }
+tauri-plugin-log = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "process", "io-util"] }
+axum = "0.8"
+tower-http = { version = "0.6", features = ["limit", "trace"] }
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rodio = { version = "0.20.1", default-features = false, features = ["mp3", "wav"] }
+cpal = "0.15"
+security-framework = "3"
+imap = "2.4.1"
+imap-proto = "0.10.2"
+native-tls = "0.2"
+mailparse = "0.16"
+hex = "0.4"
+libc = "0.2"
+plist = "1.7"
+uuid = { version = "1", features = ["v4", "serde"] }
+sha2 = "0.10"
+dotenvy = "0.15"
+chrono = { version = "0.4", features = ["serde"] }
+tauri-plugin-autostart = "2"
+
+[dev-dependencies]
+tempfile = "3"
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }

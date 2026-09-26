@@ -3,9 +3,9 @@ use cpal::traits::{DeviceTrait, HostTrait};
 use rodio::{Decoder, OutputStream, Sink, Source};
 use serde::Serialize;
 use std::io::Cursor;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize)]
@@ -46,18 +46,32 @@ enum Command {
 pub struct AudioPlayer {
     sender: Sender<Command>,
     generation: Arc<AtomicU64>,
+    muted: Arc<AtomicBool>,
+    // Serialize authorization changes with the worker's final call to play.
+    playback_gate: Arc<Mutex<()>>,
 }
 
 impl AudioPlayer {
     pub fn new() -> Result<Self, String> {
         let (sender, receiver) = mpsc::channel();
         let generation = Arc::new(AtomicU64::new(0));
+        let muted = Arc::new(AtomicBool::new(false));
+        let playback_gate = Arc::new(Mutex::new(()));
         let worker_generation = Arc::clone(&generation);
+        let worker_muted = Arc::clone(&muted);
+        let worker_playback_gate = Arc::clone(&playback_gate);
         std::thread::Builder::new()
             .name("oris-audio".into())
-            .spawn(move || audio_worker(receiver, worker_generation))
+            .spawn(move || {
+                audio_worker(receiver, worker_generation, worker_muted, worker_playback_gate)
+            })
             .map_err(|error| format!("Could not start audio worker: {error}"))?;
-        Ok(Self { sender, generation })
+        Ok(Self {
+            sender,
+            generation,
+            muted,
+            playback_gate,
+        })
     }
 
     pub fn play(&self, bytes: Vec<u8>, device: Option<String>, volume: f32) -> Result<(), String> {
@@ -88,15 +102,25 @@ impl AudioPlayer {
         if !volume.is_finite() || !(0.0..=1.0).contains(&volume) {
             return Err("Volume must be between 0 and 1".into());
         }
-        let generation = self
-            .generation
-            .fetch_add(1, Ordering::SeqCst)
-            .wrapping_add(1);
+        let generation = {
+            let _gate = self
+                .playback_gate
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if self.muted.load(Ordering::SeqCst) {
+                return Err("Audio playback is muted".into());
+            }
+            self.generation.fetch_add(1, Ordering::SeqCst).wrapping_add(1)
+        };
         let result =
             self.request(|reply| Command::Prepare(bytes, device, volume, generation, reply));
         if result.is_err() {
             // A slow native output initialization must not start playing after
             // the caller has timed out or revoked this request.
+            let _gate = self
+                .playback_gate
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
             let _ = self.generation.compare_exchange(
                 generation,
                 generation.wrapping_add(1),
@@ -117,8 +141,15 @@ impl AudioPlayer {
     }
 
     fn resume_generation(&self, generation: u64) -> Result<(), String> {
+        if self.muted.load(Ordering::SeqCst) {
+            return Err("Audio playback is muted".into());
+        }
         let result = self.request(|reply| Command::Resume(generation, reply));
         if result.is_err() {
+            let _gate = self
+                .playback_gate
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
             let revoked = generation.wrapping_add(1);
             if self
                 .generation
@@ -133,15 +164,40 @@ impl AudioPlayer {
     }
 
     pub fn stop(&self) -> Result<(), String> {
-        let generation = self
-            .generation
-            .fetch_add(1, Ordering::SeqCst)
-            .wrapping_add(1);
+        let generation = {
+            let _gate = self
+                .playback_gate
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            self.generation.fetch_add(1, Ordering::SeqCst).wrapping_add(1)
+        };
         self.request(|reply| Command::Stop(generation, reply))
+    }
+
+    /// Keep mute authorization in memory before configuration is persisted.
+    /// Unmuting never grants an earlier preparation permission to play again.
+    pub fn set_muted(&self, muted: bool) {
+        let _gate = self
+            .playback_gate
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        self.muted.store(muted, Ordering::SeqCst);
+        if muted {
+            self.stop_now_locked();
+        }
     }
 
     /// Revoke pending preparation immediately without waiting for native audio.
     pub fn stop_now(&self) {
+        let _gate = self
+            .playback_gate
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        self.stop_now_locked();
+    }
+
+    // The caller holds playback_gate; sending a command never waits for audio.
+    fn stop_now_locked(&self) {
         let generation = self
             .generation
             .fetch_add(1, Ordering::SeqCst)
@@ -274,13 +330,26 @@ fn verify_output_device(expected_name: &str) -> Result<(), String> {
     ))
 }
 
+fn playback_authorized(requested_generation: u64, current_generation: u64, muted: bool) -> bool {
+    !muted && requested_generation == current_generation
+}
+
 // Process audio commands in order. Version numbers stop cancelled audio from starting late.
-fn audio_worker(receiver: Receiver<Command>, generation: Arc<AtomicU64>) {
+fn audio_worker(
+    receiver: Receiver<Command>,
+    generation: Arc<AtomicU64>,
+    muted: Arc<AtomicBool>,
+    playback_gate: Arc<Mutex<()>>,
+) {
     let mut playback: Option<ActivePlayback> = None;
     while let Ok(command) = receiver.recv() {
         match command {
             Command::Prepare(bytes, device, volume, requested_generation, reply) => {
-                if generation.load(Ordering::SeqCst) != requested_generation {
+                if !playback_authorized(
+                    requested_generation,
+                    generation.load(Ordering::SeqCst),
+                    muted.load(Ordering::SeqCst),
+                ) {
                     let _ = reply.send(Err("Audio playback request was cancelled".into()));
                     continue;
                 }
@@ -288,9 +357,17 @@ fn audio_worker(receiver: Receiver<Command>, generation: Arc<AtomicU64>) {
                     active.sink.stop();
                 }
                 match start_playback(bytes, device, volume, requested_generation) {
-                    Ok(active) if generation.load(Ordering::SeqCst) == requested_generation => {
+                    Ok(active) if playback_authorized(
+                        requested_generation,
+                        generation.load(Ordering::SeqCst),
+                        muted.load(Ordering::SeqCst),
+                    ) => {
                         if reply.send(Ok(())).is_ok()
-                            && generation.load(Ordering::SeqCst) == requested_generation
+                            && playback_authorized(
+                                requested_generation,
+                                generation.load(Ordering::SeqCst),
+                                muted.load(Ordering::SeqCst),
+                            )
                         {
                             playback = Some(active);
                         } else {
@@ -313,10 +390,17 @@ fn audio_worker(receiver: Receiver<Command>, generation: Arc<AtomicU64>) {
                 let _ = reply.send(Ok(()));
             }
             Command::Resume(requested_generation, reply) => {
+                let _gate = playback_gate
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
                 let result = match &playback {
                     Some(active)
                         if active.generation == requested_generation
-                            && generation.load(Ordering::SeqCst) == requested_generation =>
+                            && playback_authorized(
+                                requested_generation,
+                                generation.load(Ordering::SeqCst),
+                                muted.load(Ordering::SeqCst),
+                            ) =>
                     {
                         active.sink.play();
                         Ok(())
@@ -379,5 +463,37 @@ fn audio_worker(receiver: Receiver<Command>, generation: Arc<AtomicU64>) {
     }
     if let Some(active) = playback {
         active.sink.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{playback_authorized, AudioPlayer, Command};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
+
+    #[test]
+    fn mute_blocks_cloned_handles_and_unmute_preserves_revocation() {
+        // No worker or native output is created for this command protocol test.
+        let (sender, receiver) = mpsc::channel();
+        let player = AudioPlayer {
+            sender,
+            generation: Arc::new(AtomicU64::new(7)),
+            muted: Arc::new(AtomicBool::new(false)),
+            playback_gate: Arc::new(Mutex::new(())),
+        };
+        let other = player.clone();
+        player.set_muted(true);
+        assert!(other.muted.load(Ordering::SeqCst));
+        assert!(matches!(receiver.try_recv(), Ok(Command::Stop(8, _))));
+        assert!(other.prepare(vec![1], None, 1.0).is_err());
+        assert!(other.resume().is_err());
+        assert!(receiver.try_recv().is_err());
+
+        other.set_muted(false);
+        assert!(!player.muted.load(Ordering::SeqCst));
+        assert!(!playback_authorized(7, player.generation.load(Ordering::SeqCst), false));
+        assert_eq!(player.generation.load(Ordering::SeqCst), 8);
+        assert!(receiver.try_recv().is_err());
     }
 }

@@ -1,4 +1,4 @@
-// Compare camera face features with one saved owner profile, entirely on this Mac.
+// Compare camera face features with one saved owner profile, entirely on this computer.
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::Mutex;
@@ -156,17 +156,26 @@ fn load_owner(allow_ui: bool) -> Result<Option<OwnerProfile>, String> {
     decoded.map(Some)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_os = "windows")]
+fn load_owner(_allow_ui: bool) -> Result<Option<OwnerProfile>, String> {
+    super::windows::read_protected("identity:owner")?.map(|mut bytes| {
+        let result = decode_profile(&bytes);
+        bytes.fill(0);
+        result
+    }).transpose()
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn read_owner() -> Result<Option<OwnerProfile>, String> {
     let mut cache = OWNER_CACHE.lock().map_err(|_| "身份档案暂不可读")?;
     cache.get_or_insert_with(|| load_owner(false)).clone()
 }
 pub fn identity_profile_status() -> Result<usize, String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         read_owner().map(|profile| profile.map_or(0, |p| p.len()))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         Ok(0)
     }
@@ -174,14 +183,14 @@ pub fn identity_profile_status() -> Result<usize, String> {
 // Only this explicit UI action may show a Keychain authorization dialog.
 pub fn unlock_identity() -> Result<usize, String> {
     let _guard = IDENTITY_OPERATION.lock().map_err(|_| "身份操作正在进行")?;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         let mut cache = OWNER_CACHE.lock().map_err(|_| "身份档案暂不可读")?;
         let result = load_owner(true);
         *cache = Some(result.clone());
         result.map(|profile| profile.map_or(0, |p| p.len()))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         Err("身份档案仅支持 macOS".into())
     }
@@ -191,6 +200,12 @@ pub fn forget_identity() -> Result<(), String> {
     let _guard = IDENTITY_OPERATION
         .lock()
         .map_err(|_| "身份服务暂时不可用，请重试")?;
+    #[cfg(target_os = "windows")]
+    {
+        super::windows::delete_protected("identity:owner")?;
+        *OWNER_CACHE.lock().map_err(|_| "Identity cache is unavailable")? = Some(Ok(None));
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     {
         let status = unsafe { crate::platform::native::ffi::oris_identity_forget() };
@@ -200,7 +215,7 @@ pub fn forget_identity() -> Result<(), String> {
         *OWNER_CACHE.lock().map_err(|_| "身份档案暂不可读")? = Some(Ok(None));
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         Err("身份录入需要 macOS 钥匙串".into())
     }
@@ -219,9 +234,9 @@ pub fn verify_identity(
     let _guard = IDENTITY_OPERATION
         .try_lock()
         .map_err(|_| "身份操作正在进行，请稍后")?;
-    #[cfg(target_os = "macos")]
-    let response = verify_macos(action, resource_dir, device_id);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    let response = verify_native(action, resource_dir, device_id);
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let response: Result<FaceResult, String> = {
         let _ = (resource_dir, device_id);
         Ok(result("unavailable", "人脸核验仅支持 macOS", false))
@@ -233,9 +248,12 @@ pub fn verify_identity(
     })
 }
 
-#[cfg(target_os = "macos")]
-fn verify_macos(action: &str, resources: &Path, device_id: &str) -> Result<FaceResult, String> {
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn verify_native(action: &str, resources: &Path, device_id: &str) -> Result<FaceResult, String> {
+    #[cfg(target_os = "macos")]
     use crate::platform::native::ffi;
+    #[cfg(target_os = "windows")]
+    use crate::platform::windows::ffi;
     use std::ffi::{CStr, CString};
     let owner = read_owner()?;
     let enrolled = owner.is_some();
@@ -268,42 +286,11 @@ fn verify_macos(action: &str, resources: &Path, device_id: &str) -> Result<FaceR
     };
     let detector = locate("face_detection_yunet_2023mar.onnx")?;
     let recognizer = locate("face_recognition_sface_2021dec.onnx")?;
-    let device = CString::new(device_id).map_err(|_| "摄像头标识无效")?;
-    let mut pointer = std::ptr::null_mut();
-    let (mut width, mut height, mut count) = (0, 0, 0);
-    let status = unsafe {
-        ffi::oris_camera_burst(
-            device.as_ptr(),
-            &mut pointer,
-            &mut width,
-            &mut height,
-            &mut count,
-        )
+    let frames = match capture_frames(device_id) {
+        Ok(frames) => frames,
+        Err(detail) => return Ok(result("unavailable", detail, enrolled)),
     };
-    if status != 0 {
-        let detail = super::camera::error_text(status);
-        return Ok(result("unavailable", detail, enrolled));
-    }
-    struct Frames(*mut std::ffi::c_void);
-    impl Drop for Frames {
-        fn drop(&mut self) {
-            unsafe {
-                ffi::oris_native_free(self.0);
-            }
-        }
-    }
-    let frames = Frames(pointer);
-    if frames.0.is_null()
-        || !(1..=4096).contains(&width)
-        || !(1..=4096).contains(&height)
-        || !(3..=8).contains(&count)
-    {
-        return Ok(result(
-            "unavailable",
-            "摄像头返回的画面数据异常，请重试",
-            enrolled,
-        ));
-    }
+    let (width, height, count) = (frames.width, frames.height, frames.count);
     // A longer burst tolerates missed detections without treating them as identity matches.
     let frame_size = width as usize * height as usize * 4;
     let mut features = Vec::new();
@@ -318,7 +305,7 @@ fn verify_macos(action: &str, resources: &Path, device_id: &str) -> Result<FaceR
         let mut error = [0_i8; 1024];
         let status = unsafe {
             ffi::oris_face_embedding(
-                frames.0.cast::<u8>().add(index * frame_size),
+                frames.bytes.as_ptr().add(index * frame_size),
                 width,
                 height,
                 detector.as_ptr(),
@@ -429,11 +416,9 @@ fn verify_macos(action: &str, resources: &Path, device_id: &str) -> Result<FaceR
         profile.push(mean);
         let samples = profile.len();
         let mut bytes = encode_profile(&profile)?;
-        let status = unsafe { ffi::oris_identity_write(bytes.as_ptr().cast(), bytes.len() as i32) };
+        let saved = save_owner(&bytes);
         bytes.fill(0);
-        if status != 0 {
-            return Err(format!("无法保存身份档案（状态码 {status}）"));
-        }
+        saved?;
         *OWNER_CACHE.lock().map_err(|_| "身份档案暂不可读")? = Some(Ok(Some(profile)));
         return finish(
             if action == "enroll" {
@@ -446,6 +431,44 @@ fn verify_macos(action: &str, resources: &Path, device_id: &str) -> Result<FaceR
         );
     }
     finish("owner", format!("{summary}，身份核验通过。"), true)
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+struct CapturedFrames { bytes: Vec<u8>, width: i32, height: i32, count: usize }
+
+#[cfg(target_os = "windows")]
+fn capture_frames(device_id: &str) -> Result<CapturedFrames, String> {
+    let device_id = super::camera::resolve_device(device_id)?;
+    let frames = super::windows_camera::burst(&device_id)?;
+    Ok(CapturedFrames { bytes: frames.bytes, width: frames.width, height: frames.height, count: frames.count })
+}
+
+#[cfg(target_os = "macos")]
+fn capture_frames(device_id: &str) -> Result<CapturedFrames, String> {
+    use crate::platform::native::ffi;
+    let device_id = super::camera::resolve_device(device_id)?;
+    let device = std::ffi::CString::new(device_id).map_err(|_| "Invalid camera identifier")?;
+    let mut pointer = std::ptr::null_mut();
+    let (mut width, mut height, mut count) = (0, 0, 0);
+    let status = unsafe { ffi::oris_camera_burst(device.as_ptr(), &mut pointer, &mut width, &mut height, &mut count) };
+    if status != 0 { return Err(super::camera::error_text(status).into()); }
+    if pointer.is_null() { return Err("Camera returned no frames".into()); }
+    let result = if (1..=1920).contains(&width) && (1..=1920).contains(&height) && (3..=8).contains(&count) {
+        let length = width as usize * height as usize * 4 * count as usize;
+        Ok(CapturedFrames { bytes: unsafe { std::slice::from_raw_parts(pointer.cast::<u8>(), length) }.to_vec(), width, height, count: count as usize })
+    } else { Err("Camera returned invalid frame dimensions".into()) };
+    unsafe { ffi::oris_native_free(pointer); }
+    result
+}
+
+#[cfg(target_os = "windows")]
+fn save_owner(bytes: &[u8]) -> Result<(), String> { super::windows::write_protected("identity:owner", bytes) }
+
+#[cfg(target_os = "macos")]
+fn save_owner(bytes: &[u8]) -> Result<(), String> {
+    let status = unsafe { crate::platform::native::ffi::oris_identity_write(bytes.as_ptr().cast(), bytes.len() as i32) };
+    if status != 0 { return Err(format!("Could not save identity profile (code {status})")); }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -15,6 +15,24 @@ beforeEach(() => {
 })
 
 describe("desktop boundary", () => {
+  it("keeps history access separate from speech controls", async () => {
+    tauri.isTauri.mockReturnValue(true)
+    tauri.invoke.mockResolvedValue(undefined)
+    await api.configureHistoryPassword("test-password")
+    await api.unlockHistory("test-password")
+    await api.lockHistory()
+    await api.unlockHistoryFace()
+    await api.setMuted(true)
+    await api.checkAndSpeak()
+    expect(tauri.invoke.mock.calls).toEqual([
+      ["configure_history_password", { password: "test-password" }],
+      ["unlock_history", { password: "test-password" }],
+      ["lock_history", undefined],
+      ["unlock_history_face", undefined],
+      ["set_muted", { muted: true }],
+      ["check_and_speak", undefined],
+    ])
+  })
   it("shows an explicit empty preview without pretending to connect", async () => {
     expect(await api.snapshot()).toBe(previewSnapshot)
     expect(previewSnapshot.jobs).toEqual([])
@@ -22,14 +40,13 @@ describe("desktop boundary", () => {
     await expect(api.speak("Hello")).rejects.toThrow("界面预览")
     expect(tauri.invoke).not.toHaveBeenCalled()
   })
-  it("sends private confirmation and source arguments in snake_case", async () => {
+  it("sends playback and source arguments without sensitivity confirmation", async () => {
     tauri.isTauri.mockReturnValue(true)
     tauri.invoke.mockResolvedValue(undefined)
-    await api.job("job-1", "play", true)
+    await api.job("job-1", "play")
     expect(tauri.invoke).toHaveBeenCalledWith("job_action", {
       id: "job-1",
       action: "play",
-      confirm_private: true,
     })
     await api.test("mail", "source-1")
     expect(tauri.invoke).toHaveBeenCalledWith("test_connection", {

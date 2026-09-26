@@ -83,10 +83,9 @@ pub struct PermissionReport {
 
 impl PermissionReport {
     pub fn is_ready(&self) -> bool {
-        self.camera == "authorized"
-            && self.accessibility
-            && self.input_monitoring
-            && self.full_disk_access == "authorized"
+        // Sources and camera checks validate their own capability. Core API,
+        // mail, storage and speech do not require camera or notification access.
+        cfg!(any(target_os = "macos", target_os = "windows"))
     }
 }
 
@@ -123,7 +122,15 @@ pub fn permissions() -> PermissionReport {
             },
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    PermissionReport {
+        camera: super::windows_camera::permission_status().into(),
+        accessibility: true,
+        input_monitoring: true,
+        full_disk_access: "not_required".into(),
+        full_disk_detail: "Windows notification access is requested separately when that source is enabled.".into(),
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     PermissionReport {
         camera: "unavailable".into(),
         accessibility: false,
@@ -203,6 +210,8 @@ fn full_disk_access_probe() -> (String, String) {
 }
 
 pub fn initialize() {
+    #[cfg(target_os = "windows")]
+    super::windows::initialize();
     #[cfg(target_os = "macos")]
     unsafe {
         ffi::oris_native_initialize()
@@ -212,15 +221,19 @@ pub fn initialize() {
 /// Register a nonblocking callback for screen lock, system/display sleep, and
 /// inactive sessions. The bridge invokes it outside its state lock.
 pub fn set_block_callback(callback: extern "C" fn()) {
+    #[cfg(target_os = "windows")]
+    super::windows::set_block_callback(callback);
     #[cfg(target_os = "macos")]
     unsafe {
         ffi::oris_set_block_callback(Some(callback))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = callback;
 }
 
 pub fn snapshot() -> Value {
+    #[cfg(target_os = "windows")]
+    { return super::windows::snapshot(); }
     #[cfg(target_os = "macos")]
     unsafe {
         match ffi::take_json(ffi::oris_native_snapshot()) {
@@ -234,7 +247,7 @@ pub fn snapshot() -> Value {
             }
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     json!({"locked": true, "idle_seconds": 0.0, "input_source_pid": -1,
         "input_is_synthetic": true, "accessibility": false, "input_monitoring": false,
         "input_tap_active": false, "camera_permission": "unavailable",
@@ -243,6 +256,8 @@ pub fn snapshot() -> Value {
 }
 
 pub fn request_camera_permission() {
+    #[cfg(target_os = "windows")]
+    { let _ = open_settings("camera"); }
     #[cfg(target_os = "macos")]
     unsafe {
         ffi::oris_request_camera_permission()
@@ -273,32 +288,107 @@ pub fn set_notifications_enabled(enabled: bool) {
 }
 
 pub fn installed_applications() -> Result<Value, String> {
+    #[cfg(target_os = "windows")]
+    { return super::windows::installed_applications(); }
     #[cfg(target_os = "macos")]
     unsafe {
         ffi::take_json(ffi::oris_installed_applications())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         Ok(json!([]))
     }
 }
 
 pub fn choose_script() -> Result<Value, String> {
+    #[cfg(target_os = "windows")]
+    { return super::windows::choose_script(); }
     #[cfg(target_os = "macos")]
     unsafe {
         ffi::take_json(ffi::oris_choose_script())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         Err("文件选择仅支持 macOS".into())
     }
 }
 
 pub fn set_activity_callback(callback: extern "C" fn()) {
+    #[cfg(target_os = "windows")]
+    super::windows::set_activity_callback(callback);
     #[cfg(target_os = "macos")]
     unsafe {
         ffi::oris_set_activity_callback(Some(callback));
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = callback;
+}
+
+// Only fixed OS settings destinations are accepted, never arbitrary commands.
+pub fn open_settings(pane: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use ::windows::core::PCWSTR;
+        use ::windows::Win32::UI::Shell::ShellExecuteW;
+        use ::windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let uri = match pane {
+            "camera" => { super::windows_camera::retry_permission(); "ms-settings:privacy-webcam" },
+            "notifications" | "notification" | "full_disk_access" => "ms-settings:privacy-notifications",
+            "microphone" => "ms-settings:privacy-microphone",
+            "accessibility" | "input_monitoring" => "ms-settings:easeofaccess",
+            _ => return Err("Unknown Windows settings pane".into()),
+        };
+        let value: Vec<u16> = uri.encode_utf16().chain(Some(0)).collect();
+        let operation: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
+        let handle = unsafe { ShellExecuteW(None, PCWSTR(operation.as_ptr()), PCWSTR(value.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+        if handle.0 as isize <= 32 { return Err("Could not open Windows Settings".into()); }
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let suffix = match pane {
+            "camera" => "Privacy_Camera", "microphone" => "Privacy_Microphone",
+            "accessibility" => "Privacy_Accessibility", "input_monitoring" => "Privacy_ListenEvent",
+            "full_disk_access" | "notifications" | "notification" => "Privacy_AllFiles",
+            _ => return Err("Unknown macOS settings pane".into()),
+        };
+        return std::process::Command::new("/usr/bin/open")
+            .arg(format!("x-apple.systempreferences:com.apple.preference.security?{suffix}"))
+            .spawn().map(|_| ()).map_err(|e| e.to_string());
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    { let _ = pane; Err("System settings are unsupported on this platform".into()) }
+}
+
+pub fn capabilities() -> Value {
+    #[cfg(target_os = "windows")]
+    {
+        let notifications = super::windows_notifications::access_status();
+        return json!({"platform":"windows", "camera_assist":true,
+            "notifications":notifications["available"].as_bool().unwrap_or(false),
+            "notification_status":notifications["status"].as_str().unwrap_or("unknown"),
+            "input_activity":true,"history_face_unlock":true});
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let notifications = super::notifications::access_status();
+        return json!({"platform":"macos", "camera_assist":true,
+            "notifications":notifications["available"].as_bool().unwrap_or(false),
+            "notification_status":notifications["status"].as_str().unwrap_or("unknown"),
+            "input_activity":true,"history_face_unlock":true});
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    json!({"platform":std::env::consts::OS,"camera_assist":false,"notifications":false,
+        "notification_status":"unsupported","input_activity":false,"history_face_unlock":false})
+}
+
+/// Invoke on the Tauri UI thread. The Windows consent operation is asynchronous;
+/// refresh capabilities afterward to observe approval, dismissal or denial.
+pub fn request_notification_permission() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    { return super::windows_notifications::request_permission(); }
+    #[cfg(target_os = "macos")]
+    { return open_settings("notifications"); }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    Err("Notification listening is unsupported on this platform".into())
 }

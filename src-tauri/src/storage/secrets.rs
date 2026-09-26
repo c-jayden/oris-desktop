@@ -44,7 +44,7 @@ pub fn get_secret_origin(name: &str) -> String {
         return "env".into();
     }
     match get_secret(name) {
-        Ok(Some(_)) => "keychain".into(),
+        Ok(Some(_)) => if cfg!(target_os = "windows") { "windows_dpapi" } else { "keychain" }.into(),
         Ok(None) => "missing".into(),
         Err(_) => "unavailable".into(),
     }
@@ -157,12 +157,12 @@ pub fn delete_secret(name: &str) -> Result<(), String> {
         .insert(name.into(), Ok(None));
     Ok(())
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn authorize_secret(_name: &str) -> Result<(), String> {
     Err("凭据存储需要 macOS".into())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn get_secret(name: &str) -> Result<Option<String>, String> {
     validate_name(name)?;
     if let Some(value) = environment_name(name).and_then(|key| environment_secret(&key)) {
@@ -171,16 +171,40 @@ pub fn get_secret(name: &str) -> Result<Option<String>, String> {
     Err("ORIS secret storage currently requires macOS Keychain".into())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn set_secret(name: &str, _value: &str) -> Result<(), String> {
     validate_name(name)?;
     Err("ORIS secret storage currently requires macOS Keychain".into())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn delete_secret(name: &str) -> Result<(), String> {
     validate_name(name)?;
     Err("ORIS secret storage currently requires macOS Keychain".into())
+}
+
+#[cfg(target_os = "windows")]
+pub fn authorize_secret(name: &str) -> Result<(), String> { get_secret(name).map(|_| ()) }
+
+#[cfg(target_os = "windows")]
+pub fn get_secret(name: &str) -> Result<Option<String>, String> {
+    validate_name(name)?;
+    if let Some(value) = environment_name(name).and_then(|key| environment_secret(&key)) { return Ok(Some(value)); }
+    crate::platform::windows::read_protected(name)?.map(|bytes| {
+        String::from_utf8(bytes).map_err(|_| "Stored credential is not valid UTF-8".into())
+    }).transpose()
+}
+
+#[cfg(target_os = "windows")]
+pub fn set_secret(name: &str, value: &str) -> Result<(), String> {
+    validate_name(name)?;
+    crate::platform::windows::write_protected(name, value.as_bytes())
+}
+
+#[cfg(target_os = "windows")]
+pub fn delete_secret(name: &str) -> Result<(), String> {
+    validate_name(name)?;
+    crate::platform::windows::delete_protected(name)
 }
 
 #[cfg(all(test, target_os = "macos"))]

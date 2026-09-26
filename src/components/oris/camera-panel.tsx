@@ -91,7 +91,7 @@ export function CameraPanel({
         if (!frame.active || frame.error)
           throw new Error(frame.error || "摄像头预览已停止")
         if (frame.image && frame.sequence !== sequence) {
-          if (!frame.image.startsWith("data:image/jpeg;base64,"))
+          if (!/^data:image\/(?:jpeg|png);base64,/.test(frame.image))
             throw new Error("摄像头返回了无效画面")
           sequence = frame.sequence
           lastFrame = Date.now()

@@ -37,6 +37,8 @@ export function shouldReturnToSetup(
       )
     )
   if (!action || action.sequence <= visit.sequence) return false
+  if (visit.stepId === "mode")
+    return action.key === "settings" || action.key.startsWith("presence:")
   if (visit.stepId === "voice")
     return action.key === "test-minimax" || action.key === "voice-save"
   if (visit.stepId === "sources")

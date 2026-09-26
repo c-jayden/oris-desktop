@@ -3,7 +3,7 @@ use crate::{
     app::core::{gate, invalidate, Runtime},
     domain::model::*,
 };
-use std::time::{Duration, Instant};
+
 
 fn job(private: bool) -> Job {
     Job {
@@ -28,115 +28,83 @@ fn job(private: bool) -> Job {
         handled: false,
     }
 }
-fn verified() -> (Settings, Runtime) {
-    let mut s = Settings::default();
-    s.presence_enabled = true;
-    let mut r = Runtime::default();
-    r.permissions_ready = true;
-    r.presence.state = "present".into();
-    r.presence.identity_valid = true;
-    r.presence.microphone_status = "available".into();
-    r.identity_deadline = Some(Instant::now() + Duration::from_secs(300));
-    (s, r)
-}
-
-#[test]
-fn ordinary_uses_cache_but_private_requires_current_job_verification() {
-    let (s, mut r) = verified();
-    assert!(gate(&s, &r, &job(false), true).is_none());
-    assert!(gate(&s, &r, &job(true), true).is_some());
-    r.private_grant = Some(("different-job".into(), Instant::now()));
-    assert!(gate(&s, &r, &job(true), true).is_some());
-    r.private_grant = Some(("one".into(), Instant::now()));
-    assert!(gate(&s, &r, &job(true), true).is_none());
-}
-#[test]
-fn local_manual_grant_is_one_job_and_never_overrides_lock_or_pause() {
-    let (s, mut r) = verified();
-    invalidate(&mut r, "unknown", "Camera unavailable");
-    r.manual_grant = Some("one".into());
-    assert!(gate(&s, &r, &job(true), true).is_none());
-    let mut other = job(true);
-    other.id = "two".into();
-    assert!(gate(&s, &r, &other, true).is_some());
-    r.user_paused = true;
-    assert!(gate(&s, &r, &job(true), true).is_some());
-    r.user_paused = false;
-    r.presence.locked = true;
-    assert!(gate(&s, &r, &job(true), true).is_some());
-}
-#[test]
-fn absence_revokes_both_manual_and_private_grants() {
-    let (s, mut r) = verified();
-    r.manual_grant = Some("one".into());
-    r.private_grant = Some(("one".into(), Instant::now()));
-    let generation = r.generation;
-    invalidate(&mut r, "away", "No owner");
-    assert!(!r.presence.identity_valid);
-    assert!(r.manual_grant.is_none());
-    assert!(r.private_grant.is_none());
-    assert!(r.generation > generation);
-    assert!(gate(&s, &r, &job(false), true).is_some());
-}
-#[test]
-fn monotonic_cache_expiry_blocks_automatic_output() {
-    let (s, mut r) = verified();
-    r.identity_deadline = Some(Instant::now() - Duration::from_millis(1));
-    assert!(gate(&s, &r, &job(false), true).is_some());
-}
-
-#[test]
-fn missing_permissions_block_even_a_manual_grant() {
-    let (s, mut r) = verified();
-    r.permissions_ready = false;
-    r.manual_grant = Some("one".into());
-    assert!(gate(&s, &r, &job(false), true).is_some());
-}
-
-fn interaction_state() -> (Settings, Runtime) {
-    let mut settings = Settings::default();
-    settings.presence_enabled = true;
+fn present() -> (Settings, Runtime) {
     let mut runtime = Runtime::default();
-    runtime.permissions_ready = true;
-    runtime.presence.enrolled = true;
-    runtime.presence.camera_permission = "authorized".into();
-    (settings, runtime)
+    runtime.presence.state = "present".into();
+    runtime.presence.microphone_status = "unsupported".into();
+    (Settings::default(), runtime)
 }
+
 #[test]
-fn foreground_interaction_checks_unknown_away_and_expired_identity() {
-    let (settings, mut rt) = interaction_state();
-    let now = Instant::now();
-    // Even a recent automatic failure must not impose the away polling delay.
-    rt.identity_checked_at = Some(now);
-    for state in ["unknown", "away", "present"] {
-        rt.presence.state = state.into();
-        rt.identity_deadline = Some(now - Duration::from_secs(1));
-        assert!(super::core::interaction_check_due(&settings, &rt, now));
-    }
-    rt.identity_deadline = Some(now + Duration::from_secs(300));
-    assert!(!super::core::interaction_check_due(&settings, &rt, now));
+fn input_presence_does_not_require_camera_or_message_classification() {
+    let (settings, runtime) = present();
+    assert!(!runtime.presence.identity_valid);
+    assert!(gate(&settings, &runtime, &job(false), false).is_none());
+    assert!(gate(&settings, &runtime, &job(true), true).is_none());
 }
+
 #[test]
-fn interaction_events_coalesce_and_respect_camera_and_access_gates() {
-    let (mut settings, mut rt) = interaction_state();
-    let now = Instant::now();
-    rt.interaction_checked_at = Some(now);
-    assert!(!super::core::interaction_check_due(&settings, &rt, now));
-    assert!(super::core::interaction_check_due(
-        &settings,
-        &rt,
-        now + Duration::from_secs(3)
-    ));
-    rt.interaction_checked_at = None;
-    rt.camera_checking = true;
-    assert!(!super::core::interaction_check_due(&settings, &rt, now));
-    rt.camera_checking = false;
-    rt.presence.locked = true;
-    assert!(!super::core::interaction_check_due(&settings, &rt, now));
-    rt.presence.locked = false;
-    rt.presence.identity_storage_error = Some("locked keychain".into());
-    assert!(!super::core::interaction_check_due(&settings, &rt, now));
-    rt.presence.identity_storage_error = None;
+fn history_lock_does_not_block_speech() {
+    let (settings, mut runtime) = present();
+    runtime.history = super::history::HistoryLock::new(Some("encoded-password".into()));
+    assert!(runtime.history.locked);
+    assert!(gate(&settings, &runtime, &job(false), false).is_none());
+}
+
+#[test]
+fn manual_grants_are_scoped_and_never_override_mute_lock_or_pause() {
+    let (mut settings, mut runtime) = present();
     settings.presence_enabled = false;
-    assert!(!super::core::interaction_check_due(&settings, &rt, now));
+    runtime.manual_grant = Some("one".into());
+    let mut other = job(false);
+    other.id = "two".into();
+    assert!(gate(&settings, &runtime, &job(false), false).is_none());
+    assert!(gate(&settings, &runtime, &other, false).is_some());
+    runtime.manual_batch_jobs.insert(other.id.clone());
+    assert!(gate(&settings, &runtime, &other, false).is_none());
+    runtime.muted = true;
+    assert!(gate(&settings, &runtime, &job(false), false).is_some());
+    assert!(gate(&settings, &runtime, &other, false).is_some());
+    runtime.muted = false;
+    runtime.presence.locked = true;
+    assert!(gate(&settings, &runtime, &job(false), false).is_some());
+    runtime.presence.locked = false;
+    runtime.user_paused = true;
+    assert!(gate(&settings, &runtime, &job(false), false).is_some());
+}
+
+#[test]
+fn unsupported_meeting_detection_does_not_block_but_active_microphone_does() {
+    let (mut settings, mut runtime) = present();
+    settings.pause_during_meetings = true;
+    assert!(gate(&settings, &runtime, &job(false), false).is_none());
+    runtime.presence.microphone_busy = true;
+    assert!(gate(&settings, &runtime, &job(false), false).is_some());
+}
+
+#[test]
+fn absence_revokes_grants_without_unmuting() {
+    let (settings, mut runtime) = present();
+    runtime.muted = true;
+    runtime.manual_grant = Some("one".into());
+    runtime.manual_batch = true;
+    runtime.manual_batch_jobs.insert("one".into());
+    let generation = runtime.generation;
+    invalidate(&mut runtime, "away", "Waiting for input");
+    assert!(runtime.muted);
+    assert!(runtime.manual_grant.is_none());
+    assert!(!runtime.manual_batch);
+    assert!(runtime.manual_batch_jobs.is_empty());
+    assert!(runtime.generation > generation);
+    assert!(gate(&settings, &runtime, &job(false), false).is_some());
+}
+
+#[test]
+fn camera_completion_rejects_input_not_yet_seen_by_the_sampler() {
+    use super::core::input_clock_advanced;
+    use std::time::Duration;
+    assert!(!input_clock_advanced(120.0, Some(122.0), Duration::from_secs(2)));
+    assert!(input_clock_advanced(120.0, Some(0.2), Duration::from_secs(2)));
+    assert!(input_clock_advanced(120.0, None, Duration::from_secs(2)));
+    assert!(input_clock_advanced(120.0, Some(f64::NAN), Duration::from_secs(2)));
 }

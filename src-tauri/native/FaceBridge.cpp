@@ -11,8 +11,28 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#include "WindowsSupport.h"
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#endif
 
 namespace {
+#ifdef _WIN32
+// OpenCV's narrow file-path overload does not reliably open Unicode Windows paths.
+std::vector<unsigned char> model_bytes(const char* path) {
+    std::ifstream input(std::filesystem::path(oris_utf16(path)), std::ios::binary | std::ios::ate);
+    if (!input) throw std::runtime_error("Could not open face model");
+    auto size = input.tellg();
+    if (size <= 0 || size > 64 * 1024 * 1024) throw std::runtime_error("Face model size is invalid");
+    std::vector<unsigned char> bytes(static_cast<size_t>(size));
+    input.seekg(0);
+    if (!input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())))
+        throw std::runtime_error("Could not read face model");
+    return bytes;
+}
+#endif
 constexpr float detectionThreshold = 0.65f;
 void message(char* error, int capacity, const char* text) {
     if (error && capacity > 0) {
@@ -69,9 +89,15 @@ extern "C" int oris_face_embedding(const unsigned char* bgra, int width, int hei
         static cv::Ptr<cv::FaceRecognizerSF> recognizer;
         static std::string detectorPath, recognizerPath;
         if (!detector || detectorPath != detector_path || recognizerPath != recognizer_path) {
+#ifdef _WIN32
+            detector = cv::FaceDetectorYN::create("onnx", model_bytes(detector_path), {}, cv::Size(320, 320), detectionThreshold, 0.3f, 5000,
+                cv::dnn::DNN_BACKEND_OPENCV, cv::dnn::DNN_TARGET_CPU);
+            recognizer = cv::FaceRecognizerSF::create("onnx", model_bytes(recognizer_path), {}, cv::dnn::DNN_BACKEND_OPENCV, cv::dnn::DNN_TARGET_CPU);
+#else
             detector = cv::FaceDetectorYN::create(detector_path, "", cv::Size(320, 320), detectionThreshold, 0.3f, 5000,
                 cv::dnn::DNN_BACKEND_OPENCV, cv::dnn::DNN_TARGET_CPU);
             recognizer = cv::FaceRecognizerSF::create(recognizer_path, "", cv::dnn::DNN_BACKEND_OPENCV, cv::dnn::DNN_TARGET_CPU);
+#endif
             detectorPath = detector_path; recognizerPath = recognizer_path;
         }
         cv::Mat input(height, width, CV_8UC4, const_cast<unsigned char*>(bgra));

@@ -1,4 +1,4 @@
-// Apply the saved theme, or follow the macOS light/dark preference.
+// Apply the saved theme, or follow the system light/dark preference.
 /* eslint-disable react-refresh/only-export-components */
 import {
   createContext,

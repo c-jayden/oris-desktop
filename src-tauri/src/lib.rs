@@ -29,8 +29,15 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_autostart::Builder::new().build())
+        .plugin(app::shortcuts::plugin())
         .invoke_handler(tauri::generate_handler![
             commands::get_snapshot,
+            commands::set_muted,
+            commands::check_and_speak,
+            commands::configure_history_password,
+            commands::unlock_history,
+            commands::lock_history,
+            commands::unlock_history_face,
             commands::get_notification_apps,
             commands::submit_sample,
             commands::get_permissions,
@@ -68,11 +75,16 @@ pub fn run() {
                 core.settings.read().await.show_in_dock
             }));
             app.manage(core.clone());
+            let bindings = tauri::async_runtime::block_on(async { core.settings.read().await.shortcuts.clone() });
+            if let Err(error) = app::shortcuts::replace(app.handle(), &domain::model::ShortcutSettings::default(), &bindings) {
+                tauri::async_runtime::block_on(async { core.runtime.lock().await.shortcut_error = Some(error); });
+            }
             core::register_system_callback(&core);
-            let show = MenuItem::with_id(app, "show", "打开收件箱", true, None::<&str>)?;
-            let pause = MenuItem::with_id(app, "pause", "暂停 / 恢复自动播报", true, None::<&str>)?;
+            let show = MenuItem::with_id(app, "show", "打开 ORIS", true, None::<&str>)?;
+            let pause = MenuItem::with_id(app, "pause", "静音 / 恢复播报", true, None::<&str>)?;
+            let check = MenuItem::with_id(app, "check", "检查消息并播报", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出 ORIS", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &pause, &quit])?;
+            let menu = Menu::with_items(app, &[&show, &check, &pause, &quit])?;
             let tray = TrayIconBuilder::with_id("oris")
                 // A separate alpha-only mark lets macOS choose the menu-bar color.
                 .icon(tauri::include_image!("icons/tray/36x36.png"))
@@ -102,18 +114,19 @@ pub fn run() {
                     "pause" => {
                         let core = app.state::<Arc<core::Core>>().inner().clone();
                         tauri::async_runtime::spawn(async move {
-                            let paused = core.settings.read().await.paused;
-                            let _ = core
-                                .update_settings(serde_json::json!({"paused":!paused}))
-                                .await;
+                            let _ = core.toggle_muted().await;
                         });
+                    }
+                    "check" => {
+                        let core = app.state::<Arc<core::Core>>().inner().clone();
+                        tauri::async_runtime::spawn(async move { let _ = core.check_and_speak().await; });
                     }
                     "quit" => app.exit(0),
                     _ => {}
                 });
             let tray = tray.build(app)?;
             platform::tray::start(core.clone(), tray);
-            // Workers start here, but wait for required permissions before processing data.
+            // Each worker checks only its own capabilities; reception stays independent.
             scheduler::start(core.clone());
             tauri::async_runtime::spawn(api::supervise(core));
             Ok(())
@@ -127,6 +140,10 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 // Closing the window keeps the menu-bar app alive. The Quit action exits it.
                 let _ = platform::camera::stop_preview(None);
+                if let Some(core) = window.try_state::<Arc<core::Core>>() {
+                    let core = core.inner().clone();
+                    tauri::async_runtime::spawn(async move { core.lock_history().await; });
+                }
                 api.prevent_close();
                 let _ = window.hide();
             }

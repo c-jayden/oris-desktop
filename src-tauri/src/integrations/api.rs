@@ -30,7 +30,7 @@ fn failure(status: StatusCode, message: impl Into<String>) -> Response {
 }
 async fn request_timeout(request: Request, next: Next) -> Response {
     // Bound the complete request, including authentication and JSON body reads,
-    // so a slow sender cannot indefinitely hold permission-triggered shutdown.
+    // so a slow sender cannot indefinitely hold listener shutdown.
     match tokio::time::timeout(Duration::from_secs(15), next.run(request)).await {
         Ok(response) => response,
         Err(_) => failure(StatusCode::REQUEST_TIMEOUT, "Request timed out"),
@@ -38,12 +38,6 @@ async fn request_timeout(request: Request, next: Next) -> Response {
 }
 // Check the app state and source token before allowing a request to reach a handler.
 async fn authorize(State(state): State<ApiState>, mut request: Request, next: Next) -> Response {
-    if !state.core.runtime.lock().await.permissions_ready {
-        return failure(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Required permissions are not ready",
-        );
-    }
     // Browser-origin requests are not an implicit local API grant.
     if request.headers().contains_key("origin") {
         return failure(
@@ -77,13 +71,7 @@ async fn authorize(State(state): State<ApiState>, mut request: Request, next: Ne
             "Source request limit exceeded",
         );
     }
-    // Permission state may change while authentication or rate limiting awaits.
-    if !state.core.runtime.lock().await.permissions_ready {
-        return failure(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Required permissions are not ready",
-        );
-    }
+
     request.extensions_mut().insert(source);
     next.run(request).await
 }
@@ -134,13 +122,6 @@ async fn ingest(
     input: Incoming,
     kind: &str,
 ) -> Response {
-    // A request body may finish arriving after its connection was authorized.
-    if !state.core.runtime.lock().await.permissions_ready {
-        return failure(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Required permissions are not ready",
-        );
-    }
     let key = match idempotency(&headers) {
         Ok(k) => k,
         Err(e) => return failure(StatusCode::BAD_REQUEST, e),
@@ -200,8 +181,9 @@ async fn cancel(
     }
 }
 async fn health(State(state): State<ApiState>) -> Json<Value> {
+    let muted = state.core.runtime.lock().await.muted;
     Json(
-        json!({"status":"ok","service":"oris-desktop","version":env!("CARGO_PKG_VERSION"),"paused":state.core.settings.read().await.paused}),
+        json!({"status":"ok","service":"oris-desktop","version":env!("CARGO_PKG_VERSION"),"paused":muted,"muted":muted}),
     )
 }
 // Register the public paths and the checks applied to every request.
@@ -222,12 +204,12 @@ fn router(core: Arc<Core>) -> Router {
         .with_state(state)
 }
 
-// Start or stop the listener as permissions and server settings change.
+// Start or stop the listener only when its own server settings change.
 pub async fn supervise(core: Arc<Core>) {
     loop {
         let conf = core.settings.read().await.server.clone();
-        let permissions_ready = core.runtime.lock().await.permissions_ready;
-        if !conf.enabled || !permissions_ready {
+
+        if !conf.enabled {
             core.runtime.lock().await.api_running = false;
             tokio::time::sleep(Duration::from_secs(1)).await;
             continue;
@@ -247,14 +229,6 @@ pub async fn supervise(core: Arc<Core>) {
         };
         {
             let mut rt = core.runtime.lock().await;
-            // Binding is asynchronous, so check readiness once more before
-            // publishing this listener as active or serving any requests.
-            if !rt.permissions_ready {
-                rt.api_running = false;
-                drop(rt);
-                drop(listener);
-                continue;
-            }
             rt.api_running = true;
             rt.api_error = None;
         }
@@ -265,9 +239,8 @@ pub async fn supervise(core: Arc<Core>) {
             loop {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 let current = observe.settings.read().await.server.clone();
-                let permissions_ready = observe.runtime.lock().await.permissions_ready;
-                if !permissions_ready
-                    || !current.enabled
+
+                if !current.enabled
                     || current.host != desired.host
                     || current.port != desired.port
                 {

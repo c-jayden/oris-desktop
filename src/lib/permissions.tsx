@@ -1,4 +1,4 @@
-// Read real macOS permissions before allowing the main workspace to open.
+// Read system permissions for optional feature setup and diagnostics.
 import {
   createContext,
   useCallback,

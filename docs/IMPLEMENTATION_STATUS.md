@@ -1,80 +1,103 @@
-# Implementation status — 2026-09-23
+# Implementation status — 2026-09-26
 
-## Written
+## Current source changes
 
-- Chinese UI, onboarding, menu bar, source rules, scripts, settings and playback.
-- Database actor, durable jobs/receipts, authenticated source-isolated APIs,
-  bounds, keyword rules and recovery independent of UI history pagination.
-- MiniMax and summary requests, one audio worker with silent preparation and
-  generation cancellation, device selection and privacy gating.
-- Read-only IMAP text extraction, new-message cursors and IDLE/polling.
-- Native bridge, owner features, OpenCV models, consistent notification
-  snapshots, AX supplement and lock/sleep audio cancellation callback.
-- Pinned project-local native preparation and model/license/library bundling.
-- Blank gitignored .env and committed .env.example; optional Keychain storage.
-- Mandatory app-wide four-permission setup backed by live native checks, shared
-  runtime gating for background processing/API, and fail-closed revocation.
-- Identity scheduling preserves a configurable 30–300-second grant during
-  ordinary input; confirmed absence honors the separate away polling interval.
-- Actual verification elapsed time is returned and displayed after a check.
-  No latency measurements or recognition accuracy claims have been made.
-- Selected-camera native preview, shared fresh enrollment frames, device-error
-  feedback and preview shutdown on page exit, window hide, lock or lease expiry.
-- Chinese identity results and configurable MiniMax pronunciation rules, with
-  `ORIS/Oris` as the default.
-- Multi-scale detection, low-light luminance enhancement, limited roll fallback,
-  up-to-eight-frame sampling and up to five owner pose groups. Owner matching
-  still uses the same threshold and rejects any usable non-owner sample.
+ORIS Desktop is the speech endpoint for a personal assistant. Its durable queue
+receives assistant speech, API/webhook events, mail and supported OS
+notifications. User activity drives presence; optional camera assistance can
+extend presence after the configured idle interval. Camera enrollment and OS
+notification access are feature-specific capabilities, not prerequisites for
+receiving API events or speaking.
 
-## Static review
+The current source includes:
 
-Independent reviews covered native/provider interfaces, source identity,
-mailbox cursor namespaces, exact speech, state races and private playback.
-Fixes include silent prepare before fresh verification, lock cancellation,
-fixed merge windows, summary input-version checks, title-only notifications,
-failed-ingestion cursor retention, privacy elevation and preserving handled
-state during replay. TypeScript no-emit analysis, linting and syntax/config
-parsing are static checks; they do not establish runtime acceptance.
-Follow-up review corrected repeated captures after short input pauses and the
-15-second retry overriding the away interval. Regression test source covers
-these schedules and required-permission gating; execution remains deferred.
+- Keyboard/mouse presence with a configurable idle threshold, optional camera
+  checks at that threshold, and lock/sleep cancellation.
+- A mute state independent of reception and the optional history password.
+  Old public/private classifications no longer change playback or AI routing.
+- Persistent recovery briefings with transactional membership, bounded event
+  batches, exact event coverage, cancellation/invalidation and crash recovery.
+  Exact `/v1/speak` requests stay separate and retain their text.
+- Pending retry when a recovery summary is missing or fails. Only an explicit
+  `play_original` action creates independent original speech for an event.
+- Global refresh-and-speak and mute shortcuts; refresh joins each existing
+  source worker, interrupts an IMAP IDLE wait, and preserves cursor ownership.
+- Optional history password hashing, history-session locking and explicit
+  enrolled-owner camera unlock. History locking does not stop ingestion.
+- Versioned SQLite migration with a pre-migration backup, compatibility fields,
+  sensitivity normalization and preservation of explicit legacy preferences.
+- Windows input/session sensing, protected local secrets, native Media
+  Foundation/OpenCV camera paths, notification listener code and an optional
+  external-location package identity/NSIS integration.
+- Updated Chinese settings, onboarding, history and source controls.
 
-## Verification boundary
+These are implementation claims based on source inspection. The user authorized
+code edits and static review only for this pass. No tests, compiler, build,
+application, camera, real account or live service was run.
+
+## Current acceptance boundary
+
+The revised presence, mute, briefing, history and shortcut behavior has not had
+runtime acceptance. Test source was added or updated where appropriate, but was
+not executed. Static inspection cannot establish Rust/TypeScript compilation,
+native linking, timing behavior or device support.
+
+Windows 11 x64 support remains unvalidated. In particular, native camera device
+selection/capture, notification consent and source identity, package identity
+registration, DLL staging, installer lifecycle, suspension and global shortcuts
+need later acceptance. A normal unpackaged application can use independent
+features; notification listening additionally requires the configured identity
+package and OS permission. No signing certificate or trust store was changed.
+
+Use [ACCEPTANCE.md](ACCEPTANCE.md) for the later validation checklist and
+[Windows packaging notes](../scripts/windows/README.md) for the intended build
+procedure. These commands must not be interpreted as having run in this pass.
+
+## Historical implementation and validation
+
+The following evidence belongs to earlier macOS work and does not validate the
+September 26 redesign or Windows implementation.
+
+The original source included the Chinese desktop UI, durable database jobs and
+receipts, source-isolated API, MiniMax/summary services, read-only IMAP cursors,
+macOS native notification/camera integration, local model bundling and Keychain
+storage. Its earlier mandatory permission and identity-cache policy has been
+superseded by the current product contract.
 
 The initial implementation was source-only. During later user-requested fixes,
-Swift type checking, `cargo check --lib`, all 32 Rust library tests, and ten
-mocked camera/permission UI tests passed. The camera panel was
-also inspected with mock devices in a browser. These checks did not capture
-real camera frames, grant permissions, call MiniMax/IMAP/summary accounts or
-run configured scripts. Device selection, enrollment accuracy and actual
-pronunciation still require the user's real-device acceptance.
+Swift type checking, `cargo check --lib`, 32 Rust library tests and ten mocked
+camera/permission UI tests passed. A camera panel was inspected with mock
+devices in a browser. These checks did not capture real camera frames, grant
+permissions, call MiniMax/IMAP/summary accounts or run configured scripts.
 
-A separate native probe used an OpenCV public sample image and synthetic dim/
-roll transformations without accessing a camera. One dim tilted case missed by
-the previous detector was recovered; the tested single-face cases exceeded the
-owner threshold, while a blank image and a duplicated two-face image were not
-accepted. This small synthetic check is not a measured recognition rate for the
-user's camera or a test of real out-of-plane chin-up views.
+A separate native probe used an OpenCV public sample image with synthetic dim/
+roll transformations, without opening a camera. One dim tilted case missed by
+the previous detector was recovered; tested single-face cases exceeded the
+owner threshold, while blank and duplicated two-face samples were rejected.
+This small synthetic check is not a measured recognition rate or acceptance of
+real out-of-plane poses.
 
-## Environment boundary
+A later September 23 handoff recorded TypeScript/ESLint success, 76 frontend
+tests, 41 Rust tests, four isolated Codex-hook tests and three signing-wrapper
+stub tests. This was a separate historical checkpoint, not an additional
+execution in the current pass. Real hooks, signing authorization, camera
+accuracy and final distribution were not accepted by those automated checks.
 
-The user subsequently authorized repairing system OpenCV. Homebrew `opencv@4`
-4.14.0 is now active with matching dependencies; the old 4.12.0 keg remains
-installed but unlinked. ORIS discovers the versioned prefix automatically and
-rejects OpenCV 5.x. The project-local `pnpm native:prepare` remains optional.
+## Historical macOS environment
 
-System-library verification passed: Homebrew linkage checks for OpenCV,
-OpenVINO, Abseil and Protobuf; actual loading of all 65 OpenCV/OpenVINO dynamic
-libraries; `opencv_version` and `pkg-config` both report 4.14.0; the project
-bundler's read-only ARM64/macOS 26 dependency and model validation. These checks
-do not compile or launch ORIS, capture camera frames, or verify recognition.
+On the previous macOS development machine, the user authorized a system OpenCV
+repair. Homebrew `opencv@4` 4.14.0 became active with matching dependencies; the
+old 4.12.0 keg remained installed but unlinked. ORIS discovers the versioned
+prefix and rejects OpenCV 5.x; project-local native preparation remains an
+alternative.
 
-The dependency upgrade also required matching libheif and PyTorch releases. A
-final scan of 198 Homebrew formulae found unresolved references only in the
-unlinked old `opencv` 4.12.0 keg; the active `opencv@4` and other formulae passed.
-Old installed versions were retained; only successfully installed bottle
-archives downloaded for this repair were removed from the download cache.
+Historical verification covered Homebrew linkage for OpenCV, OpenVINO, Abseil
+and Protobuf; loading 65 OpenCV/OpenVINO dynamic libraries; matching 4.14.0
+reports from `opencv_version` and `pkg-config`; and read-only ARM64/macOS 26
+dependency/model checks. These did not compile or launch ORIS or verify a
+camera. The dependency repair included matching libheif and PyTorch releases;
+a scan of 198 formulae found unresolved references only in the unlinked old
+OpenCV keg. Old installed versions were retained.
 
-The first source release targets Apple Silicon and macOS 26. Notification
-support and identity matching still require real-device validation. This is
-not liveness authentication.
+These machine-specific results do not describe the current Windows machine.
+Camera owner matching is not liveness authentication.

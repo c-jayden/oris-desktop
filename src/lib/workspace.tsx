@@ -70,12 +70,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       }
       return true
     } catch (error) {
-      if (mounted.current && request === lastSnapshotRequest.current)
+      if (mounted.current && request === lastSnapshotRequest.current) {
+        // A failed refresh may follow a backend lock. Never keep protected content visible.
+        setSnapshot((current) => current.history_lock.enabled ? {
+          ...current,
+          history_lock: { ...current.history_lock, locked: true },
+          jobs: [], events: [], sources: [], automations: [], automation_runs: [],
+          refresh: { running: false, results: {} },
+        } : current)
+        setReady(false)
+        setConfirmation(null)
         setFeedback({
           id: ++feedbackSequence.current,
           message: `无法读取本机状态：${errorText(error)}`,
           error: true,
         })
+      }
       return false
     } finally {
       if (mounted.current && request === lastSnapshotRequest.current)
@@ -200,7 +210,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   return (
     <WorkspaceContext.Provider value={value}>
       {children}
-      <FeedbackToast feedback={feedback} onDismiss={() => setFeedback(null)} />
+      {!snapshot.history_lock.locked && (
+        <FeedbackToast feedback={feedback} onDismiss={() => setFeedback(null)} />
+      )}
     </WorkspaceContext.Provider>
   )
 }

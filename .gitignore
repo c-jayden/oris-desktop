@@ -17,6 +17,10 @@ dist-ssr
 .native-build/
 src-tauri/resources/native/*
 !src-tauri/resources/native/.gitkeep
+src-tauri/resources/native-windows/*
+!src-tauri/resources/native-windows/.gitkeep
+src-tauri/resources/windows-identity/*
+!src-tauri/resources/windows-identity/.gitkeep
 # Temporary native build folders are generated files, not source code.
 src-tauri/resources/oris-native-*/
 

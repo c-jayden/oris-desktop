@@ -6,6 +6,11 @@ use sha2::{Digest, Sha256};
 use std::{path::Path, sync::mpsc};
 use tokio::sync::oneshot;
 
+#[path = "db_briefings.rs"]
+mod briefings;
+#[path = "db_migrations.rs"]
+mod migrations;
+
 type Work = Box<dyn FnOnce(&mut Connection) + Send>;
 #[derive(Clone)]
 pub struct Database {
@@ -59,11 +64,12 @@ impl Database {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(error)?;
         }
+        let existing = path.metadata().is_ok_and(|metadata| metadata.len() > 0);
         let path = path.to_path_buf();
         let (sender, receiver) = mpsc::channel::<Work>();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         std::thread::Builder::new().name("oris-database".into()).spawn(move||{
-            let opened=Connection::open(path).map_err(error).and_then(|conn|{
+            let opened=Connection::open(&path).map_err(error).and_then(|mut conn|{
                 conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(error)?;
                 conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
                 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
@@ -75,6 +81,7 @@ impl Database {
                 CREATE TABLE IF NOT EXISTS automations(id TEXT PRIMARY KEY,data TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS automation_runs(id TEXT PRIMARY KEY,created_at INTEGER NOT NULL,data TEXT NOT NULL);
                 INSERT OR IGNORE INTO meta(key,value) VALUES('schema_version','1');").map_err(error)?;
+                migrations::migrate(&mut conn, &path, existing)?;
                 Ok(conn)
             });
             match opened {Ok(mut conn)=>{let _=ready_tx.send(Ok(()));while let Ok(work)=receiver.recv(){work(&mut conn);}},Err(e)=>{let _=ready_tx.send(Err(e));}}
@@ -147,17 +154,14 @@ impl Database {
         .await
     }
     pub async fn save_source(&self, s: &Source, token: Option<&str>) -> Result<(), String> {
-        let s = s.clone();
+        let mut s = s.clone();
+        // Keep the legacy wire field readable, without retaining a second playback policy.
+        s.sensitivity = "normal".into();
         let hash = token.map(token_hash);
         self.call(move|c|{
             let tx=c.transaction().map_err(error)?;
             tx.execute("INSERT INTO sources(id,token_hash,data) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET token_hash=COALESCE(excluded.token_hash,sources.token_hash),data=excluded.data",params![s.id,hash,encode(&s)?]).map_err(error)?;
-            if s.sensitivity=="private" {
-                let mut st=tx.prepare("SELECT data FROM jobs WHERE source_id=?1 AND status NOT IN ('completed','cancelled','skipped','expired')").map_err(error)?;
-                let raw=st.query_map([&s.id],|r|r.get::<_,String>(0)).map_err(error)?.collect::<Result<Vec<_>,_>>().map_err(error)?;
-                drop(st);
-                for v in raw {let mut j:Job=decode(v)?;j.sensitivity="private".into();write_job(&tx,&j)?;}
-            }
+            if !s.enabled { briefings::invalidate_source(&tx, &s.id)?; }
             tx.commit().map_err(error)
         }).await
     }
@@ -184,6 +188,7 @@ impl Database {
             let mut st=tx.prepare("SELECT data FROM jobs WHERE source_id=?1 AND status NOT IN ('completed','cancelled','skipped','expired')").map_err(error)?;
             let rows=st.query_map([&id],|r|r.get::<_,String>(0)).map_err(error)?.collect::<Result<Vec<_>,_>>().map_err(error)?;drop(st);
             for raw in rows {let mut j:Job=decode(raw)?;j.status="cancelled".into();j.wait_reason=Some("来源已删除".into());j.updated_at=now_ms();write_job(&tx,&j)?;}
+            briefings::invalidate_source(&tx, &id)?;
             tx.commit().map_err(error)
         }).await
     }
@@ -202,6 +207,7 @@ impl Database {
             c.query_row(
                 "SELECT COUNT(*) FROM jobs
                  WHERE status NOT IN ('completed','cancelled','skipped','expired')
+                 AND NOT EXISTS (SELECT 1 FROM briefing_members bm WHERE bm.original_job_id=jobs.id)
                  AND COALESCE(json_extract(data,'$.handled'),0)=0
                  AND (json_extract(data,'$.expires_at') IS NULL
                       OR json_extract(data,'$.expires_at')>?1)",
@@ -224,10 +230,13 @@ impl Database {
     {
         let id = id.to_string();
         self.call(move |c| {
-            let mut j = job_from(c, &id)?;
+            let tx = c.transaction().map_err(error)?;
+            let mut j = job_from(&tx, &id)?;
             let result = f(&mut j)?;
             j.updated_at = now_ms();
-            write_job(c, &j)?;
+            write_job(&tx, &j)?;
+            briefings::after_job_edit(&tx, &j)?;
+            tx.commit().map_err(error)?;
             Ok(result)
         })
         .await
@@ -288,13 +297,14 @@ impl Database {
                 }
             }
             write_job(&tx, &j)?;
+            briefings::after_job_edit(&tx, &j)?;
             tx.commit().map_err(error)
         })
         .await
     }
     // Read the work queue separately from the limited history shown in the UI.
     pub async fn pending_jobs(&self) -> Result<Vec<Job>, String> {
-        self.call(|c| list_json(c, "SELECT data FROM jobs WHERE status IN ('pending_summary','queued') ORDER BY created_at")).await
+        self.call(|c| list_json(c, "SELECT data FROM jobs WHERE status IN ('pending_summary','queued') AND NOT EXISTS (SELECT 1 FROM briefing_members bm WHERE bm.original_job_id=jobs.id) ORDER BY created_at")).await
     }
     // Save the original event and its job together. Repeated requests must not create extra jobs.
     pub async fn ingest(
@@ -336,7 +346,7 @@ impl Database {
                 else if !input.text.trim().is_empty() { input.text.clone() }
                 else { input.title.clone() };
             if body.trim().is_empty() || body.chars().count() > 10000 { return Err("VALIDATION: 文本须为 1 至 10000 字符".into()); }
-            let sensitivity = effective_sensitivity(&source.sensitivity,&input.sensitivity);
+            let sensitivity = "normal".to_string();
             let mut priority = if input.priority == "urgent" { "urgent" } else { "normal" }.to_string();
             let title: String = if input.title.trim().is_empty() { body.chars().take(44).collect() } else { input.title.chars().take(300).collect() };
             let haystack = format!("{title} {body}").to_lowercase();
@@ -348,7 +358,7 @@ impl Database {
             // Only ordinary events from the same source and conversation may share a short batch.
             let mut merged = None;
             if !filtered && kind == "event" && priority == "normal" && !input.conversation_id.is_empty() && merge_seconds > 0 {
-                let mut st = tx.prepare("SELECT data FROM jobs WHERE source_id=?1 AND status IN ('pending_summary','queued') AND ready_at>?2 ORDER BY created_at DESC LIMIT 20").map_err(error)?;
+                let mut st = tx.prepare("SELECT data FROM jobs WHERE source_id=?1 AND status IN ('pending_summary','queued') AND ready_at>?2 AND NOT EXISTS (SELECT 1 FROM briefing_members bm WHERE bm.original_job_id=jobs.id) ORDER BY created_at DESC LIMIT 20").map_err(error)?;
                 let rows = st.query_map(params![source.id,now],|r| r.get::<_,String>(0)).map_err(error)?;
                 for row in rows {
                     let j: Job = decode(row.map_err(error)?)?;
@@ -370,7 +380,6 @@ impl Database {
             else if source.summary_enabled && kind == "event" { j.status="pending_summary".into(); j.text.clear(); }
             else { j.status="queued".into(); j.text=j.original_text.clone(); }
             j.event_ids.push(ev.id.clone()); j.updated_at=now;
-            if sensitivity == "private" { j.sensitivity="private".into(); }
             tx.execute("INSERT INTO events(id,source_id,created_at,data) VALUES(?1,?2,?3,?4)",params![ev.id,source.id,now,encode(&ev)?]).map_err(error)?;
             write_job(&tx,&j)?;
             if let Some(k)=key { tx.execute("INSERT INTO receipts(source_id,key,fingerprint,job_id,created_at) VALUES(?1,?2,?3,?4,?5)",params![source.id,k,fingerprint,j.id,now]).map_err(error)?; }
@@ -435,24 +444,27 @@ impl Database {
         .await
     }
     pub async fn clear_history(&self) -> Result<(), String> {
-        self.call(|c|c.execute_batch("BEGIN;DELETE FROM events;DELETE FROM jobs;DELETE FROM receipts;DELETE FROM automation_runs;COMMIT;").map_err(error)).await
+        self.call(|c| {
+            let tx = c.transaction().map_err(error)?;
+            tx.execute_batch("DELETE FROM briefing_members;DELETE FROM events;DELETE FROM jobs;DELETE FROM receipts;DELETE FROM automation_runs;DELETE FROM meta WHERE key IN ('backlog_pending','backlog_episode');").map_err(error)?;
+            tx.commit().map_err(error)
+        }).await
     }
     // Remove old records, but leave jobs that are currently playing or preparing audio.
     pub async fn prune(&self, days: u32) -> Result<(), String> {
         let cutoff = now_ms() - (days as i64) * 86400000;
         self.call(move |c| {
             let tx = c.transaction().map_err(error)?;
-            tx.execute("DELETE FROM events WHERE created_at<?1", [cutoff])
-                .map_err(error)?;
-            tx.execute("DELETE FROM receipts WHERE created_at<?1", [cutoff])
-                .map_err(error)?;
             tx.execute("DELETE FROM automation_runs WHERE created_at<?1", [cutoff])
                 .map_err(error)?;
+            tx.execute("DELETE FROM briefing_members WHERE briefing_job_id IN (SELECT id FROM jobs WHERE created_at<?1 AND status IN ('completed','cancelled','skipped','expired'))", [cutoff]).map_err(error)?;
             tx.execute(
-                "DELETE FROM jobs WHERE created_at<?1 AND status NOT IN ('playing','synthesizing')",
+                "DELETE FROM jobs WHERE created_at<?1 AND status IN ('completed','cancelled','skipped','expired') AND NOT EXISTS (SELECT 1 FROM briefing_members bm WHERE bm.original_job_id=jobs.id OR bm.briefing_job_id=jobs.id)",
                 [cutoff],
             )
             .map_err(error)?;
+            tx.execute("DELETE FROM events WHERE created_at<?1 AND NOT EXISTS (SELECT 1 FROM jobs j, json_each(j.data,'$.event_ids') ids WHERE ids.value=events.id)", [cutoff]).map_err(error)?;
+            tx.execute("DELETE FROM receipts WHERE created_at<?1 AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id=receipts.job_id)", [cutoff]).map_err(error)?;
             tx.commit().map_err(error)
         })
         .await

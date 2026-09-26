@@ -1,26 +1,45 @@
-# Onboarding review
+# Onboarding review — September 26, 2026
 
-## Implemented
+## Current direction
 
-- After permissions, setup is ordered as identity, voice, sources, and audition. Stable step IDs keep guided return behavior independent of display order.
+The setup flow starts with a speaking mode, followed by voice, a source and an
+audition. Camera enrollment is needed only for a user-selected camera feature.
+A missing camera or optional notification permission cannot prevent entry into
+the workspace, API reception or mailbox setup.
 
-- Voice setup requires a successful MiniMax test of the saved configuration. A hash ties the result to that configuration and credential; secrets are not stored in the test record.
-- Notifications, IMAP, and external applications use the same source tabs and one shared Add action. Only one source type is needed.
-- Notification sources use a searchable local application list. The Chinese UI reads app-provided Chinese names explicitly and retains English aliases. Search accepts names, full pinyin and initials. Selection supplies the name and bundle ID. Optional rules and a manual fallback are in More Settings.
-- Adding an enabled notification source enables notification collection. Duplicate application sources are rejected.
-- IMAP supports direct Keychain credentials or an environment variable; the environment field is not required for direct entry. A successful connection test is required for setup completion.
-- The identity step checks enrollment and enabled presence detection, not the short-lived identity token.
-- Auditions have a dedicated command and tracked job ID, with visible waiting reasons, manual playback confirmation, retry, and stop controls.
-- Only the tracked audition can complete the speech milestone. The milestone survives history cleanup.
-- A configuration visit opened by a setup step returns to the inbox guide after that step completes. Manual navigation does not redirect. Revisiting a completed step waits for a new relevant successful action. One-time token dialogs must close before returning. Configuration pages do not repeat the onboarding navigation bar.
-- Dialog fields shrink within their container; horizontal scrolling is removed while vertical access remains.
+- Activity mode is ready without camera enrollment. Its configurable input-idle
+  threshold also governs camera checks when optional assistance is selected.
+- Manual mode remains a complete way to use the voice endpoint.
+- Voice setup requires a successful test of the saved MiniMax configuration.
+  A signature ties evidence to configuration/credentials without storing a key.
+- Only one source type is needed. API readiness means a token and running local
+  receiver, not proof of an actual external delivery.
+- Notification availability is checked separately from source selection. A
+  platform permission or Windows package-identity limitation is shown locally.
+- IMAP accepts platform-stored credentials or an environment reference; setup
+  evidence comes from a connection test rather than merely filling fields.
+- The audition has a tracked job ID. Only its completed playback establishes the
+  sample milestone; cleanup does not erase that milestone.
+- Source and voice setup visits retain guided return behavior. One-time token
+  dialogs close before returning. Ordinary navigation does not redirect.
+- History-password setup is optional and is not an additional voice-onboarding gate.
+- There is no public/private configuration or separate cloud-processing approval.
 
-## Acceptance boundaries
+## Retained platform details
 
-- Existing arbitrary playback records are not migrated into an audition milestone. Users without the new evidence must test the saved voice configuration and finish one audition.
-- Application discovery reads /Applications, /System/Applications, and ~/Applications. Icons come from the local app bundles. Embedded helpers, hidden packages, background-only services, and unresolved notification IDs are excluded. Menu-bar apps remain selectable. Apps stored elsewhere may need the manual fallback.
-- Selecting an application does not prove macOS can deliver all of its notifications. Capture availability remains separately reported.
-- An external source is ready when its token exists and the local server is running. A real external delivery is not required to finish setup; the UI does not claim such a delivery occurred.
-- Provider tests and real notification delivery still require manual acceptance on the user's configured installation. Automated checks use fixtures and do not contact the user's providers.
+macOS application discovery reads app bundles in the standard Applications
+locations, keeps user-facing names and aliases, and supports the existing search
+affordances. Applications elsewhere may require manual source identifiers.
+Windows application discovery uses platform-provided notification/application
+identity where available. Neither list proves every message can be captured.
 
-No unresolved product decision blocks these changes.
+Existing arbitrary playback does not seed the tracked audition milestone. Camera
+preview, enrollment and verification remain distinct actions; granting camera
+permission alone does not begin a continuous capture session.
+
+## Verification boundary
+
+The redesigned flow is source-only in the current pass. No UI rendering, tests,
+provider connections, cameras or native permission prompts have been run.
+Historical macOS onboarding tests apply to the older flow; they are not evidence
+that this cross-platform redesign has passed.

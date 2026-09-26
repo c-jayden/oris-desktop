@@ -11,6 +11,7 @@ import "@testing-library/jest-dom/vitest"
 import { api, previewSnapshot, type Snapshot } from "@/lib/api"
 import { WorkspaceProvider } from "@/lib/workspace"
 import { SettingsPage } from "./settings"
+let cameraPermission = "authorized"
 vi.mock("@/lib/api", async (original) => {
   const actual = await original<typeof import("@/lib/api")>()
   return {
@@ -30,7 +31,7 @@ vi.mock("@/lib/api", async (original) => {
 })
 vi.mock("@/lib/permissions", () => ({
   usePermissions: () => ({
-    report: { camera: "authorized" },
+    report: { camera: cameraPermission },
     pendingAction: null,
   }),
 }))
@@ -39,6 +40,7 @@ vi.mock("@/components/theme-provider", () => ({
 }))
 let snapshot: Snapshot
 beforeEach(() => {
+  cameraPermission = "authorized"
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -62,13 +64,27 @@ afterEach(() => {
   vi.clearAllMocks()
   vi.unstubAllGlobals()
 })
+it("allows explicit Windows camera access when permission has not been determined", async () => {
+  cameraPermission = "unknown"
+  snapshot = {
+    ...snapshot,
+    settings: { ...snapshot.settings, camera_assist_enabled: true },
+    capabilities: { platform: "windows", camera_assist: true },
+    presence: { ...snapshot.presence, enrolled: false, identity_storage_error: null },
+  }
+  vi.mocked(api.cameraDevices).mockResolvedValue([{ id: "usb", name: "USB camera", is_default: true }])
+  render(<WorkspaceProvider><SettingsPage initialSection="presence" /></WorkspaceProvider>)
+  expect(await screen.findByRole("button", { name: "录入本人身份" })).toBeEnabled()
+  await waitFor(() => expect(screen.getByRole("button", { name: "测试摄像头" })).toBeEnabled())
+  expect(screen.queryByRole("button", { name: "允许使用摄像头" })).toBeNull()
+})
 it("offers credential recovery without asking for the old API key again", async () => {
   render(
     <WorkspaceProvider>
       <SettingsPage initialSection="voice" />
     </WorkspaceProvider>
   )
-  fireEvent.click(await screen.findByRole("button", { name: "恢复钥匙串访问" }))
+  fireEvent.click(await screen.findByRole("button", { name: "恢复系统凭据库访问" }))
   await waitFor(() =>
     expect(api.authorizeSecret).toHaveBeenCalledWith("minimax")
   )

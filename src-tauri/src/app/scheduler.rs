@@ -8,7 +8,7 @@ use crate::{
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
-    sync::Arc,
+    sync::{atomic::Ordering, Arc},
     time::{Duration, Instant},
 };
 
@@ -22,327 +22,126 @@ pub fn start(core: Arc<Core>) {
     tauri::async_runtime::spawn(mail_manager(core));
 }
 
-// Decide whether another camera check is needed. A valid identity avoids repeated checks while typing.
-fn camera_probe_due(
-    settings: &Settings,
-    rt: &crate::app::core::Runtime,
-    last_probe: Option<Instant>,
-    previous_idle: f64,
-    pending_wakeup: bool,
-    synthetic: bool,
-    now: Instant,
-) -> bool {
-    if !rt.permissions_ready
-        || !settings.presence_enabled
-        || !rt.presence.enrolled
-        || rt.presence.locked
-        || rt.presence.identity_storage_error.is_some()
-        || rt.camera_checking
-        || rt.camera_preview_active
-    {
-        return false;
-    }
-    // Include manual/private verification, so those refreshes also suppress
-    // redundant scheduled captures. Keyboard activity never extends a grant.
-    let elapsed = rt
-        .identity_checked_at
-        .into_iter()
-        .chain(last_probe)
-        .max()
-        .map(|at| now.saturating_duration_since(at))
-        .unwrap_or(Duration::MAX);
-    if elapsed < Duration::from_secs(3) {
-        return false;
-    }
-    let cache_valid = rt.identity_deadline.is_some_and(|deadline| now < deadline);
-    let idle = rt.presence.idle_seconds;
-    let returned_input = !synthetic
-        && idle < 2.0
-        && previous_idle >= 2.0
-        && (rt.presence.state != "present" || !cache_valid);
-    if pending_wakeup || returned_input {
-        return true;
-    }
-    if rt.presence.state == "away" {
-        return elapsed >= Duration::from_secs(settings.away_poll_seconds);
-    }
-    if !cache_valid {
-        return elapsed >= Duration::from_secs(15);
-    }
-    if idle >= settings.idle_seconds as f64 {
-        return previous_idle < settings.idle_seconds as f64 || elapsed >= Duration::from_secs(60);
-    }
-    false
+// Camera observations are only needed after the common input-idle threshold.
+fn camera_probe_due(settings: &Settings, rt: &crate::app::core::Runtime, now: Instant) -> bool {
+    settings.presence_enabled && settings.camera_assist_enabled && rt.presence.enrolled
+        && !rt.presence.locked && !rt.camera_checking
+        && rt.presence.identity_storage_error.is_none()
+        && !matches!(rt.presence.camera_permission.as_str(), "denied" | "restricted" | "unavailable")
+        && rt.presence.idle_seconds >= settings.idle_seconds as f64
+        && rt.identity_checked_at.is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(settings.idle_seconds))
 }
 
-#[cfg(test)]
-mod presence_schedule_tests {
-    use super::*;
-    use crate::app::core::Runtime;
-
-    fn owner(at: Instant) -> (Settings, Runtime) {
-        let mut settings = Settings::default();
-        settings.presence_enabled = true;
-        let mut rt = Runtime::default();
-        rt.permissions_ready = true;
-        rt.presence.enrolled = true;
-        rt.presence.state = "present".into();
-        rt.presence.identity_valid = true;
-        rt.identity_checked_at = Some(at);
-        rt.identity_deadline = Some(at + Duration::from_secs(300));
-        (settings, rt)
-    }
-
-    #[test]
-    fn short_typing_pauses_do_not_reopen_camera_during_valid_grant() {
-        let at = Instant::now();
-        let (settings, rt) = owner(at);
-        for elapsed in [10, 60, 150, 299] {
-            assert!(!camera_probe_due(
-                &settings,
-                &rt,
-                Some(at),
-                10.0,
-                false,
-                false,
-                at + Duration::from_secs(elapsed)
-            ));
-        }
-        // Ongoing keyboard input does not extend the original deadline.
-        assert!(camera_probe_due(
-            &settings,
-            &rt,
-            Some(at),
-            0.0,
-            false,
-            false,
-            at + Duration::from_secs(300)
-        ));
-    }
-
-    #[test]
-    fn confirmed_absence_waits_for_configured_poll_instead_of_error_retry() {
-        let at = Instant::now();
-        let (mut settings, mut rt) = owner(at);
-        settings.away_poll_seconds = 90;
-        invalidate(&mut rt, "away", "No face");
-        rt.presence.idle_seconds = 180.0;
-        assert!(!camera_probe_due(
-            &settings,
-            &rt,
-            Some(at),
-            179.0,
-            false,
-            false,
-            at + Duration::from_secs(89)
-        ));
-        assert!(camera_probe_due(
-            &settings,
-            &rt,
-            Some(at),
-            180.0,
-            false,
-            false,
-            at + Duration::from_secs(90)
-        ));
-    }
-
-    #[test]
-    fn returning_input_wakes_away_check_but_synthetic_input_does_not() {
-        let at = Instant::now();
-        let (settings, mut rt) = owner(at);
-        invalidate(&mut rt, "away", "No face");
-        let now = at + Duration::from_secs(10);
-        assert!(camera_probe_due(
-            &settings,
-            &rt,
-            Some(at),
-            30.0,
-            false,
-            false,
-            now
-        ));
-        assert!(!camera_probe_due(
-            &settings,
-            &rt,
-            Some(at),
-            30.0,
-            false,
-            true,
-            now
-        ));
-    }
-
-    #[test]
-    fn idle_threshold_checks_presence_before_cache_expiry() {
-        let at = Instant::now();
-        let (settings, mut rt) = owner(at);
-        rt.presence.idle_seconds = 120.0;
-        assert!(camera_probe_due(
-            &settings,
-            &rt,
-            Some(at),
-            119.0,
-            false,
-            false,
-            at + Duration::from_secs(120)
-        ));
-    }
-
-    #[test]
-    fn retained_wakeup_runs_after_cooldown_without_another_input_edge() {
-        let at = Instant::now();
-        let (settings, mut rt) = owner(at);
-        invalidate(&mut rt, "away", "No face");
-        assert!(!camera_probe_due(
-            &settings,
-            &rt,
-            Some(at),
-            0.0,
-            true,
-            false,
-            at + Duration::from_secs(2)
-        ));
-        assert!(camera_probe_due(
-            &settings,
-            &rt,
-            Some(at),
-            0.0,
-            true,
-            false,
-            at + Duration::from_secs(3)
-        ));
-    }
-}
-
-// Refresh device state and permissions, then schedule short camera checks when needed.
 async fn presence_loop(core: Arc<Core>) {
-    let mut last_probe = None;
-    let mut was_locked = true;
-    let mut previous_idle = 0.0;
-    let mut pending_wakeup = false;
+    let mut previous_idle = f64::INFINITY;
+    let mut previous_tick = Instant::now();
     loop {
         let settings = core.settings.read().await.clone();
         let permissions = native::permissions();
         let snapshot = native::snapshot();
-        let locked = snapshot
-            .get("locked")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
-        let idle = snapshot
-            .get("idle_seconds")
-            .and_then(Value::as_f64)
-            .unwrap_or(99999.0);
-        let synthetic = snapshot
-            .get("input_is_synthetic")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let locked = snapshot["locked"].as_bool().unwrap_or(true);
+        let idle = snapshot["idle_seconds"].as_f64().filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(f64::INFINITY);
+        let now = Instant::now();
         let profile = native::identity_profile_status();
         let mut rt = core.runtime.lock().await;
-        let permissions_lost = rt.permissions_ready && !permissions.is_ready();
-        rt.permissions_ready = permissions.is_ready();
-        if permissions_lost {
-            core.player.stop_now();
-            let _ = crate::platform::camera::stop_preview(None);
-            native::set_notifications_enabled(false);
-            invalidate(&mut rt, "unknown", "必要权限已撤销，请重新授权");
+        let previous_state = rt.presence.state.clone();
+        let was_locked = rt.presence.locked;
+        let input_changed = !locked && idle + 0.1 < previous_idle + now.duration_since(previous_tick).as_secs_f64();
+        if input_changed {
+            rt.input_generation = rt.input_generation.wrapping_add(1);
+            rt.camera_observation = None;
+            rt.identity_checked_at = None;
         }
         rt.presence.locked = locked;
-        rt.presence.idle_seconds = idle;
+        rt.presence.idle_seconds = if idle.is_finite() { idle } else { 99999.0 };
+        rt.presence.camera_permission = permissions.camera;
+        rt.presence.accessibility = permissions.accessibility;
+        rt.presence.input_monitoring = permissions.input_monitoring;
+        rt.camera_preview_active = snapshot["camera_preview_active"].as_bool().unwrap_or(false);
+        rt.presence.camera_busy = snapshot["camera_busy"].as_bool().unwrap_or(false);
+        rt.presence.microphone_busy = snapshot["microphone_busy"].as_bool().unwrap_or(false);
+        rt.presence.microphone_status = snapshot["microphone_status"].as_str().unwrap_or("unsupported").into();
         match profile {
             Ok(samples) => {
                 rt.presence.enrolled = samples > 0;
                 rt.presence.identity_samples = samples;
                 rt.presence.identity_storage_error = None;
             }
-            Err(error) => {
-                let changed = rt.presence.identity_storage_error.as_ref() != Some(&error);
-                rt.presence.identity_storage_error = Some(error);
-                // Revoke automatic identity once, not each tick after a manual approval.
-                if changed {
-                    invalidate(
-                        &mut rt,
-                        "unknown",
-                        "身份档案暂不可读，请在设置中恢复钥匙串访问",
-                    );
-                }
+            Err(error) => { rt.presence.identity_storage_error = Some(error); }
+        }
+        let should_probe = camera_probe_due(&settings, &rt, now);
+        if locked {
+            if !was_locked || previous_state != "locked" {
+                invalidate(&mut rt, "locked", "电脑已锁屏或休眠");
+                rt.history.lock();
+                rt.camera_observation = None;
             }
+            rt.presence_basis = "system_lock".into();
+        } else if idle < settings.idle_seconds as f64 {
+            rt.presence.state = "present".into();
+            rt.presence_basis = "input".into();
+            rt.presence.reason = "最近有键鼠活动".into();
+            rt.away_since = None;
+        } else if settings.camera_assist_enabled
+            && rt.camera_observation.is_some_and(|(at, owner)| owner && now.saturating_duration_since(at) < Duration::from_secs(settings.idle_seconds)) {
+            rt.presence.state = "present".into();
+            rt.presence_basis = "camera".into();
+            rt.presence.reason = "摄像头确认你仍在电脑前".into();
+        } else if (should_probe || rt.camera_checking) && previous_state == "present" {
+            // Keep the preceding observation until the bounded camera check finishes.
+            rt.presence.reason = "键鼠已空闲，正在检查是否仍在场".into();
+        } else {
+            if previous_state != "away" {
+                invalidate(&mut rt, "away", "键鼠已空闲，等待你回来");
+                rt.history.lock();
+            }
+            rt.presence_basis = "idle".into();
         }
-        rt.presence.camera_permission = permissions.camera.clone();
-        rt.camera_preview_active = snapshot
-            .get("camera_preview_active")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        rt.presence.camera_busy = snapshot
-            .get("camera_busy")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        rt.presence.microphone_busy = snapshot
-            .get("microphone_busy")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        rt.presence.microphone_status = snapshot
-            .get("microphone_status")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown")
-            .into();
-        rt.presence.accessibility = permissions.accessibility;
-        rt.presence.input_monitoring = permissions.input_monitoring;
-        if locked && !was_locked {
-            invalidate(&mut rt, "locked", "电脑已锁屏或休眠");
-            let _ = core.player.pause();
-        } else if locked {
-            rt.presence.state = "locked".into();
-            rt.presence.reason = "电脑已锁屏或休眠".into();
-        } else if was_locked {
-            invalidate(&mut rt, "unknown", "已解锁，等待本人核验");
-        }
-        if rt.identity_deadline.is_some_and(|t| Instant::now() >= t) {
-            rt.presence.identity_valid = false;
-            rt.presence.identity_expires_at = None;
-            rt.identity_deadline = None;
-            rt.private_grant = None;
-            rt.presence.reason = "身份缓存已过期".into();
-        }
-        if !settings.presence_enabled && !locked {
-            rt.presence.reason = "在场检测未启用，可在界面手动播放".into();
-        }
-        let cache_valid = rt.identity_deadline.is_some_and(|at| Instant::now() < at);
-        if locked || (rt.presence.state == "present" && cache_valid) {
-            pending_wakeup = false;
-        } else if was_locked || (!synthetic && idle < 2.0 && previous_idle >= 2.0) {
-            // Preserve an input/unlock edge while capture is busy or cooling
-            // down. Continuous input in the next tick must not lose the request.
-            pending_wakeup = true;
-        }
-        let should_probe = camera_probe_due(
-            &settings,
-            &rt,
-            last_probe,
-            previous_idle,
-            pending_wakeup,
-            synthetic,
-            Instant::now(),
-        );
+        let returned = previous_state != "present" && rt.presence.state == "present";
+        let blocked = rt.presence.state != "present" && previous_state == "present";
         drop(rt);
-        was_locked = locked;
         previous_idle = idle;
-        if permissions_lost {
-            let _ = core.requeue_active("权限已撤销，等待重新授权").await;
+        previous_tick = now;
+        if blocked || (locked && !was_locked) {
+            core.player.stop_now();
+            let _ = core.requeue_active("等待你回来后继续播报").await;
+            let _ = core.db.begin_backlog().await;
         }
+        if returned { core.fire("presence.returned", None, json!({"at":now_ms()})); }
         if should_probe {
-            pending_wakeup = false;
-            last_probe = Some(Instant::now());
             let c = core.clone();
-            tauri::async_runtime::spawn(async move {
-                let _ = c.verify("verify").await;
-            });
+            tauri::async_runtime::spawn(async move { let _ = c.verify("verify").await; });
         }
         core.changed();
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {},
+            _ = core.refresh_changed.notified() => {},
+        }
     }
 }
 
+#[cfg(test)]
+mod presence_schedule_tests {
+    use super::*;
+    #[test]
+    fn camera_only_runs_after_idle_and_repeats_at_the_same_interval() {
+        let mut settings = Settings::default();
+        settings.camera_assist_enabled = true;
+        let mut rt = crate::app::core::Runtime::default();
+        rt.presence.enrolled = true;
+        rt.presence.camera_permission = "authorized".into();
+        let now = Instant::now();
+        rt.presence.idle_seconds = 119.0;
+        assert!(!camera_probe_due(&settings, &rt, now));
+        rt.presence.idle_seconds = 120.0;
+        assert!(camera_probe_due(&settings, &rt, now));
+        rt.identity_checked_at = Some(now);
+        assert!(!camera_probe_due(&settings, &rt, now + Duration::from_secs(119)));
+        assert!(camera_probe_due(&settings, &rt, now + Duration::from_secs(120)));
+        rt.presence.locked = true;
+        assert!(!camera_probe_due(&settings, &rt, now + Duration::from_secs(121)));
+    }
+}
 async fn update_wait(core: &Core, id: &str, reason: Option<String>) {
     let _ = core
         .db
@@ -368,30 +167,31 @@ async fn fail(core: &Core, id: &str, e: String) {
         .await;
     core.changed();
 }
-// Private speech needs a fresh check for this job, unless the user approved this one job manually.
-async fn private_check(core: &Arc<Core>, job: &Job) -> bool {
-    let rt = core.runtime.lock().await;
-    if rt.manual_grant.as_deref() == Some(&job.id) || job.sensitivity != "private" {
-        return true;
-    }
-    if rt.camera_checking {
-        return false;
-    }
-    drop(rt);
-    match core.verify("verify").await {
-        Ok(result) if result.get("outcome").and_then(Value::as_str) == Some("owner") => {
-            let mut rt = core.runtime.lock().await;
-            if rt.presence.identity_valid && !rt.presence.locked {
-                rt.private_grant = Some((job.id.clone(), Instant::now()));
-                true
-            } else {
-                false
-            }
+// Finalize only the exact active attempt. Control cancellation is queued again,
+// while a service/device failure remains visible for an explicit retry.
+async fn fail_active(core: &Core, id: &str, generation: u64, error: String) -> Result<(), String> {
+    let mut rt = core.runtime.lock().await;
+    if rt.generation != generation || rt.playback.job_id.as_deref() != Some(id) { return Ok(()); }
+    let cancelled = rt.muted || rt.presence.locked
+        || *core.mute_intent.lock().unwrap_or_else(|error| error.into_inner())
+        || native::snapshot()["locked"].as_bool().unwrap_or(true);
+    core.player.stop_now();
+    rt.generation = rt.generation.wrapping_add(1);
+    rt.playback = Playback::default();
+    rt.manual_grant = None;
+    core.db.edit_job(id, move |job| {
+        if !job.terminal() && !job.handled {
+            job.status = if cancelled { "queued" } else { "failed" }.into();
+            job.error = if cancelled { None } else { Some(error) };
+            job.wait_reason = if cancelled { Some("播放已中断，等待恢复".into()) } else { None };
         }
-        _ => false,
-    }
+        Ok(())
+    }).await?;
+    drop(rt);
+    if cancelled { core.db.begin_backlog().await?; }
+    core.changed();
+    Ok(())
 }
-
 async fn summary_loop(core: Arc<Core>) {
     loop {
         if let Err(e) = summary_tick(&core).await {
@@ -400,118 +200,54 @@ async fn summary_loop(core: Arc<Core>) {
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }
-// Process saved originals into a summary only when the source allows it.
+// A claimed briefing is summarized from its fixed originals, never from other summaries.
 async fn summary_tick(core: &Arc<Core>) -> Result<(), String> {
-    if !core.runtime.lock().await.permissions_ready {
-        return Ok(());
-    }
-    let jobs = core.db.pending_jobs().await?;
-    for job in jobs {
-        if job.status != "pending_summary" || job.handled || job.ready_at > now_ms() {
-            continue;
-        }
-        if job.expires_at.is_some_and(|t| t <= now_ms()) {
-            core.db
-                .edit_job(&job.id, |j| {
-                    j.status = "expired".into();
-                    j.wait_reason = None;
-                    Ok(())
-                })
-                .await?;
+    let backlog = core.db.backlog_pending().await?;
+    for job in core.db.pending_jobs().await? {
+        if job.status != "pending_summary" || job.handled || job.ready_at > now_ms() { continue; }
+        if backlog && job.kind == "event" && core.runtime.lock().await.manual_grant.as_deref() != Some(&job.id) { continue; }
+        if job.kind == "briefing" && !core.db.validate_briefing(&job.id).await? { continue; }
+        if job.expires_at.is_some_and(|at| at <= now_ms()) {
+            core.db.edit_job(&job.id, |j| { j.status = "expired".into(); Ok(()) }).await?;
             continue;
         }
         let source = match core.db.source(&job.source_id).await {
-            Ok(s) if s.enabled => s,
-            _ => {
-                update_wait(core, &job.id, Some("来源已停用或删除".into())).await;
-                continue;
-            }
+            Ok(source) if source.enabled => source,
+            _ => continue,
         };
-        if !source.summary_enabled {
-            core.db
-                .edit_job(&job.id, |j| {
+        if job.kind != "briefing" && !source.summary_enabled {
+            core.db.edit_job(&job.id, |j| {
+                if j.status == "pending_summary" { j.text = j.original_text.clone(); j.status = "queued".into(); }
+                Ok(())
+            }).await?;
+            continue;
+        }
+        let events: Vec<_> = core.db.job_events(&job).await?.into_iter().filter(|e| !e.handled).collect();
+        if events.is_empty() { continue; }
+        update_wait(core, &job.id, Some("AI 正在整理消息".into())).await;
+        let config = core.settings.read().await.summary.clone();
+        let result = if config.model.trim().is_empty() {
+            Err("请在设置中配置摘要 AI；消息已保留，配置后会重试".into())
+        } else if job.kind == "briefing" {
+            services::summarize_briefing(&config, &events).await
+        } else {
+            services::summarize(&config, &events).await
+        };
+        match result {
+            Ok(summary) => {
+                if core.db.save_summary(&job.id, job.event_ids.clone(), summary.text.clone(), summary.covered_event_ids).await? {
+                    core.fire("summary.ready", Some(job.source_id), json!({"job_id":job.id,"summary":summary.text}));
+                }
+            }
+            Err(error) => {
+                core.db.edit_job(&job.id, move |j| {
                     if j.status == "pending_summary" {
-                        j.text = j.original_text.clone();
-                        j.status = "queued".into();
-                        j.wait_reason = None;
+                        j.error = Some(error);
+                        j.wait_reason = Some("摘要暂不可用，消息已保留并等待重试".into());
+                        j.ready_at = now_ms() + 30_000;
                     }
                     Ok(())
-                })
-                .await?;
-            continue;
-        }
-        let events = core
-            .db
-            .job_events(&job)
-            .await?
-            .into_iter()
-            .filter(|e| !e.handled)
-            .collect::<Vec<_>>();
-        if events.is_empty() {
-            core.db.mark_handled(&job.id, true).await?;
-            continue;
-        }
-        // Remember which messages were summarized. Do not overwrite a batch that changed during the request.
-        let expected_events = job.event_ids.clone();
-        update_wait(core, &job.id, Some("AI 正在整理消息".into())).await;
-        core.changed();
-        let config = core.settings.read().await.summary.clone();
-        if !core.runtime.lock().await.permissions_ready {
-            return Ok(());
-        }
-        let result = services::summarize(&config, &events).await;
-        if !core.runtime.lock().await.permissions_ready {
-            return Ok(());
-        }
-        match result {
-            Ok(text) => {
-                let current = core.db.source(&job.source_id).await.ok();
-                if current
-                    .as_ref()
-                    .is_none_or(|s| !s.enabled || !s.summary_enabled)
-                {
-                    continue;
-                }
-                let stored = text.clone();
-                let changed = core
-                    .db
-                    .edit_job(&job.id, move |j| {
-                        if j.status != "pending_summary"
-                            || j.handled
-                            || j.event_ids != expected_events
-                        {
-                            return Ok(false);
-                        }
-                        j.text = stored;
-                        j.status = "queued".into();
-                        j.error = None;
-                        j.wait_reason = None;
-                        Ok(true)
-                    })
-                    .await?;
-                if changed {
-                    core.fire(
-                        "summary.ready",
-                        Some(job.source_id),
-                        json!({"job_id":job.id,"summary":text}),
-                    );
-                }
-            }
-            Err(e) => {
-                let _ = core
-                    .db
-                    .edit_job(&job.id, move |j| {
-                        if j.status == "pending_summary"
-                            && j.event_ids == expected_events
-                            && !j.handled
-                        {
-                            j.status = "failed".into();
-                            j.error = Some(e);
-                            j.wait_reason = None;
-                        }
-                        Ok(())
-                    })
-                    .await;
+                }).await?;
             }
         }
         core.changed();
@@ -522,304 +258,179 @@ async fn summary_tick(core: &Arc<Core>) -> Result<(), String> {
 
 async fn delivery_loop(core: Arc<Core>) {
     loop {
-        if let Err(e) = delivery_tick(&core).await {
-            log::warn!("Delivery loop: {e}");
-        }
+        if let Err(error) = delivery_tick(&core).await { log::warn!("Delivery loop: {error}"); }
         tokio::time::sleep(Duration::from_millis(400)).await;
     }
 }
-// Keep one audio job active. Recheck the job and its permissions before any sound starts.
+
 async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
     let settings = core.settings.read().await.clone();
-    let active = core.runtime.lock().await.playback.job_id.clone();
+    {
+        let mut rt = core.runtime.lock().await;
+        if rt.refresh_running && rt.refresh_started_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(60)) {
+            let pending: Vec<_> = rt.refresh_pending.drain().collect();
+            for id in pending { rt.refresh_results.insert(id, "刷新超时，后台会继续重试".into()); }
+            rt.refresh_running = false;
+        }
+        let available = super::core::automatic_block_reason(&settings, &rt).is_none()
+            || (rt.manual_batch && !rt.muted && !rt.presence.locked && !rt.user_paused);
+        let start_backlog = !available && rt.delivery_available != Some(false);
+        rt.delivery_available = Some(available);
+        if start_backlog { core.db.begin_backlog().await?; }
+        // A new refresh cannot start between checking its state and freezing membership.
+        if available && !rt.refresh_running && rt.manual_grant.is_none() && core.db.backlog_pending().await? {
+            core.db.prepare_briefings().await?;
+        }
+        if available && rt.manual_batch && !rt.refresh_running {
+            let ids = core.db.pending_jobs().await?.into_iter().map(|j| j.id).collect();
+            rt.manual_batch_jobs = ids;
+            rt.manual_batch = false;
+        }
+    }
+    let (active, active_generation) = { let rt = core.runtime.lock().await; (rt.playback.job_id.clone(), rt.generation) };
     if let Some(id) = active {
-        let job = match core.db.job(&id).await {
-            Ok(j) => j,
-            Err(_) => {
-                core.stop_if_active(&id).await?;
-                return Ok(());
-            }
-        };
-        if job.terminal() || job.handled {
+        let job = match core.db.job(&id).await { Ok(job) => job, Err(_) => { core.stop_if_active(&id).await?; return Ok(()); } };
+        if job.terminal() || job.handled || (job.kind == "briefing" && !core.db.validate_briefing(&id).await?) {
             core.stop_if_active(&id).await?;
             return Ok(());
         }
         let source = core.db.source(&job.source_id).await.ok();
         let mut rt = core.runtime.lock().await;
-        let reason = if source.as_ref().is_none_or(|s| !s.enabled)
-            && rt.manual_grant.as_deref() != Some(&id)
-        {
-            Some("来源已停用或删除".into())
-        } else if rt.user_paused {
-            Some("手动暂停".into())
-        } else {
-            gate(&settings, &rt, &job, false)
-        };
-        if let Some(reason) = reason {
+        if rt.user_paused {
             core.player.pause()?;
             rt.playback.status = "paused".into();
             drop(rt);
-            core.db
-                .edit_job(&id, move |j| {
-                    if !j.terminal() {
-                        j.status = "paused".into();
-                        j.wait_reason = Some(reason);
-                    }
-                    Ok(())
-                })
-                .await?;
+            core.db.edit_job(&id, |j| { if !j.terminal() { j.status = "paused".into(); } Ok(()) }).await?;
             return Ok(());
         }
-        let need_resume = rt.playback.status == "paused";
-        drop(rt);
-        if need_resume {
-            if !private_check(core, &job).await {
-                return Ok(());
-            }
-            let settings = core.settings.read().await.clone();
-            let mut rt = core.runtime.lock().await;
-            let latest = core.db.job(&id).await?;
-            let source = core.db.source(&latest.source_id).await.ok();
-            let raw_locked = native::snapshot()
-                .get("locked")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
-            let disabled = source.as_ref().is_none_or(|s| !s.enabled)
-                && rt.manual_grant.as_deref() != Some(&id);
-            if latest.status != "paused"
-                || latest.handled
-                || latest.expires_at.is_some_and(|t| t <= now_ms())
-                || raw_locked
-                || disabled
-                || rt.playback.job_id.as_deref() != Some(&id)
-                || gate(&settings, &rt, &latest, true).is_some()
-            {
-                return Ok(());
-            }
-            core.db
-                .edit_job(&id, |j| {
-                    if j.status != "paused" || j.handled {
-                        return Err("任务状态已改变".into());
-                    }
-                    j.status = "playing".into();
-                    j.wait_reason = None;
-                    Ok(())
-                })
-                .await?;
-            if let Err(e) = core.player.resume() {
-                core.player.stop_now();
-                rt.playback = Playback::default();
+        let reason = if source.as_ref().is_none_or(|s| !s.enabled) {
+            Some("来源已停用或删除".into())
+        } else { gate(&settings, &rt, &job, false) };
+        if let Some(reason) = reason {
+            drop(rt);
+            core.requeue_active(&reason).await?;
+            core.db.begin_backlog().await?;
+            return Ok(());
+        }
+        if job.expires_at.is_some_and(|at| at <= now_ms()) {
+            drop(rt);
+            core.stop_if_active(&id).await?;
+            core.db.edit_job(&id, |j| { j.status = "expired".into(); Ok(()) }).await?;
+            return Ok(());
+        }
+        if rt.playback.status == "paused" {
+            if native::snapshot()["locked"].as_bool().unwrap_or(true) { return Ok(()); }
+            core.db.edit_job(&id, |j| { if j.status == "paused" { j.status = "playing".into(); } Ok(()) }).await?;
+            if let Err(error) = core.player.resume() {
                 drop(rt);
-                fail(core, &id, e).await;
+                fail_active(core, &id, active_generation, error).await?;
                 return Ok(());
             }
             rt.playback.status = "playing".into();
         }
+        drop(rt);
         let player = core.player.clone();
-        let audio = match tokio::task::spawn_blocking(move || player.status())
-            .await
-            .map_err(|e| e.to_string())
-            .and_then(|r| r)
-        {
+        let audio = match tokio::task::spawn_blocking(move || player.status()).await.map_err(|e| e.to_string()).and_then(|status| status) {
             Ok(audio) => audio,
-            Err(e) => {
-                core.stop_if_active(&id).await?;
-                fail(core, &id, e).await;
+            Err(error) => {
+                fail_active(core, &id, active_generation, error).await?;
                 return Ok(());
             }
         };
         let mut rt = core.runtime.lock().await;
+        if rt.playback.job_id.as_deref() != Some(&id) { return Ok(()); }
         rt.playback.elapsed_ms = audio.position_ms;
         rt.playback.duration_ms = audio.duration_ms;
         if audio.finished {
             rt.playback = Playback::default();
             rt.manual_grant = None;
-            rt.private_grant = None;
+            rt.manual_batch_jobs.remove(&id);
             drop(rt);
-            core.db
-                .edit_job(&id, |j| {
-                    if !j.terminal() {
-                        j.status = "completed".into();
-                        j.wait_reason = None;
-                    }
-                    Ok(())
-                })
-                .await?;
-            core.fire(
-                "speech.completed",
-                Some(job.source_id),
-                json!({"job_id":id}),
-            );
+            if core.db.complete_job(&id).await? {
+                core.fire("speech.completed", Some(job.source_id), json!({"job_id":id}));
+            }
             core.changed();
         }
         return Ok(());
     }
     let mut jobs = core.db.pending_jobs().await?;
-    jobs.sort_by_key(|j| (if j.priority == "urgent" { 0 } else { 1 }, j.created_at));
-    // A manual request is a one-item grant, not a global authorization switch.
+    jobs.sort_by_key(|job| (if job.priority == "urgent" { 0 } else { 1 }, job.created_at));
     let manual = core.runtime.lock().await.manual_grant.clone();
-    if let Some(id) = manual {
-        jobs.sort_by_key(|j| if j.id == id { 0 } else { 1 });
-    }
-    for mut job in jobs {
-        if !matches!(job.status.as_str(), "pending_summary" | "queued")
-            || job.handled
-            || job.ready_at > now_ms()
-        {
+    if let Some(id) = manual { jobs.sort_by_key(|job| if job.id == id { 0 } else { 1 }); }
+    let backlog_pending = core.db.backlog_pending().await?;
+    for job in jobs {
+        if job.status != "queued" || job.handled || job.ready_at > now_ms() { continue; }
+        if job.kind == "event" && backlog_pending && core.runtime.lock().await.manual_grant.as_deref() != Some(&job.id) { continue; }
+        if job.kind == "briefing" && !core.db.validate_briefing(&job.id).await? { continue; }
+        if job.expires_at.is_some_and(|at| at <= now_ms()) {
+            core.db.edit_job(&job.id, |j| { j.status = "expired".into(); Ok(()) }).await?;
             continue;
         }
-        if job.expires_at.is_some_and(|t| t <= now_ms()) {
-            core.db
-                .edit_job(&job.id, |j| {
-                    j.status = "expired".into();
-                    j.wait_reason = None;
-                    Ok(())
-                })
-                .await?;
+        if !core.db.source(&job.source_id).await.is_ok_and(|source| source.enabled) { continue; }
+        let mut rt = core.runtime.lock().await;
+        if let Some(reason) = gate(&settings, &rt, &job, false) {
+            drop(rt);
+            update_wait(core, &job.id, Some(reason)).await;
             continue;
         }
-        let is_manual = core.runtime.lock().await.manual_grant.as_deref() == Some(&job.id);
-        let _source = match core.db.source(&job.source_id).await {
-            Ok(s) if s.enabled || is_manual => s,
-            _ => {
-                update_wait(core, &job.id, Some("来源已停用或删除".into())).await;
-                continue;
-            }
-        };
-        if job.status == "pending_summary" {
-            continue;
-        }
-        let rt = core.runtime.lock().await;
-        let reason = gate(&settings, &rt, &job, false);
+        if job.text.trim().is_empty() { drop(rt); fail(core, &job.id, "没有可播报文本".into()).await; continue; }
+        let generation = rt.generation;
+        let claimed = core.db.edit_job(&job.id, |j| {
+            if j.status != "queued" || j.handled { return Ok(false); }
+            j.status = "synthesizing".into(); j.error = None; j.wait_reason = None;
+            Ok(true)
+        }).await?;
+        if !claimed { continue; }
+        rt.playback = Playback { job_id: Some(job.id.clone()), status: "synthesizing".into(), elapsed_ms: 0, duration_ms: None };
         drop(rt);
-        if reason.is_some() {
-            update_wait(core, &job.id, reason).await;
-            continue;
-        }
-        if job.text.trim().is_empty() {
-            fail(core, &job.id, "没有可播报文本".into()).await;
-            continue;
-        }
-        let claimed = core
-            .db
-            .edit_job(&job.id, |j| {
-                if j.status != "queued" || j.handled {
-                    return Ok(false);
-                }
-                j.status = "synthesizing".into();
-                j.wait_reason = None;
-                j.error = None;
-                Ok(true)
-            })
-            .await?;
-        if !claimed {
-            continue;
-        }
-        {
-            let mut rt = core.runtime.lock().await;
-            rt.playback = Playback {
-                job_id: Some(job.id.clone()),
-                status: "synthesizing".into(),
-                elapsed_ms: 0,
-                duration_ms: None,
-            };
-        }
         core.changed();
         let audio = match services::synthesize(&settings.speech, &job.text).await {
             Ok(audio) => audio,
-            Err(e) => {
-                core.stop_if_active(&job.id).await?;
-                fail(core, &job.id, e).await;
+            Err(error) => {
+                fail_active(core, &job.id, generation, error).await?;
                 return Ok(());
             }
         };
-        job = core.db.job(&job.id).await?;
-        if job.status != "synthesizing" || job.handled {
-            core.stop_if_active(&job.id).await?;
-            return Ok(());
+        {
+            let rt = core.runtime.lock().await;
+            if rt.generation != generation || rt.playback.job_id.as_deref() != Some(&job.id) { return Ok(()); }
         }
         let player = core.player.clone();
         let device = settings.output_device.clone();
         let volume = settings.speech.volume;
-        let prepared =
-            tokio::task::spawn_blocking(move || player.prepare(audio, Some(device), volume))
-                .await
-                .map_err(|e| e.to_string())?;
-        if let Err(e) = prepared {
-            core.stop_if_active(&job.id).await?;
-            fail(core, &job.id, e).await;
+        let prepared = tokio::task::spawn_blocking(move || player.prepare(audio, Some(device), volume)).await.map_err(|e| e.to_string()).and_then(|result| result);
+        if let Err(error) = prepared {
+            fail_active(core, &job.id, generation, error).await?;
             return Ok(());
         }
-        // Preparing is silent. Private identity is checked only after the audio
-        // device and decoder are ready, immediately before the commit to sound.
-        if !private_check(core, &job).await {
-            core.requeue_active("私密内容等待本人核验").await?;
-            core.db
-                .edit_job(&job.id, |j| {
-                    if j.status == "queued" {
-                        j.ready_at = now_ms() + 15000;
-                    }
-                    Ok(())
-                })
-                .await?;
-            return Ok(());
-        }
+        if job.kind == "briefing" && !core.db.validate_briefing(&job.id).await? { core.stop_if_active(&job.id).await?; return Ok(()); }
         let settings = core.settings.read().await.clone();
         let mut rt = core.runtime.lock().await;
         let latest = core.db.job(&job.id).await?;
-        let latest_source = core.db.source(&job.source_id).await.ok();
-        let raw_locked = native::snapshot()
-            .get("locked")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
-        let source_blocked = latest_source.as_ref().is_none_or(|s| !s.enabled)
-            && rt.manual_grant.as_deref() != Some(&job.id);
-        let reason = if raw_locked {
-            Some("电脑已锁屏".into())
-        } else if source_blocked {
-            Some("来源已停用或删除".into())
-        } else {
-            gate(&settings, &rt, &latest, true)
-        };
-        if latest.status != "synthesizing"
-            || latest.handled
-            || latest.expires_at.is_some_and(|t| t <= now_ms())
-            || rt.playback.job_id.as_deref() != Some(&job.id)
-            || reason.is_some()
-        {
-            core.player.stop_now();
-            if rt.playback.job_id.as_deref() == Some(&job.id) {
-                rt.playback = Playback::default();
-            }
-            drop(rt);
-            core.db
-                .edit_job(&job.id, move |j| {
-                    if j.status == "synthesizing" && !j.handled {
-                        j.status = "queued".into();
-                        j.wait_reason = reason;
-                    }
-                    Ok(())
-                })
-                .await?;
+        if rt.generation != generation || rt.playback.job_id.as_deref() != Some(&job.id) {
+            // This buffer belongs to revoked work; do not requeue a newer control action.
+            if rt.playback.job_id.is_none() || rt.playback.job_id.as_deref() == Some(&job.id) { core.player.stop_now(); }
             return Ok(());
         }
-        // All local playback mutations use this same runtime lock. The native
-        // lock callback additionally cancels the audio generation synchronously.
-        core.db
-            .edit_job(&job.id, |j| {
-                if j.status != "synthesizing" || j.handled {
-                    return Err("播放任务已改变".into());
-                }
-                j.status = "playing".into();
-                j.wait_reason = None;
-                Ok(())
-            })
-            .await?;
-        if let Err(e) = core.player.resume() {
-            core.player.stop_now();
-            rt.playback = Playback::default();
+        let enabled = core.db.source(&job.source_id).await.is_ok_and(|s| s.enabled);
+        let reason = if native::snapshot()["locked"].as_bool().unwrap_or(true) {
+            Some("电脑已锁屏或休眠".into())
+        } else { gate(&settings, &rt, &latest, false) };
+        if !matches!(latest.status.as_str(), "synthesizing" | "paused") || latest.handled || !enabled
+            || latest.expires_at.is_some_and(|at| at <= now_ms())
+            || reason.is_some() {
             drop(rt);
-            fail(core, &job.id, e).await;
+            core.requeue_active(reason.as_deref().unwrap_or("播放条件已改变")).await?;
+            return Ok(());
+        }
+        core.db.edit_job(&job.id, |j| {
+            if !matches!(j.status.as_str(), "synthesizing" | "paused") || j.handled { return Err("播放任务已改变".into()); }
+            j.status = "playing".into(); j.wait_reason = None;
+            Ok(())
+        }).await?;
+        if let Err(error) = core.player.resume() {
+            drop(rt);
+            fail_active(core, &job.id, generation, error).await?;
             return Ok(());
         }
         rt.playback.status = "playing".into();
@@ -829,7 +440,6 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
     }
     Ok(())
 }
-
 // Collect enabled notification sources and save read progress after processing each batch.
 async fn notification_loop(core: Arc<Core>) {
     let stored = core
@@ -843,15 +453,7 @@ async fn notification_loop(core: Arc<Core>) {
     let mut was_enabled = false;
     let mut first_iteration = true;
     loop {
-        if !core.runtime.lock().await.permissions_ready {
-            native::set_notifications_enabled(false);
-            core.runtime.lock().await.notification_access = json!({
-                "available":false,"status":"permission_required",
-                "message":"完成首次权限授权后开始检查通知来源","apps":[]
-            });
-            tokio::time::sleep(Duration::from_secs(3)).await;
-            continue;
-        }
+        let observed_epoch = core.refresh_epoch.load(Ordering::SeqCst);
         let enabled = core.settings.read().await.notifications_enabled;
         native::set_notifications_enabled(enabled);
         let status = tokio::task::spawn_blocking(notifications::access_status)
@@ -859,17 +461,15 @@ async fn notification_loop(core: Arc<Core>) {
             .unwrap_or(
                 json!({"available":false,"status":"error","message":"无法读取通知权限","apps":[]}),
             );
-        core.runtime.lock().await.notification_access = status;
-        if enabled {
+        core.runtime.lock().await.notification_access = status.clone();
+        if enabled && status["available"].as_bool().unwrap_or(false) {
             if !was_enabled && !first_iteration {
                 cursor = now_ms();
             }
             let since = cursor.saturating_sub(2000);
             let result =
                 tokio::task::spawn_blocking(move || notifications::collect_since(since)).await;
-            if !core.runtime.lock().await.permissions_ready {
-                continue;
-            }
+    
             match result {
                 Ok(Ok(mut items)) => {
                     items.sort_by_key(|n| n.timestamp);
@@ -931,8 +531,16 @@ async fn notification_loop(core: Arc<Core>) {
         }
         first_iteration = false;
         was_enabled = enabled;
+        if core.refresh_epoch.load(Ordering::SeqCst) != observed_epoch { continue; }
+        let message = core.runtime.lock().await.notification_access["message"].as_str().unwrap_or("通知检查完成").to_string();
+        for source in core.db.sources().await.unwrap_or_default().into_iter().filter(|s| s.kind == "notification") {
+            core.finish_refresh(&source.id, message.clone(), observed_epoch).await;
+        }
         core.changed();
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        tokio::select! {
+            _ = core.refresh_changed.notified() => {},
+            _ = tokio::time::sleep(Duration::from_secs(3)) => {},
+        }
     }
 }
 
@@ -940,10 +548,7 @@ async fn notification_loop(core: Arc<Core>) {
 async fn mail_manager(core: Arc<Core>) {
     let running = Arc::new(tokio::sync::Mutex::new(HashSet::<String>::new()));
     loop {
-        if !core.runtime.lock().await.permissions_ready {
-            tokio::time::sleep(Duration::from_secs(3)).await;
-            continue;
-        }
+
         for source in core.db.sources().await.unwrap_or_default() {
             if source.kind != "mail" || !source.enabled {
                 continue;
@@ -968,9 +573,8 @@ async fn mail_manager(core: Arc<Core>) {
 async fn mail_worker(core: Arc<Core>, id: &str) {
     let mut backoff = 5u64;
     loop {
-        if !core.runtime.lock().await.permissions_ready {
-            break;
-        }
+        let observed_epoch = core.refresh_epoch.load(Ordering::SeqCst);
+
         let source = match core.db.source(id).await {
             Ok(s) if s.enabled => s,
             _ => break,
@@ -983,6 +587,7 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
                     .await
                     .mail
                     .insert(id.into(), e.to_string());
+                core.finish_refresh(id, format!("邮箱配置无效：{e}"), observed_epoch).await;
                 break;
             }
         };
@@ -996,9 +601,7 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
             .flatten()
             .and_then(|raw| serde_json::from_str::<mail::MailCursor>(&raw).ok());
         let result = mail::poll(&cfg, cursor.as_ref()).await;
-        if !core.runtime.lock().await.permissions_ready {
-            break;
-        }
+
         match result {
             Ok(batch) => {
                 let validity = batch.cursor.uid_validity;
@@ -1050,13 +653,15 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
                         "已连接，等待新邮件".into()
                     }
                 });
-                core.runtime.lock().await.mail.insert(id.into(), status);
+                core.runtime.lock().await.mail.insert(id.into(), status.clone());
                 core.changed();
                 backoff = 5;
                 if batch.has_more {
                     continue;
                 }
-                let _ = mail::wait_for_change(&cfg, 60).await;
+                if core.refresh_epoch.load(Ordering::SeqCst) != observed_epoch { continue; }
+                core.finish_refresh(id, status, observed_epoch).await;
+                let _ = mail::wait_for_change(&cfg, 60, core.mail_interrupts.clone(), core.refresh_epoch.clone(), observed_epoch).await;
             }
             Err(e) => {
                 core.runtime
@@ -1065,7 +670,16 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
                     .mail
                     .insert(id.into(), format!("连接失败：{e}；{backoff} 秒后重试"));
                 core.changed();
-                tokio::time::sleep(Duration::from_secs(backoff)).await;
+                if core.refresh_epoch.load(Ordering::SeqCst) != observed_epoch { continue; }
+                core.finish_refresh(id, format!("检查失败：{e}"), observed_epoch).await;
+                let wake = core.refresh_changed.notified();
+                tokio::pin!(wake);
+                wake.as_mut().enable();
+                if core.refresh_epoch.load(Ordering::SeqCst) != observed_epoch { continue; }
+                tokio::select! {
+                    _ = wake => {},
+                    _ = tokio::time::sleep(Duration::from_secs(backoff)) => {},
+                }
                 backoff = (backoff * 2).min(300);
             }
         }

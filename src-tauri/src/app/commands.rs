@@ -11,6 +11,32 @@ use tauri::State;
 type App<'a> = State<'a, Arc<Core>>;
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn set_muted(core: App<'_>, muted: bool) -> Result<(), String> {
+    core.set_muted(muted).await
+}
+#[tauri::command(rename_all = "snake_case")]
+pub async fn check_and_speak(core: App<'_>) -> Result<(), String> {
+    core.inner().check_and_speak().await
+}
+#[tauri::command(rename_all = "snake_case")]
+pub async fn configure_history_password(core: App<'_>, password: String) -> Result<(), String> {
+    core.configure_history_password(password).await
+}
+#[tauri::command(rename_all = "snake_case")]
+pub async fn unlock_history(core: App<'_>, password: String) -> Result<(), String> {
+    core.unlock_history(password).await
+}
+#[tauri::command]
+pub async fn lock_history(core: App<'_>) -> Result<(), String> {
+    core.lock_history().await;
+    Ok(())
+}
+#[tauri::command]
+pub async fn unlock_history_face(core: App<'_>) -> Result<(), String> {
+    core.inner().unlock_history_face().await
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn get_snapshot(core: App<'_>) -> Result<Value, String> {
     core.snapshot().await
 }
@@ -22,12 +48,14 @@ pub async fn get_permissions() -> Result<native::PermissionReport, String> {
 }
 #[tauri::command(rename_all = "snake_case")]
 pub async fn update_settings(core: App<'_>, patch: Value) -> Result<Value, String> {
+    core.require_history_unlocked().await?;
     core.update_settings(patch)
         .await
         .map(|settings| settings.api_value())
 }
 #[tauri::command(rename_all = "snake_case")]
 pub async fn save_secret(core: App<'_>, name: String, value: String) -> Result<(), String> {
+    core.require_history_unlocked().await?;
     if name != "minimax" && name != "summary" && !name.starts_with("mail:") {
         return Err("未知凭据类型".into());
     }
@@ -62,18 +90,22 @@ pub async fn save_secret(core: App<'_>, name: String, value: String) -> Result<(
 }
 #[tauri::command(rename_all = "snake_case")]
 pub async fn create_source(core: App<'_>, name: String, kind: String) -> Result<Value, String> {
+    core.require_history_unlocked().await?;
     core.create_source(name, kind).await
 }
 #[tauri::command(rename_all = "snake_case")]
 pub async fn save_source(core: App<'_>, source: Source) -> Result<Source, String> {
+    core.require_history_unlocked().await?;
     core.save_source(source).await
 }
 #[tauri::command(rename_all = "snake_case")]
 pub async fn rotate_source_token(core: App<'_>, id: String) -> Result<Value, String> {
+    core.require_history_unlocked().await?;
     core.rotate_token(&id).await
 }
 #[tauri::command(rename_all = "snake_case")]
 pub async fn delete_source(core: App<'_>, id: String) -> Result<(), String> {
+    core.require_history_unlocked().await?;
     if id == "local-ui" {
         return Err("不能删除本机播报来源".into());
     }
@@ -94,6 +126,7 @@ pub async fn job_action(
     action: String,
     confirm_private: Option<bool>,
 ) -> Result<(), String> {
+    core.require_history_unlocked().await?;
     core.inner()
         .job_action(id, action, confirm_private.unwrap_or(false))
         .await
@@ -125,6 +158,7 @@ pub async fn presence_action(core: App<'_>, action: String) -> Result<Value, Str
             result.map(|count| json!({"samples":count}))
         }
         "forget" => {
+            core.require_history_unlocked().await?;
             native::forget_identity()?;
             let mut rt = core.runtime.lock().await;
             invalidate(&mut rt, "unknown", "身份档案已删除");
@@ -147,22 +181,27 @@ pub async fn presence_action(core: App<'_>, action: String) -> Result<Value, Str
             native::request_input_monitoring_permission();
             Ok(json!({"outcome":"requested"}))
         }
-        "open_camera_settings"
+        "request_notifications" => {
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            core.app.run_on_main_thread(move || {
+                let _ = sender.send(native::request_notification_permission());
+            }).map_err(|error| error.to_string())?;
+            receiver.await.map_err(|error| error.to_string())??;
+            Ok(json!({"outcome":"requested"}))
+        }
+        "open_notifications_settings"
+        | "open_camera_settings"
         | "open_accessibility_settings"
         | "open_input_monitoring_settings"
         | "open_full_disk_settings" => {
             let pane = match action.as_str() {
-                "open_camera_settings" => "Privacy_Camera",
-                "open_accessibility_settings" => "Privacy_Accessibility",
-                "open_input_monitoring_settings" => "Privacy_ListenEvent",
-                _ => "Privacy_AllFiles",
+                "open_camera_settings" => "camera",
+                "open_accessibility_settings" => "accessibility",
+                "open_input_monitoring_settings" => "input_monitoring",
+                "open_notifications_settings" => "notifications",
+                _ => "full_disk_access",
             };
-            std::process::Command::new("/usr/bin/open")
-                .arg(format!(
-                    "x-apple.systempreferences:com.apple.preference.security?{pane}"
-                ))
-                .spawn()
-                .map_err(|e| e.to_string())?;
+            native::open_settings(pane)?;
             Ok(json!({"outcome":"opened"}))
         }
         _ => Err("未知身份操作".into()),
@@ -174,6 +213,7 @@ pub async fn test_connection(
     kind: String,
     source_id: Option<String>,
 ) -> Result<String, String> {
+    core.require_history_unlocked().await?;
     core.test_connection(&kind, source_id).await
 }
 #[tauri::command(rename_all = "snake_case")]
@@ -181,6 +221,7 @@ pub async fn save_automation(
     core: App<'_>,
     mut rule: AutomationRule,
 ) -> Result<AutomationRule, String> {
+    core.require_history_unlocked().await?;
     if rule.name.trim().is_empty()
         || !matches!(
             rule.trigger.as_str(),
@@ -204,12 +245,14 @@ pub async fn save_automation(
 }
 #[tauri::command(rename_all = "snake_case")]
 pub async fn delete_automation(core: App<'_>, id: String) -> Result<(), String> {
+    core.require_history_unlocked().await?;
     core.db.delete_automation(&id).await?;
     core.changed();
     Ok(())
 }
 #[tauri::command(rename_all = "snake_case")]
 pub async fn clear_history(core: App<'_>) -> Result<(), String> {
+    core.require_history_unlocked().await?;
     core.player_action("stop").await?;
     core.db.clear_history().await?;
     core.changed();
@@ -231,10 +274,11 @@ pub async fn get_camera_devices() -> Result<Value, String> {
 }
 #[tauri::command(rename_all = "snake_case")]
 pub async fn start_camera_preview(core: App<'_>) -> Result<Value, String> {
+    core.require_history_unlocked().await?;
     {
         let rt = core.runtime.lock().await;
-        if !rt.permissions_ready || rt.presence.locked {
-            return Err("请先解锁并完成系统授权".into());
+        if rt.presence.locked {
+            return Err("请先解锁电脑".into());
         }
         if rt.camera_checking {
             return Err("身份核验正在进行，请稍后开启预览".into());
@@ -247,9 +291,10 @@ pub async fn start_camera_preview(core: App<'_>) -> Result<Value, String> {
 }
 #[tauri::command(rename_all = "snake_case")]
 pub async fn get_camera_frame(core: App<'_>, session_id: String) -> Result<Value, String> {
-    if !core.runtime.lock().await.permissions_ready {
+    core.require_history_unlocked().await?;
+    if core.runtime.lock().await.presence.locked {
         crate::platform::camera::stop_preview(None)?;
-        return Err("系统权限已变化，摄像头预览已停止".into());
+        return Err("电脑已锁屏，摄像头预览已停止".into());
     }
     tokio::task::spawn_blocking(move || crate::platform::camera::frame(&session_id))
         .await
@@ -278,6 +323,7 @@ pub async fn submit_sample(core: App<'_>, text: String) -> Result<Job, String> {
 
 #[tauri::command]
 pub async fn authorize_secret(core: App<'_>, name: String) -> Result<(), String> {
+    core.require_history_unlocked().await?;
     if name != "minimax" && name != "summary" {
         let id = name.strip_prefix("mail:").ok_or("未知凭据类型")?;
         if core.db.source(id).await?.kind != "mail" {

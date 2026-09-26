@@ -1,4 +1,4 @@
-// App entry, navigation, and player bar. The permission screen protects the whole workspace.
+// App entry, workspace access, navigation, and shared player controls.
 import { useState, type FormEvent } from "react"
 import {
   AudioLines,
@@ -7,23 +7,26 @@ import {
   Inbox,
   Info,
   LoaderCircle,
+  LockKeyhole,
   Moon,
   Pause,
   Play,
   Plug,
   Plus,
+  RefreshCw,
   Settings,
   SkipForward,
   Square,
   Volume2,
+  VolumeX,
   Workflow,
 } from "lucide-react"
 import { useSetupNavigation } from "@/lib/setup-navigation"
 import { api } from "@/lib/api"
 import { WorkspaceProvider, useWorkspace } from "@/lib/workspace"
 import { PermissionsProvider } from "@/lib/permissions"
-import { PermissionGate } from "@/components/oris/permission-gate"
-import { playbackTime, presenceLabels } from "@/lib/presentation"
+import { HistoryLock } from "@/components/oris/history-lock"
+import { isUnspoken, playbackTime, presenceLabels } from "@/lib/presentation"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -65,8 +68,8 @@ import { SettingsPage } from "@/pages/settings"
 const pages = [
   {
     id: "inbox",
-    title: "收件箱",
-    description: "留住重要的消息，在合适的时候告诉你。",
+    title: "待播消息",
+    description: "让 ORIS 把新消息和离开期间的事情说给你听。",
     icon: Inbox,
   },
   {
@@ -151,7 +154,7 @@ function SpeakDialog({
                 autoFocus
               />
               <FieldDescription>
-                自动播放仍遵守在场、锁屏和勿扰规则。也可以在收件箱里手动播放。
+                自动播放仍遵守在场、锁屏和勿扰规则。也可以在待播消息里手动播放。
               </FieldDescription>
             </Field>
           </FieldGroup>
@@ -189,6 +192,7 @@ function PlayerBar({ openSettings }: { openSettings: () => void }) {
   const paused = playback.status === "paused"
   const busy = pending.has("player")
   const hasAudio = playing || paused
+  const hasActive = Boolean(playback.job_id) || hasAudio
   const queueCount = snapshot.jobs.filter((job) =>
     ["pending_summary", "queued", "synthesizing"].includes(job.status)
   ).length
@@ -224,15 +228,18 @@ function PlayerBar({ openSettings }: { openSettings: () => void }) {
       </div>
       <div className="player-copy">
         <div className="player-title">
-          {current?.title ||
+          {(!snapshot.history_lock.locked && current?.title) ||
+            (settings.muted ? "ORIS 已静音" :
             (settings.paused
               ? "自动播报已暂停"
               : settings.quiet
                 ? "勿扰中，消息会替你留好"
-                : "ORIS 随时待命")}
+                : "ORIS 随时待命"))}
         </div>
         <div className="player-meta">
-          {hasAudio
+          {playback.status === "synthesizing"
+            ? "正在生成语音…"
+            : hasAudio
             ? `${paused ? "已暂停" : "正在播放"} · ${playbackTime(playback.elapsed_ms)}${playback.duration_ms ? ` / ${playbackTime(playback.duration_ms)}` : ""}`
             : queueCount > 0
               ? `${queueCount} 条消息等待播报`
@@ -261,7 +268,7 @@ function PlayerBar({ openSettings }: { openSettings: () => void }) {
               size="icon"
               variant="ghost"
               aria-label="停止播放"
-              disabled={!hasAudio || busy}
+              disabled={!hasActive || busy}
               onClick={() => act("stop")}
             >
               <Square />
@@ -275,7 +282,7 @@ function PlayerBar({ openSettings }: { openSettings: () => void }) {
               size="icon"
               variant="ghost"
               aria-label="跳过当前消息"
-              disabled={!current || busy}
+              disabled={!hasActive || busy}
               onClick={() => act("skip")}
             >
               <SkipForward />
@@ -289,6 +296,7 @@ function PlayerBar({ openSettings }: { openSettings: () => void }) {
         size="sm"
         className="player-device"
         onClick={openSettings}
+        disabled={snapshot.history_lock.locked}
         aria-label="设置声音与输出设备"
       >
         <Volume2 data-icon="inline-start" />
@@ -309,6 +317,7 @@ function DesktopWorkspace() {
     pending,
     actionCompletion,
     saveSettings,
+    perform,
     confirmation,
     closeConfirmation,
     executeConfirmation,
@@ -322,7 +331,8 @@ function DesktopWorkspace() {
   )
   const [speakOpen, setSpeakOpen] = useState(false)
   const currentPage = pages.find((page) => page.id === route.page) || pages[0]
-  const pendingCount = snapshot.jobs.filter((job) => !job.handled).length
+  const pendingCount = snapshot.jobs.filter(isUnspoken).length
+  const locked = snapshot.history_lock.locked
   const coreState =
     snapshot.playback.status === "playing"
       ? "playing"
@@ -343,7 +353,7 @@ function DesktopWorkspace() {
               <div className="brand-subtitle">你的桌面声音助理</div>
             </div>
           </div>
-          <nav className="sidebar-nav" aria-label="主导航">
+          {!locked && <nav className="sidebar-nav" aria-label="主导航">
             {pages.map((page) => (
               <button
                 key={page.id}
@@ -360,7 +370,7 @@ function DesktopWorkspace() {
                 )}
               </button>
             ))}
-          </nav>
+          </nav>}
           <div className="sidebar-bottom">
             <div
               className="presence-indicator"
@@ -381,15 +391,18 @@ function DesktopWorkspace() {
                 ? "本机功能尚未连接"
                 : snapshot.settings.paused
                   ? "自动播报已暂停"
-                  : snapshot.presence.identity_valid
-                    ? "身份已确认"
-                    : "等待身份核验"}
+                  : !snapshot.settings.presence_enabled
+                    ? "手动播报模式"
+                    : snapshot.settings.camera_assist_enabled
+                      ? "摄像头辅助感知"
+                      : "根据键鼠活动播报"}
             </p>
             <Button
               variant="ghost"
               size="sm"
               className="justify-start px-0"
               onClick={() => navigate("settings", "presence")}
+              disabled={locked}
             >
               在场检测设置
               <Settings data-icon="inline-end" />
@@ -399,10 +412,17 @@ function DesktopWorkspace() {
         <main id="main-content" className="app-main" tabIndex={-1}>
           <header className="topbar">
             <div>
-              <h1 className="page-title">{currentPage.title}</h1>
-              <p className="page-subtitle">{currentPage.description}</p>
+              <h1 className="page-title">{locked ? "ORIS" : currentPage.title}</h1>
+              <p className="page-subtitle">{locked ? "客户端已锁定，声音服务继续运行。" : currentPage.description}</p>
             </div>
             <div className="topbar-actions">
+              <BusyButton variant="outline" busy={pending.has("check-and-speak") || snapshot.refresh.running} onClick={() => void perform("check-and-speak", api.checkAndSpeak)}>
+                <RefreshCw data-icon="inline-start" />检查并播报
+              </BusyButton>
+              <Button variant={snapshot.settings.muted ? "secondary" : "ghost"} size="icon" aria-label={snapshot.settings.muted ? "取消静音" : "静音"} aria-pressed={snapshot.settings.muted} disabled={pending.has("mute")} onClick={() => void perform("mute", () => api.setMuted(!snapshot.settings.muted))}>
+                {snapshot.settings.muted ? <VolumeX /> : <Volume2 />}
+              </Button>
+              {!locked && <>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
@@ -449,20 +469,21 @@ function DesktopWorkspace() {
                 <Plus data-icon="inline-start" />
                 说一句话
               </Button>
+              {snapshot.history_lock.enabled && <Button variant="ghost" size="icon" aria-label="锁定客户端" disabled={pending.has("history-lock")} onClick={() => void perform("history-lock", api.lockHistory)}><LockKeyhole /></Button>}
+              </>}
             </div>
           </header>
           {preview && (
             <div className="preview-banner">
               <Info />
               <span>
-                界面预览 · 本机通知、摄像头和语音服务尚未连接，请在 macOS
-                应用中使用。
+                界面预览 · 本机通知、摄像头和语音服务尚未连接，请在桌面应用中使用。
               </span>
             </div>
           )}
           <div
             className={
-              route.page === "settings"
+              !locked && route.page === "settings"
                 ? "page-body page-body-settings"
                 : "page-body"
             }
@@ -496,6 +517,8 @@ function DesktopWorkspace() {
                   重新连接
                 </Button>
               </Empty>
+            ) : locked ? (
+              <HistoryLock />
             ) : route.page === "inbox" ? (
               <InboxPage
                 key="inbox"
@@ -522,27 +545,25 @@ function DesktopWorkspace() {
           </div>
           <PlayerBar openSettings={() => navigate("settings", "voice")} />
         </main>
-        <SpeakDialog open={speakOpen} onClose={() => setSpeakOpen(false)} />
-        <ConfirmDialog
+        {!locked && <SpeakDialog open={speakOpen} onClose={() => setSpeakOpen(false)} />}
+        {!locked && <ConfirmDialog
           confirmation={confirmation}
           busy={pending.has("confirm")}
           onClose={closeConfirmation}
           onConfirm={executeConfirmation}
-        />
+        />}
       </div>
     </TooltipProvider>
   )
 }
 
-// Check permissions before mounting pages that can load or change app data.
+// Permissions are requested by individual features, never as a global entry gate.
 export function App() {
   return (
     <PermissionsProvider>
-      <PermissionGate>
-        <WorkspaceProvider>
-          <DesktopWorkspace />
-        </WorkspaceProvider>
-      </PermissionGate>
+      <WorkspaceProvider>
+        <DesktopWorkspace />
+      </WorkspaceProvider>
     </PermissionsProvider>
   )
 }

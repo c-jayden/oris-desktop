@@ -92,6 +92,17 @@ impl Default for ServerSettings {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ShortcutSettings {
+    pub check_and_speak: Option<String>,
+    pub toggle_mute: Option<String>,
+}
+impl Default for ShortcutSettings {
+    fn default() -> Self {
+        Self { check_and_speak: None, toggle_mute: None }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
     pub salutation: String,
     pub show_in_dock: bool,
@@ -100,6 +111,9 @@ pub struct Settings {
     pub server: ServerSettings,
     pub notifications_enabled: bool,
     pub presence_enabled: bool,
+    pub camera_assist_enabled: bool,
+    pub muted: bool,
+    pub shortcuts: ShortcutSettings,
     pub paused: bool,
     pub quiet: bool,
     pub quiet_schedule_enabled: bool,
@@ -109,9 +123,8 @@ pub struct Settings {
     pub retention_days: u32,
     pub merge_window_seconds: u64,
     pub idle_seconds: u64,
-    // How long one successful identity check stays valid. Keyboard use does not renew it.
+    // Legacy serialized fields retained for upgrades; neither affects presence or speech.
     pub identity_ttl_seconds: u64,
-    // How often to check again after the camera found nobody.
     pub away_poll_seconds: u64,
     pub output_device: String,
     pub camera_device_id: String,
@@ -127,7 +140,10 @@ impl Default for Settings {
             summary: Default::default(),
             server: Default::default(),
             notifications_enabled: false,
-            presence_enabled: false,
+            presence_enabled: true,
+            camera_assist_enabled: false,
+            muted: false,
+            shortcuts: ShortcutSettings::default(),
             paused: false,
             quiet: false,
             quiet_schedule_enabled: false,
@@ -345,13 +361,9 @@ impl Default for Incoming {
         }
     }
 }
-// A caller may request more privacy, but cannot lower the source privacy setting.
-pub fn effective_sensitivity(source: &str, requested: &str) -> String {
-    if source == "private" || requested != "normal" {
-        "private".into()
-    } else {
-        "normal".into()
-    }
+// Legacy callers may still send this field. It no longer changes delivery.
+pub fn effective_sensitivity(_source: &str, _requested: &str) -> String {
+    "normal".into()
 }
 // Apply only supplied settings fields and keep the other saved values.
 pub fn deep_merge(target: &mut Value, patch: Value) {
@@ -414,8 +426,8 @@ mod tests {
         assert_eq!(replay_title("关于重播的说明"), "重播 · 关于重播的说明");
     }
     #[test]
-    fn privacy_cannot_be_downgraded() {
-        assert_eq!(effective_sensitivity("private", "normal"), "private");
+    fn legacy_privacy_fields_do_not_change_delivery() {
+        assert_eq!(effective_sensitivity("private", "normal"), "normal");
         assert_eq!(effective_sensitivity("normal", "normal"), "normal");
     }
     #[test]

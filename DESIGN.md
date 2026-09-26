@@ -1,26 +1,40 @@
 # ORIS Desktop interface
 
-Operate-mode desktop utility for reviewing information and understanding why a
-message is queued, speaking, held or failed. Chinese labels, actionable errors,
-original-source context and independent handling/playback states.
+An assistant voice endpoint that makes received information audible and makes
+waiting, speaking, held and failed work understandable. The primary action is
+listening to ORIS; history supports review, retry and independent handling.
+Chinese UI labels use actionable errors and original-source context.
+
+## Interaction direction
+
+- Start with voice and a useful source; a camera is optional.
+- Explain activity-based presence and the idle threshold in ordinary language.
+- Make mute and refresh-and-speak easy to reach without opening history.
+- Show a recovery briefing and its original events as related work.
+- Keep failed summaries pending, with retry and explicit original playback.
+- Keep optional history unlock separate from speech and source connectivity.
+- Show capability-specific setup and failures; no global permission wall.
+- Remove public/private classes and their confirmation flow from the UI.
 
 ## Visual system implemented in source
 
-- System/PingFang sans; SFMono/Menlo for IDs and endpoint values.
+- System sans-serif fonts, including platform Chinese fallbacks; monospace for
+  IDs and endpoint values.
 - Light: white content, #f7f7f9 navigation, #25232b text, #7453bf accent.
 - Dark: #1c1b1f content, #222125 navigation, #eeeaf3 text, #b19add accent.
-- Semantic Tailwind v4 tokens, standard shadcn Radix controls and Lucide icons.
-- Flat message rows and restrained dividers; detail pane becomes a sheet in a
-  narrow window. Playback controls do not cover scrollable content.
+- Semantic Tailwind v4 tokens, shadcn Radix controls and Lucide icons.
+- Flat message rows and restrained dividers; detail becomes a sheet in a narrow
+  window. Playback controls do not cover scrollable content.
 - Code-native pixel O conveys verification/playback and respects reduced motion.
-- A shared 17-by-17 pixel map gives the O a bright, dense right arc and a sparse
-  left edge. The Dock uses a light rounded tile; the menu bar uses a separate
-  transparent monochrome template with varying alpha. Do not use the avatar
-  bitmap as the menu-bar icon.
-- Native title-bar controls, persistent menu-bar behavior and explicit Quit.
+- A shared 17-by-17 pixel map gives the O a dense right arc and sparse left edge.
+  macOS Dock artwork uses a light rounded tile; its menu-bar icon uses a separate
+  transparent monochrome template. Platform tray assets follow their native
+  rendering requirements.
+- Native title-bar controls, persistent tray/menu-bar behavior and explicit Quit.
 
 ## Verification boundary
 
-The source implements the approved direction. No app or browser render was
-launched in this implementation run, per user instruction. Actual WebKit
-appearance, focus order and both themes still require runtime acceptance.
+The September 26 changes were source edits and static review only. No app,
+browser, compiler or build was run. Windows WebView2 and macOS WebKit appearance,
+focus order, accessible labels, tray controls and both themes require later
+runtime acceptance. Historical mocked UI checks do not validate this revision.

@@ -1,0 +1,19 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "bundle": {
+    "targets": ["nsis"],
+    "resources": {
+      "resources/native-windows/": "./",
+      "native/windows/register-identity.ps1": "windows/register-identity.ps1"
+    },
+    "windows": {
+      "minimumWebview2Version": "110.0.1587.0",
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English", "SimpChinese"],
+        "installerHooks": "native/windows/installer-hooks.nsh"
+      }
+    }
+  }
+}

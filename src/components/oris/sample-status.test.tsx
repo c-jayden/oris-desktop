@@ -49,14 +49,9 @@ it("shows the reason an audition has not spoken", () => {
   expect(screen.getByRole("status")).toHaveTextContent("勿扰中")
   expect(screen.getByRole("button", { name: "现在播放" })).toBeEnabled()
 })
-it("requires private-message approval before manual audition playback", () => {
+it("plays an audition without sensitivity approval", () => {
   render(<SampleStatus />)
   fireEvent.click(screen.getByRole("button", { name: "现在播放" }))
-  expect(confirm).toHaveBeenCalledWith(
-    expect.objectContaining({
-      title: "现在播放这段试听？",
-      label: "确认并播放",
-    })
-  )
-  expect(perform).not.toHaveBeenCalled()
+  expect(confirm).not.toHaveBeenCalled()
+  expect(perform).toHaveBeenCalled()
 })

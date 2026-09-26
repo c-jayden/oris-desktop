@@ -72,7 +72,73 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         build_macos();
     }
-    tauri_build::build()
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        build_windows();
+        println!("cargo:rerun-if-changed=native/windows/app.manifest");
+        println!("cargo:rerun-if-env-changed=ORIS_WINDOWS_PUBLISHER");
+        let publisher = env::var("ORIS_WINDOWS_PUBLISHER").unwrap_or_else(|_| "CN=Jayden H".into());
+        let publisher = publisher.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
+        let manifest = include_str!("native/windows/app.manifest").replace("__PUBLISHER__", &publisher);
+        tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(
+            tauri_build::WindowsAttributes::new().app_manifest(manifest)
+        )).expect("Could not prepare Windows application resources");
+    } else {
+        tauri_build::build();
+    }
+}
+
+fn build_windows() {
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("x86_64") {
+        panic!("The Windows native adapter currently targets x86_64-pc-windows-msvc.");
+    }
+    let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("Manifest directory"));
+    let record = manifest.join("../.native-build/opencv-windows-x64.prefix");
+    println!("cargo:rerun-if-changed={}", record.display());
+    let prefix = env::var_os("ORIS_OPENCV_PREFIX").map(PathBuf::from)
+        .or_else(|| std::fs::read_to_string(&record).ok().map(|p| PathBuf::from(p.trim())))
+        .expect("Run scripts/windows/prepare-native.ps1 in a Visual Studio x64 developer shell before building Windows. No toolchain or camera is started automatically.");
+    let include = prefix.join("include");
+    assert!(include.join("opencv2/core.hpp").is_file(), "Windows OpenCV headers are missing");
+    let libdir = prefix.join("x64/vc17/lib");
+    let libdir = if libdir.is_dir() { libdir } else { prefix.join("lib") };
+    let bindir = prefix.join("x64/vc17/bin");
+    let bindir = if bindir.is_dir() { bindir } else { prefix.join("bin") };
+    let resources = manifest.join("resources/native-windows");
+    std::fs::create_dir_all(&resources).expect("Could not prepare native runtime resources");
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
+    let executable_dir = out.ancestors().nth(3).expect("Cargo target profile directory");
+    let mut copied = 0;
+    for entry in std::fs::read_dir(&bindir).expect("OpenCV runtime directory is missing") {
+        let path = entry.expect("Native library entry").path();
+        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dll")) {
+            let name = path.file_name().expect("DLL filename");
+            std::fs::copy(&path, resources.join(name)).expect("Could not bundle OpenCV runtime");
+            std::fs::copy(&path, executable_dir.join(name)).expect("Could not stage OpenCV runtime for development");
+            copied += 1;
+        }
+    }
+    assert!(copied > 0, "OpenCV Windows runtime DLLs are missing");
+    // prepare-native also stages the licensed MSVC runtime for clean installations.
+    for entry in std::fs::read_dir(&resources).expect("Native resources") {
+        let path = entry.expect("Native resource entry").path();
+        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dll")) {
+            std::fs::copy(&path, executable_dir.join(path.file_name().unwrap())).expect("Could not stage native runtime");
+        }
+    }
+    let mut bridge = cc::Build::new();
+    bridge.cpp(true).std("c++17").flag("/EHsc").flag("/utf-8").flag("/permissive-")
+        .define("_WIN32_WINNT", "0x0A00").include(&include).include(manifest.join("native"));
+    for file in ["FaceBridge.cpp", "WindowsBridge.cpp", "WindowsCamera.cpp", "WindowsNotifications.cpp"] {
+        println!("cargo:rerun-if-changed=native/{file}");
+        bridge.file(manifest.join("native").join(file));
+    }
+    println!("cargo:rerun-if-changed=native/WindowsSupport.h");
+    bridge.compile("oris_windows_native");
+    println!("cargo:rustc-link-search=native={}", libdir.display());
+    for library in ["opencv_core4120", "opencv_imgproc4120", "opencv_dnn4120", "opencv_objdetect4120",
+        "user32", "wtsapi32", "crypt32", "ole32", "shell32", "uuid", "mf", "mfplat", "mfreadwrite", "mfuuid", "windowsapp", "runtimeobject"] {
+        println!("cargo:rustc-link-lib={library}");
+    }
 }
 
 // Choose a working OpenCV installation, copy its dependencies, and build the native bridge.

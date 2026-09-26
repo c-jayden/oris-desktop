@@ -1,4 +1,4 @@
-// Shared confirmation UI for actions such as deleting data or playing private text.
+// Shared confirmation UI for destructive or irreversible changes.
 import {
   Dialog,
   DialogContent,

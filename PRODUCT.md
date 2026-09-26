@@ -1,19 +1,72 @@
 # ORIS Desktop
 
-A macOS menu-bar utility that collects notifications, read-only IMAP mail and authenticated external events, then summarizes and speaks pending information when its owner is available. External agents can submit exact speech without summarization. Initial users are Jayden H and invited testers on Apple Silicon.
+ORIS is Jayden H's personal assistant. This desktop client gives that assistant a
+voice: it receives what the assistant wants to say, collects selected application
+notifications and new mail, and speaks when the user is available. It is a desktop
+endpoint for the assistant, not a second task manager or a replacement agent.
+
+The source targets macOS on Apple Silicon and Windows 11 x64. The Windows adapters
+and September 26 product changes have not been compiled, launched or accepted on
+a real device during this implementation pass.
 
 ## Approved behavior
 
-- Chinese application UI; English code and technical documentation.
-- Single owner; local face detection and identity verification; keyboard activity is only a trigger, never proof of identity.
-- Five-minute identity cache, immediate invalidation on observed absence/lock/other faces; private speech requires fresh verification. Camera failures block automatic speech but allow explicit local manual playback while unlocked.
-- MiniMax only: speech-2.8-hd, Chinese (Mandarin)_Gentleman, speed1.2,pitch-1.
-- Durable inbox and one player, five-second normal event batches, urgent and exact-speech jobs enter immediately without preempting current playback.
-- Playback completion and user handling are independent. Failures and blocked states remain visible.
-- Notifications require supported macOS adapters and permissions; IMAP uses new-message cursors and never changes read state. No raw camera images are stored.
-- Local API default 127.0.0.1:17653, independently authenticated sources, optional LAN binding. Fixed user-configured scripts receive data on stdin; incoming text is never executed.
-- Secrets may be provided using a gitignored .env or the macOS Keychain. No real account or camera validation during this implementation run.
+- Chinese UI; English code and technical documentation.
+- Recent keyboard or mouse activity is the primary presence signal. The user
+  chooses an idle threshold, default 120 seconds. Without camera assistance,
+  exceeding it means away; new activity means returned.
+- Camera assistance is optional. At that same threshold, a local owner check can
+  establish continued presence and postpone the next check by that interval.
+  Recent input does not require a camera check. Camera failure leaves activity
+  and explicit manual playback available. The old identity-cache timer is not a
+  separate playback policy.
+- Manual mode disables automatic delivery. A local play action or "Check messages
+  and speak" applies only to the selected job or captured batch.
+- There is one content policy. Legacy sensitivity fields are accepted for wire
+  compatibility and normalized to normal; they do not change playback, require
+  extra confirmations, or restrict the configured AI services.
+- Receive and save messages while away, muted or history-locked. System lock and
+  sleep stop sound. Mute stops current sound and preserves unfinished work.
+- Return or unmute produces a briefing of accumulated event messages. Exact
+  `/v1/speak` requests remain verbatim and are never included in an AI summary.
+  Briefings retain links to originals and consume them only after playback.
+- Missing or failed summaries leave messages pending for retry. Never
+  automatically fall back to reading the original message. Explicit original
+  playback is a separate local user action.
+- MiniMax defaults: `speech-2.8-hd`, `Chinese (Mandarin)_Gentleman`, speed
+  `1.2`, pitch `-1`. Summaries use the configured compatible AI endpoint.
+- A durable queue feeds one player. Normal live events use a five-second merge
+  window per source/conversation. Urgent and exact-speech requests enqueue
+  immediately without cutting off current playback.
+- Playback completion is distinct from business handling. The main view focuses
+  on waiting speech; optional handling does not turn every notification into a task.
+- Optional password protection guards history and client configuration, not
+  automatic speech. An enrolled owner's explicit camera check can also unlock
+  the client. Closing the window, leaving or locking the system relocks protected
+  history. Camera recognition is a convenience check, not liveness authentication.
+- Global shortcuts can check enabled sources and speak a fixed batch, or toggle
+  mute. Refreshing does not reset mail cursors or replay completed jobs.
+  Push sources remain push sources; checking them cannot pull remote messages.
 
-## Interface
+## Inputs and boundaries
 
-Operate-mode desktop application: Inbox, Playback history, Connections, Automations and Settings. Native window controls, persistent playback controls, clear reason for every held item. Neutral system light/dark themes, system/PingFang typography, purple pixel O status accent. Compact menu-bar controls, main window approximately1100×760.
+The authenticated API, read-only IMAP and selected system notifications are
+independent inputs. Permissions belong to the feature that needs them; missing
+camera or notification access must not block the workspace or API ingestion.
+Windows notification listening additionally requires package identity, the
+notification capability declaration and OS consent. Other features remain usable
+without that identity package. Neither platform promises access to every
+application's internal message history.
+
+Keep source-scoped tokens, idempotency, expiry, visible failures and original
+message links. Fixed user-chosen scripts remain optional integration hooks; they
+are not the personal assistant's planning or execution engine. No raw camera
+images are stored. Credentials use environment configuration or the relevant
+platform secret store.
+
+## Delivery boundary
+
+The current user instruction authorizes source edits and static review only.
+Do not run tests, builds, the application, cameras, account connections or live
+providers in this pass. Earlier macOS validation is historical evidence only;
+it does not validate the current cross-platform changes.

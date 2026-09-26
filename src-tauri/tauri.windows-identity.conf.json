@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "resources": {
+      "resources/windows-identity/": "windows/",
+      "icons/StoreLogo.png": "Assets/StoreLogo.png",
+      "icons/Square150x150Logo.png": "Assets/Square150x150Logo.png",
+      "icons/Square44x44Logo.png": "Assets/Square44x44Logo.png"
+    }
+  }
+}

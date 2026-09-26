@@ -62,6 +62,10 @@ fn open_readonly(path: &Path) -> Result<Connection, String> {
 
 // Report what this Mac can read, including unsupported or unavailable cases.
 pub fn access_status() -> Value {
+    #[cfg(target_os = "windows")]
+    { return super::windows_notifications::access_status(); }
+    #[cfg(not(target_os = "windows"))]
+    {
     let accessibility = crate::platform::native::snapshot()
         .get("accessibility")
         .and_then(Value::as_bool)
@@ -107,6 +111,7 @@ pub fn access_status() -> Value {
     json!({"available": accessibility, "status": status, "state": status,
         "database": false, "accessibility": accessibility, "full_disk_access": false, "apps": [],
         "message": message, "detail": message})
+    }
 }
 
 fn list_applications(path: &Path) -> Result<Vec<Value>, String> {
@@ -131,6 +136,10 @@ fn list_applications(path: &Path) -> Result<Vec<Value>, String> {
 }
 
 pub fn collect_since(timestamp_ms: i64) -> Result<Vec<CapturedNotification>, String> {
+    #[cfg(target_os = "windows")]
+    { return super::windows_notifications::collect_since(timestamp_ms); }
+    #[cfg(not(target_os = "windows"))]
+    {
     crate::platform::native::set_notifications_enabled(true);
     let mut output = Vec::new();
     let mut database_errors = Vec::new();
@@ -172,6 +181,7 @@ pub fn collect_since(timestamp_ms: i64) -> Result<Vec<CapturedNotification>, Str
     }
     output.sort_by_key(|item| item.timestamp);
     Ok(deduplicate(output))
+    }
 }
 
 fn columns(connection: &Connection, table: &str) -> Result<HashSet<String>, String> {

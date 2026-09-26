@@ -44,7 +44,7 @@ pub async fn bootstrap(core: &Core) -> Result<(), String> {
         name: "Codex 会话".into(),
         kind: "webhook".into(),
         enabled: true,
-        sensitivity: "private".into(),
+        sensitivity: "normal".into(),
         summary_enabled: false,
         token_hint: None,
         config: serde_json::json!({}),

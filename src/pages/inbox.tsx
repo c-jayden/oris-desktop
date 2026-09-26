@@ -8,7 +8,6 @@ import {
   CircleAlert,
   Clock3,
   Inbox,
-  LockKeyhole,
   LoaderCircle,
   Mail,
   Play,
@@ -26,6 +25,7 @@ import {
   reasonLabel,
   relativeTime,
   statusLabel,
+  isUnspoken,
 } from "@/lib/presentation"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -59,13 +59,6 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { PixelCore } from "@/components/oris/pixel-core"
 import { BusyButton } from "@/components/oris/form-controls"
 
-const queuedStates = new Set([
-  "pending_summary",
-  "queued",
-  "synthesizing",
-  "playing",
-  "paused",
-])
 const historyStates = new Set([
   "completed",
   "failed",
@@ -75,7 +68,7 @@ const historyStates = new Set([
   "cancelled",
 ])
 
-// Guide voice and source setup after the separate required permission screen.
+// Guide the speaking mode, voice, and sources without requiring a camera.
 export function Welcome({
   navigate,
   onSetupStart,
@@ -134,7 +127,7 @@ export function Welcome({
             void saveSettings({ onboarding_completed: true })
           }}
         >
-          {nextStep ? "先进入收件箱" : "完成设置，进入收件箱"}
+          {nextStep ? "先查看待播消息" : "完成设置，查看待播消息"}
         </BusyButton>
       </div>
     </div>
@@ -153,9 +146,9 @@ function SourceIcon({ sourceId }: { sourceId: string }) {
   )
 }
 
-// Show the selected job and require confirmation for manual private playback.
+// Show the selected job and explicit playback controls.
 function Detail({ job }: { job: Job }) {
-  const { snapshot, perform, pending, confirm } = useWorkspace()
+  const { snapshot, perform, pending } = useWorkspace()
   const [activeAction, setActiveAction] = useState<{
     id: string
     action: JobAction
@@ -164,29 +157,16 @@ function Detail({ job }: { job: Job }) {
   const isBusy = (action: JobAction) =>
     jobBusy && activeAction?.id === job.id && activeAction.action === action
   const doAction = (action: JobAction) => {
-    if (
-      (action === "play" || action === "replay") &&
-      job.sensitivity === "private"
-    ) {
-      confirm({
-        title: "播放这条私密消息？",
-        description:
-          "请确认周围适合外放。这次确认仅用于当前消息，不会持续跳过身份检查；锁屏后仍会停止。",
-        label: "确认并播放",
-        onConfirm: () => api.job(job.id, action, true),
-      })
-    } else {
-      if (jobBusy) return
-      setActiveAction({ id: job.id, action })
-      void perform(`job:${job.id}`, () => api.job(job.id, action)).finally(
-        () => {
-          // Switching to another message must not clear its newer action state.
-          setActiveAction((current) =>
-            current?.id === job.id && current.action === action ? null : current
-          )
-        }
-      )
-    }
+    if (jobBusy) return
+    setActiveAction({ id: job.id, action })
+    void perform(`job:${job.id}`, () => api.job(job.id, action)).finally(
+      () => {
+        // Switching to another message must not clear its newer action state.
+        setActiveAction((current) =>
+          current?.id === job.id && current.action === action ? null : current
+        )
+      }
+    )
   }
   const events = snapshot.events.filter((event) =>
     job.event_ids.includes(event.id)
@@ -196,12 +176,6 @@ function Detail({ job }: { job: Job }) {
     <article className="message-detail">
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant="secondary">{statusLabel(job.status)}</Badge>
-        {job.sensitivity === "private" && (
-          <Badge variant="outline">
-            <LockKeyhole data-icon="inline-start" />
-            私密
-          </Badge>
-        )}
         {job.priority === "urgent" && <Badge variant="destructive">优先</Badge>}
         {job.handled && (
           <Badge variant="outline">
@@ -254,6 +228,7 @@ function Detail({ job }: { job: Job }) {
             disabled={
               jobBusy ||
               snapshot.presence.locked ||
+              !job.text.trim() ||
               job.status === "playing" ||
               job.status === "pending_summary" ||
               job.status === "synthesizing"
@@ -267,6 +242,27 @@ function Detail({ job }: { job: Job }) {
               <Play data-icon="inline-start" />
             )}
             {isDone ? "重新播放" : "现在播放"}
+          </Button>
+        )}
+        {job.kind === "event" && (
+          <Button
+            variant="outline"
+            disabled={
+              jobBusy ||
+              snapshot.presence.locked ||
+              !job.original_text.trim() ||
+              job.status === "playing" ||
+              job.status === "synthesizing"
+            }
+            aria-busy={isBusy("play_original")}
+            onClick={() => doAction("play_original")}
+          >
+            {isBusy("play_original") ? (
+              <LoaderCircle className="animate-spin" data-icon="inline-start" />
+            ) : (
+              <Play data-icon="inline-start" />
+            )}
+            播放原文
           </Button>
         )}
         <Button
@@ -365,9 +361,8 @@ export function InboxPage({
           if (sourceFilter !== "all" && job.source_id !== sourceFilter)
             return false
           if (history && !historyStates.has(job.status)) return false
-          if (!history && filter === "pending" && job.handled) return false
-          if (!history && filter === "queued" && !queuedStates.has(job.status))
-            return false
+          if (!history && filter === "pending" && !isUnspoken(job)) return false
+          if (!history && filter === "unhandled" && job.handled) return false
           return `${job.title} ${job.text} ${job.source_name}`
             .toLowerCase()
             .includes(query.trim().toLowerCase())
@@ -381,6 +376,12 @@ export function InboxPage({
     return <Welcome navigate={navigate} onSetupStart={onSetupStart} />
   return (
     <div className="inbox-view">
+      {!history && Object.keys(snapshot.refresh.results).length > 0 && (
+        <Alert><AlertDescription>
+          <strong>最近检查结果</strong>
+          <ul>{Object.entries(snapshot.refresh.results).map(([source, result]) => <li key={source}>{snapshot.sources.find((item) => item.id === source)?.name || source}：{result}</li>)}</ul>
+        </AlertDescription></Alert>
+      )}
       <div className="inbox-tools">
         {history ? (
           <span className="text-xs text-muted-foreground">
@@ -397,8 +398,8 @@ export function InboxPage({
             size="sm"
             aria-label="消息筛选"
           >
-            <ToggleGroupItem value="pending">待处理</ToggleGroupItem>
-            <ToggleGroupItem value="queued">待播</ToggleGroupItem>
+            <ToggleGroupItem value="pending">待播</ToggleGroupItem>
+            <ToggleGroupItem value="unhandled">未处理</ToggleGroupItem>
             <ToggleGroupItem value="all">全部</ToggleGroupItem>
           </ToggleGroup>
         )}
@@ -444,7 +445,7 @@ export function InboxPage({
                 ? "没有找到匹配的消息"
                 : history
                   ? "还没有播报记录"
-                  : "现在没有待处理消息"}
+                  : "现在没有待播消息"}
             </EmptyTitle>
             <EmptyDescription>
               {query
@@ -487,9 +488,6 @@ export function InboxPage({
                 <span className="message-row-meta">
                   <SourceIcon sourceId={job.source_id} />
                   <span>{job.source_name}</span>
-                  {job.sensitivity === "private" && (
-                    <LockKeyhole aria-label="私密" />
-                  )}
                   {history && (
                     <Badge
                       variant={

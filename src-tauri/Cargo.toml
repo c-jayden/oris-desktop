@@ -17,6 +17,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2.6.3", features = [] }
+cc = "1"
 
 [dependencies]
 serde_json = "1.0"
@@ -31,7 +32,6 @@ rusqlite = { version = "0.32", features = ["bundled", "backup"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rodio = { version = "0.20.1", default-features = false, features = ["mp3", "wav"] }
 cpal = "0.15"
-security-framework = "3"
 imap = "2.4.1"
 imap-proto = "0.10.2"
 native-tls = "0.2"
@@ -44,6 +44,19 @@ sha2 = "0.10"
 dotenvy = "0.15"
 chrono = { version = "0.4", features = ["serde"] }
 tauri-plugin-autostart = "2"
+tauri-plugin-global-shortcut = "2"
+argon2 = "0.5"
+rand_core = { version = "0.6", features = ["getrandom"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"
+] }
+base64 = "0.22"
+png = "0.17"
 
 [dev-dependencies]
 tempfile = "3"

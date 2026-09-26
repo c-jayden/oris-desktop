@@ -1,25 +1,17 @@
-// Explain each required permission and keep the workspace closed until checks pass.
-import type { ReactNode } from "react"
+// Explain optional system permissions without blocking the workspace.
 import {
-  ArrowRight,
   Camera,
   Check,
-  CircleAlert,
   FolderLock,
-  Info,
   Keyboard,
-  LoaderCircle,
   Monitor,
-  RefreshCw,
 } from "lucide-react"
 import { usePermissions } from "@/lib/permissions"
 import type { PresenceAction } from "@/lib/api"
 import { Badge } from "@/components/ui/badge"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { BusyButton } from "@/components/oris/form-controls"
-import { PixelCore } from "@/components/oris/pixel-core"
 
-export function PermissionList() {
+export function PermissionList({ platform }: { platform?: string } = {}) {
   const { report, checking, checked, preview, pendingAction, request } =
     usePermissions()
   const items = [
@@ -78,13 +70,18 @@ export function PermissionList() {
   }
   return (
     <div className="permission-list">
-      {items.map((item) => {
+      {items.filter((item) => !platform || platform === "macos" || item.key === "camera").map((item) => {
         const granted = !preview && item.status === "authorized"
+        const canTryCamera = !preview && platform === "windows" &&
+          item.key === "camera" && !granted &&
+          !["denied", "restricted", "unavailable"].includes(item.status)
         // Listening access can come from Accessibility, not a separate switch.
         const listeningReady = granted && item.key === "input_monitoring"
         const grantedLabel = listeningReady ? "已就绪" : "已授权"
         const reason =
-          listeningReady && report?.accessibility
+          canTryCamera
+            ? "可在“播报与在场”中测试或录入。实际访问时由系统检查摄像头权限。"
+            : listeningReady && report?.accessibility
             ? "辅助功能已覆盖键鼠监听，无需重复授权；不记录输入内容。"
             : item.reason
         const action =
@@ -114,7 +111,9 @@ export function PermissionList() {
               )}
             </div>
             <div className="permission-actions">
-              {granted ? (
+              {canTryCamera ? (
+                <Badge variant="outline">可直接测试</Badge>
+              ) : granted ? (
                 <Badge
                   variant="success"
                   className="permission-granted"
@@ -128,7 +127,7 @@ export function PermissionList() {
                   variant="outline"
                   size="sm"
                   aria-label={`授权${item.title}`}
-                  disabled={preview || Boolean(pendingAction)}
+                  disabled={preview || item.status === "unavailable" || Boolean(pendingAction)}
                   busy={pendingAction === action}
                   onClick={() => {
                     void request(action)
@@ -145,112 +144,3 @@ export function PermissionList() {
   )
 }
 
-export function PermissionGate({ children }: { children: ReactNode }) {
-  const {
-    report,
-    allGranted,
-    accepted,
-    preview,
-    checking,
-    refreshing,
-    entering,
-    checked,
-    error,
-    pendingAction,
-    refresh,
-    enter,
-  } = usePermissions()
-  if (allGranted && accepted) return children
-  const grantedCount =
-    report && !preview
-      ? [
-          report.camera === "authorized",
-          report.accessibility,
-          report.input_monitoring,
-          report.full_disk_access === "authorized",
-        ].filter(Boolean).length
-      : 0
-  return (
-    <main className="permission-gate" aria-labelledby="permission-heading">
-      <div className="permission-gate-content">
-        <div className="permission-gate-brand">
-          <PixelCore />
-          <span>ORIS</span>
-        </div>
-        {/* Keep the main actions visible even when a long status message needs scrolling. */}
-        <section className="permission-gate-body" aria-label="权限清单">
-          <header className="permission-gate-heading">
-            <h1 id="permission-heading">准备好系统权限</h1>
-            <p>完成所需系统授权，即可进入 ORIS。</p>
-          </header>
-          {preview && (
-            <Alert className="mb-5">
-              <Info />
-              <AlertDescription>
-                当前是浏览器界面预览，无法读取或授予真实 macOS 权限。请在 ORIS
-                桌面应用中完成授权。
-              </AlertDescription>
-            </Alert>
-          )}
-          {error && (
-            <Alert variant="destructive" className="mb-5">
-              <CircleAlert />
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-          <PermissionList />
-          <div className="permission-gate-note">
-            <Info aria-hidden="true" />
-            <p>
-              {!preview && import.meta.env.DEV
-                ? "开发模式下，系统权限可能显示为启动它的终端。验收 ORIS 自身权限时，请打开打包后的 ORIS Desktop.app。"
-                : "授权后返回此处会自动刷新；若系统要求重新打开应用，请按提示操作。"}
-            </p>
-          </div>
-        </section>
-        <footer className="permission-gate-footer">
-          <div role="status" aria-live="polite">
-            {preview ? (
-              "真实授权尚未核验"
-            ) : checking && !checked ? (
-              <>
-                <LoaderCircle className="animate-spin" />
-                正在检查系统权限
-              </>
-            ) : allGranted ? (
-              <>
-                <Check />
-                四项权限已就绪
-              </>
-            ) : (
-              `${grantedCount} / 4 项已就绪`
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <BusyButton
-              variant="outline"
-              disabled={preview || Boolean(pendingAction)}
-              busy={refreshing}
-              onClick={() => {
-                void refresh()
-              }}
-            >
-              <RefreshCw data-icon="inline-start" />
-              刷新状态
-            </BusyButton>
-            <BusyButton
-              disabled={!allGranted || preview || Boolean(pendingAction)}
-              busy={entering}
-              onClick={() => {
-                void enter()
-              }}
-            >
-              进入 ORIS
-              <ArrowRight data-icon="inline-end" />
-            </BusyButton>
-          </div>
-        </footer>
-      </div>
-    </main>
-  )
-}

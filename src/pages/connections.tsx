@@ -83,9 +83,6 @@ function SourceEditor({
   const draftToken = useRef<string | null>(null)
   const [name, setName] = useState(source?.name || "")
   const [enabled, setEnabled] = useState(source?.enabled ?? true)
-  const [sensitivity, setSensitivity] = useState(
-    source?.sensitivity || "private"
-  )
   const [summary, setSummary] = useState(source?.summary_enabled ?? false)
   const [host, setHost] = useState(configString(source, "host"))
   const [port, setPort] = useState(Number(source?.config.port || 993))
@@ -156,7 +153,7 @@ function SourceEditor({
           ...saved,
           name: name.trim(),
           enabled,
-          sensitivity,
+          sensitivity: "normal",
           summary_enabled: summary,
           config,
         })
@@ -251,7 +248,7 @@ function SourceEditor({
                     value={credentialMode}
                     onChange={setCredentialMode}
                     options={[
-                      { value: "keychain", label: "直接填写（保存到钥匙串）" },
+                      { value: "keychain", label: "直接填写（保存到系统凭据库）" },
                       { value: "env", label: "使用 .env 变量" },
                     ]}
                   />
@@ -267,7 +264,7 @@ function SourceEditor({
                           ? "已配置，留空保留"
                           : "填写邮箱专用授权码"
                       }
-                      description="部分邮箱需要专用授权码，不是网页登录密码。保存到 macOS 钥匙串。"
+                      description="部分邮箱需要专用授权码，不是网页登录密码。保存到 系统凭据库。"
                     />
                   )}
                   <div className="form-columns">
@@ -359,16 +356,6 @@ function SourceEditor({
                     placeholder="例如：部署失败，服务中断"
                     description="逗号分隔，命中后立即入队，不打断当前播放；仍遵守过滤、在场与勿扰规则。"
                   />
-                  <ChoiceField
-                    label="最低私密级别"
-                    value={sensitivity}
-                    onChange={setSensitivity}
-                    options={[
-                      { value: "private", label: "私密：每次出声前确认本人" },
-                      { value: "normal", label: "普通：沿用有效身份缓存" },
-                    ]}
-                    description="调用方可以提高私密级别，不能降低这里的要求。"
-                  />
                 </FieldGroup>
                 <div className="mt-4">
                   <Preference
@@ -419,7 +406,7 @@ function SourceEditor({
 }
 
 export function ConnectionsPage({
-  initialSection = "notification",
+  initialSection = "webhook",
   onBlockingChange,
 }: {
   initialSection?: string
@@ -429,7 +416,7 @@ export function ConnectionsPage({
   const [tab, setTab] = useState<SourceKind>(
     ["webhook", "mail", "notification"].includes(initialSection)
       ? (initialSection as SourceKind)
-      : "notification"
+      : "webhook"
   )
   const [editor, setEditor] = useState<{
     source: Source | null
@@ -475,16 +462,13 @@ export function ConnectionsPage({
               {sourceReady(snapshot, source) && (
                 <Badge variant="success">已就绪</Badge>
               )}
-              <Badge variant="outline">
-                {source.sensitivity === "private" ? "私密" : "普通"}
-              </Badge>
               {source.summary_enabled && (
                 <Badge variant="secondary">AI 摘要</Badge>
               )}
             </div>
             <p>
               {source.config.credential_unavailable
-                ? "钥匙串暂不可读，无需重新填写授权码"
+                ? "系统凭据库暂不可读，无需重新填写授权码"
                 : status}
             </p>
             {source.kind === "mail" &&
@@ -497,7 +481,7 @@ export function ConnectionsPage({
                     void perform(
                       `secret:${source.id}`,
                       () => api.authorizeSecret(`mail:${source.id}`),
-                      "钥匙串访问已恢复"
+                      "系统凭据库访问已恢复"
                     )
                   }
                 >
@@ -608,7 +592,7 @@ export function ConnectionsPage({
             ? "让 ORIS、脚本或其他应用，直接把要说的话交给这里。"
             : tab === "mail"
               ? "支持使用 IMAP 与授权码的邮箱，只接收新的邮件。"
-              : "选择真正需要提醒的应用，保持收件箱安静。"}
+              : "选择需要提醒的应用，让 ORIS 在合适的时候说给你听。"}
         </EmptyDescription>
       </EmptyHeader>
     </Empty>
@@ -637,7 +621,7 @@ export function ConnectionsPage({
               ? "连接应用或 AI，让外部请求进入播报队列。"
               : tab === "mail"
                 ? "连接邮箱，只接收后续新邮件。"
-                : "选择应用，接收它们的系统通知。"}
+                : "选择应用，接收它们发出的系统通知；未发出通知的应用消息不在监听范围内。"}
           </p>
           {tab === "webhook" && (
             <Alert>
@@ -658,7 +642,7 @@ export function ConnectionsPage({
                 )}
                 {snapshot.settings.server.host === "0.0.0.0" && (
                   <span className="mt-1 block">
-                    已允许局域网访问；其他设备请使用这台 Mac 的局域网地址。
+                    已允许局域网访问；其他设备请使用这台电脑 的局域网地址。
                   </span>
                 )}
               </AlertDescription>
@@ -682,10 +666,22 @@ export function ConnectionsPage({
                   <AlertDescription>
                     {String(
                       access.message ||
-                        "请在权限设置中授权完全磁盘访问，具体兼容性将在本机检查后显示。"
+                        (snapshot.capabilities?.notification_status === "package_identity_required"
+                          ? "Windows 通知监听需要带应用身份的安装包，请安装受支持的 ORIS 版本。API 与邮箱仍可正常接入。"
+                          : snapshot.capabilities?.notification_status === "denied"
+                            ? "系统尚未允许通知监听，请检查系统通知权限。"
+                            : snapshot.capabilities?.platform === "windows"
+                              ? "当前 Windows 环境尚未提供通知读取能力，可先通过 API 或邮箱接收消息。"
+                              : "请在权限设置中检查通知读取所需权限，具体兼容性将在本机检查后显示。")
                     )}
                   </AlertDescription>
                 </Alert>
+              )}
+              {snapshot.capabilities?.platform === "windows" && (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <BusyButton variant="outline" size="sm" busy={pending.has("notifications-permission")} disabled={snapshot.capabilities.notification_status === "package_identity_required"} onClick={() => void perform("notifications-permission", () => api.presence("request_notifications"))}>允许通知监听</BusyButton>
+                  <BusyButton variant="ghost" size="sm" busy={pending.has("notifications-settings")} onClick={() => void perform("notifications-settings", () => api.presence("open_notifications_settings"))}>打开系统通知设置</BusyButton>
+                </div>
               )}
             </>
           )}

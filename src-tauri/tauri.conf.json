@@ -34,7 +34,6 @@
     ],
     "resources": {
       "resources/models/": "models/",
-      "resources/native/": "native/",
       "resources/MODEL_LICENSES.md": "MODEL_LICENSES.md"
     },
     "macOS": {

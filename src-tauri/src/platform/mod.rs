@@ -5,3 +5,9 @@ pub(crate) mod native;
 pub(crate) mod notifications;
 pub(crate) mod speech;
 pub(crate) mod tray;
+#[cfg(target_os = "windows")]
+pub(crate) mod windows;
+#[cfg(target_os = "windows")]
+pub(crate) mod windows_camera;
+#[cfg(target_os = "windows")]
+pub(crate) mod windows_notifications;

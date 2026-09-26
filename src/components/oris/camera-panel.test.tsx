@@ -52,6 +52,18 @@ beforeEach(() => {
 afterEach(() => cleanup())
 
 describe("native camera preview lifecycle", () => {
+  it("accepts PNG preview frames from the Windows camera worker", async () => {
+    vi.mocked(api.cameraFrame).mockResolvedValue({
+      active: true,
+      image: "data:image/png;base64,AAAA",
+      sequence: 1,
+      error: null,
+    })
+    mount()
+    await waitFor(() => expect(screen.getByRole("button", { name: "测试摄像头" })).toBeEnabled())
+    fireEvent.click(screen.getByRole("button", { name: "测试摄像头" }))
+    expect(await screen.findByAltText("当前摄像头实时画面")).toHaveAttribute("src", "data:image/png;base64,AAAA")
+  })
   it("starts only after a click and closes its own session on unmount", async () => {
     const view = mount()
     await waitFor(() =>

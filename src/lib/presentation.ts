@@ -1,4 +1,10 @@
 // Turn backend values into labels and times for display. Do not change app state here.
+import type { Job } from "./api"
+
+export function isUnspoken(job: Job): boolean {
+  return !job.handled && ["pending_summary", "queued", "synthesizing", "playing", "paused", "failed", "interrupted"].includes(job.status)
+}
+
 export const jobStatusLabels: Record<string, string> = {
   received: "已接收",
   pending_summary: "等待整理",
@@ -21,7 +27,7 @@ export const jobStatusLabels: Record<string, string> = {
 
 export const presenceLabels: Record<string, string> = {
   unknown: "在场状态未知",
-  present: "本人在场",
+  present: "在场",
   away: "已离开",
   locked: "屏幕已锁定",
 }
@@ -46,7 +52,10 @@ export const waitingReasonLabels: Record<string, string> = {
   camera_unavailable: "摄像头不可用",
   summary_failed: "摘要失败",
   minimax_key_missing: "请先配置 MiniMax API Key",
-  private_verification_required: "私密内容等待重新核验",
+  muted: "已静音",
+  private_verification_required: "等待在场确认",
+  automatic_disabled: "手动播报模式",
+  refreshing: "正在检查新消息",
   awaiting_summary: "正在整理消息",
   collecting: "等待同一会话消息合并",
   source_disabled: "来源已暂停",

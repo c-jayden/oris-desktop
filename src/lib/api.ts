@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event"
 export type SourceKind = "webhook" | "mail" | "notification"
 export type JobAction =
   | "play"
+  | "play_original"
   | "pause"
   | "skip"
   | "retry"
@@ -25,6 +26,8 @@ export type PresenceAction =
   | "open_camera_settings"
   | "open_accessibility_settings"
   | "open_full_disk_settings"
+  | "request_notifications"
+  | "open_notifications_settings"
 export interface NotificationApp {
   aliases?: string[]
   bundle_id: string
@@ -82,6 +85,12 @@ export interface Settings {
   server: { enabled: boolean; host: string; port: number }
   notifications_enabled: boolean
   presence_enabled: boolean
+  camera_assist_enabled: boolean
+  muted: boolean
+  shortcuts: {
+    check_and_speak: string | null
+    toggle_mute: string | null
+  }
   paused: boolean
   quiet: boolean
   quiet_schedule_enabled: boolean
@@ -193,6 +202,10 @@ export interface OutputDevice {
 }
 // One complete view of backend state used to render the app.
 export interface Snapshot {
+  history_lock: { enabled: boolean; locked: boolean; error?: string | null }
+  capabilities?: Record<string, unknown>
+  shortcut_error?: string | null
+  refresh: { running: boolean; results: Record<string, string> }
   onboarding?: {
     voice_tested: boolean
     mail_tested: Record<string, boolean>
@@ -239,7 +252,10 @@ export const defaultSettings: Settings = {
   summary: { base_url: "https://api.openai.com/v1", model: "" },
   server: { enabled: true, host: "127.0.0.1", port: 17653 },
   notifications_enabled: false,
-  presence_enabled: false,
+  presence_enabled: true,
+  camera_assist_enabled: false,
+  muted: false,
+  shortcuts: { check_and_speak: null, toggle_mute: null },
   paused: false,
   quiet: false,
   quiet_schedule_enabled: false,
@@ -258,6 +274,8 @@ export const defaultSettings: Settings = {
 }
 // Empty preview data for a browser; it does not claim real device access.
 export const previewSnapshot: Snapshot = {
+  history_lock: { enabled: false, locked: false },
+  refresh: { running: false, results: {} },
   settings: defaultSettings,
   secret_status: { minimax: false, summary: false },
   secret_origins: { minimax: "missing", summary: "missing" },
@@ -296,11 +314,18 @@ async function command<T>(
   args?: Record<string, unknown>
 ): Promise<T> {
   if (!desktopAvailable())
-    throw new Error("当前为界面预览。请在 ORIS macOS 应用中执行此操作。")
+    throw new Error("当前为界面预览。请在 ORIS 桌面应用中执行此操作。")
   return invoke<T>(name, args)
 }
 // Small UI-facing methods map to Rust command names and argument shapes.
 export const api = {
+  checkAndSpeak: () => command<void>("check_and_speak"),
+  setMuted: (muted: boolean) => command<void>("set_muted", { muted }),
+  configureHistoryPassword: (password: string) =>
+    command<void>("configure_history_password", { password }),
+  unlockHistory: (password: string) => command<void>("unlock_history", { password }),
+  lockHistory: () => command<void>("lock_history"),
+  unlockHistoryFace: () => command<void>("unlock_history_face"),
   chooseScript: () => command<{ path: string | null }>("choose_script"),
   authorizeSecret: (name: string) =>
     command<void>("authorize_secret", { name }),
@@ -333,8 +358,8 @@ export const api = {
   notificationApps: () => command<NotificationApp[]>("get_notification_apps"),
   sample: (text: string) => command<Job>("submit_sample", { text }),
   speak: (text: string) => command<Job>("submit_speech", { text }),
-  job: (id: string, action: JobAction, confirm_private = false) =>
-    command<void>("job_action", { id, action, confirm_private }),
+  job: (id: string, action: JobAction) =>
+    command<void>("job_action", { id, action }),
   player: (action: "pause" | "resume" | "stop" | "skip") =>
     command<void>("player_action", { action }),
   presence: (action: PresenceAction) =>

@@ -5,8 +5,13 @@ use imap_proto::types::{BodyContentCommon, BodyStructure, MessageSection, Sectio
 use mailparse::MailHeaderMap;
 use native_tls::{TlsConnector, TlsStream};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc, Mutex,
+};
 use std::time::Duration;
 
 const IO_TIMEOUT: Duration = Duration::from_secs(20);
@@ -44,6 +49,58 @@ impl imap::extensions::idle::SetReadTimeout for BoundedTlsStream {
 }
 
 type Session = imap::Session<BoundedTlsStream>;
+
+pub(crate) type IdleSockets = Arc<Mutex<HashMap<String, TcpStream>>>;
+
+// Only the IDLE connection is registered. Refreshing never interrupts an active
+// poll, so one worker remains the sole writer of each mailbox cursor.
+struct IdleInterrupt {
+    sockets: IdleSockets,
+    key: String,
+    epoch: Arc<AtomicU64>,
+    observed_epoch: u64,
+}
+
+impl IdleInterrupt {
+    fn new(source_id: &str, sockets: IdleSockets, epoch: Arc<AtomicU64>, observed_epoch: u64) -> Self {
+        Self {
+            sockets,
+            key: format!("{source_id}:{}", uuid::Uuid::new_v4()),
+            epoch,
+            observed_epoch,
+        }
+    }
+
+    fn requested(&self) -> bool {
+        self.epoch.load(Ordering::SeqCst) != self.observed_epoch
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.requested() { Err("IMAP refresh requested".into()) } else { Ok(()) }
+    }
+
+    fn register(&self, stream: &TcpStream) -> Result<(), String> {
+        let copy = stream.try_clone().map_err(|_| "Could not register IMAP refresh connection".to_string())?;
+        let mut sockets = self.sockets.lock().map_err(|_| "IMAP refresh registry is unavailable".to_string())?;
+        // Refresh increments the epoch before locking this map. It either sees
+        // this socket or this check observes the already requested refresh.
+        if self.requested() {
+            let _ = stream.shutdown(Shutdown::Both);
+            return Err("IMAP refresh requested".into());
+        }
+        sockets.insert(self.key.clone(), copy);
+        Ok(())
+    }
+}
+
+impl Drop for IdleInterrupt {
+    fn drop(&mut self) {
+        if let Ok(mut sockets) = self.sockets.lock() {
+            // A unique registration key cannot remove a later wait's socket.
+            sockets.remove(&self.key);
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 // Saved mailbox progress: the mailbox version and the last processed message ID.
@@ -116,6 +173,11 @@ fn password(config: &MailConfig) -> Result<String, String> {
 
 // Open a TLS connection and sign in. The polling code selects the mailbox later.
 fn connect(config: &MailConfig) -> Result<Session, String> {
+    connect_with_interruptor(config, None)
+}
+
+fn connect_with_interruptor(config: &MailConfig, interrupt: Option<&IdleInterrupt>) -> Result<Session, String> {
+    if let Some(interrupt) = interrupt { interrupt.check()?; }
     validate_config(config)?;
     let secret = password(config)?;
     let addresses: Vec<_> = (config.host.as_str(), config.port)
@@ -125,12 +187,14 @@ fn connect(config: &MailConfig) -> Result<Session, String> {
         .collect();
     let mut connected = None;
     for address in addresses {
+        if let Some(interrupt) = interrupt { interrupt.check()?; }
         if let Ok(stream) = TcpStream::connect_timeout(&address, Duration::from_secs(5)) {
             connected = Some(stream);
             break;
         }
     }
     let stream = connected.ok_or_else(|| "Could not connect to IMAP server".to_string())?;
+    if let Some(interrupt) = interrupt { interrupt.register(&stream)?; }
     stream
         .set_read_timeout(Some(IO_TIMEOUT))
         .map_err(|_| "Could not set IMAP read timeout".to_string())?;
@@ -535,41 +599,98 @@ pub async fn test(config: &MailConfig) -> Result<String, String> {
 /// Returns when an IDLE update arrives or its bounded keepalive expires.
 /// Servers without IDLE use a 60-second fallback interval.
 // Wait for the mail server to report a change, with a time limit.
-pub async fn wait_for_change(config: &MailConfig, seconds: u64) -> Result<bool, String> {
+pub async fn wait_for_change(
+    config: &MailConfig,
+    seconds: u64,
+    interrupts: IdleSockets,
+    epoch: Arc<AtomicU64>,
+    observed_epoch: u64,
+) -> Result<bool, String> {
+    if epoch.load(Ordering::SeqCst) != observed_epoch { return Ok(true); }
     let config = config.clone();
+    let idle_epoch = epoch.clone();
+    let wait_seconds = seconds.clamp(1, 60);
     let idle_result = tokio::task::spawn_blocking(move || {
-        let mut session = connect(&config)?;
+        let interrupt = IdleInterrupt::new(&config.id, interrupts, idle_epoch, observed_epoch);
         let result: Result<Option<bool>, String> = (|| {
-            session
-                .examine(&config.mailbox)
-                .map_err(|_| "Could not open the IMAP mailbox read-only".to_string())?;
-            let supports_idle = session
-                .capabilities()
-                .map_err(|_| "Could not read IMAP capabilities".to_string())?
-                .has_str("IDLE");
-            if !supports_idle {
-                return Ok(None);
-            }
-            let outcome = session
-                .idle()
-                .map_err(|_| "Could not start IMAP IDLE".to_string())?
-                .wait_with_timeout(Duration::from_secs(seconds.clamp(1, 60)))
-                .map_err(|_| "IMAP IDLE connection ended; reconnecting is required".to_string())?;
-            Ok(Some(matches!(
-                outcome,
-                imap::extensions::idle::WaitOutcome::MailboxChanged
-            )))
+            let mut session = connect_with_interruptor(&config, Some(&interrupt))?;
+            let result: Result<Option<bool>, String> = (|| {
+                interrupt.check()?;
+                session
+                    .examine(&config.mailbox)
+                    .map_err(|_| "Could not open the IMAP mailbox read-only".to_string())?;
+                let supports_idle = session
+                    .capabilities()
+                    .map_err(|_| "Could not read IMAP capabilities".to_string())?
+                    .has_str("IDLE");
+                interrupt.check()?;
+                if !supports_idle { return Ok(None); }
+                let outcome = session
+                    .idle()
+                    .map_err(|_| "Could not start IMAP IDLE".to_string())?
+                    .wait_with_timeout(Duration::from_secs(wait_seconds))
+                    .map_err(|_| "IMAP IDLE connection ended; reconnecting is required".to_string())?;
+                Ok(Some(matches!(outcome, imap::extensions::idle::WaitOutcome::MailboxChanged)))
+            })();
+            if !interrupt.requested() { let _ = session.logout(); }
+            result
         })();
-        let _ = session.logout();
-        result
+        // Socket shutdown is the successful wakeup path, not a mail failure.
+        if interrupt.requested() { Ok(Some(true)) } else { result }
     })
     .await
-    .map_err(|_| "IMAP worker ended unexpectedly".to_string())??;
-    match idle_result {
+    .map_err(|_| "IMAP worker ended unexpectedly".to_string())?;
+    if epoch.load(Ordering::SeqCst) != observed_epoch { return Ok(true); }
+    match idle_result? {
         Some(changed) => Ok(changed),
         None => {
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            Ok(false)
+            for _ in 0..wait_seconds {
+                if epoch.load(Ordering::SeqCst) != observed_epoch { return Ok(true); }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            Ok(epoch.load(Ordering::SeqCst) != observed_epoch)
         }
+    }
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    // Loopback sockets exercise shutdown ownership without an IMAP account.
+    #[test]
+    fn refresh_shuts_down_the_registered_socket_and_cleanup_is_scoped() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (_server, _) = listener.accept().unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let sockets = Arc::new(Mutex::new(HashMap::new()));
+        let epoch = Arc::new(AtomicU64::new(0));
+        let first = IdleInterrupt::new("mail", sockets.clone(), epoch.clone(), 0);
+        first.register(&client).unwrap();
+        let second = IdleInterrupt::new("mail", sockets.clone(), epoch.clone(), 0);
+        second.register(&client).unwrap();
+        drop(first);
+        assert_eq!(sockets.lock().unwrap().len(), 1);
+        epoch.fetch_add(1, Ordering::SeqCst);
+        for stream in sockets.lock().unwrap().values() { stream.shutdown(Shutdown::Both).unwrap(); }
+        let mut byte = [0_u8];
+        assert!(!matches!(client.read(&mut byte), Ok(count) if count > 0));
+        assert!(second.requested());
+        drop(second);
+        assert!(sockets.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn refresh_before_registration_cannot_be_lost() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (_server, _) = listener.accept().unwrap();
+        let sockets = Arc::new(Mutex::new(HashMap::new()));
+        let epoch = Arc::new(AtomicU64::new(1));
+        let interrupt = IdleInterrupt::new("mail", sockets.clone(), epoch, 0);
+        assert!(interrupt.register(&client).is_err());
+        assert!(sockets.lock().unwrap().is_empty());
     }
 }

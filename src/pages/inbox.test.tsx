@@ -89,23 +89,36 @@ afterEach(() => {
 })
 
 describe("message actions", () => {
-  it("requires current-job confirmation before manually playing private content", async () => {
+  it("requires an explicit original-text action when an event summary failed", async () => {
+    currentSnapshot = {
+      ...currentSnapshot,
+      jobs: [{ ...baseJob, status: "failed", text: "", error: "摘要生成失败" }],
+    }
+    render(<WorkspaceProvider><DialogHost /></WorkspaceProvider>)
+    fireEvent.click(await screen.findByRole("button", { name: "播放原文" }))
+    await waitFor(() => expect(api.job).toHaveBeenCalledWith("job-1", "play_original"))
+  })
+  it("does not offer original-text playback for aggregated briefings", async () => {
+    currentSnapshot = {
+      ...currentSnapshot,
+      jobs: [{ ...baseJob, kind: "briefing" }],
+    }
+    render(<WorkspaceProvider><DialogHost /></WorkspaceProvider>)
+    await screen.findByRole("button", { name: "现在播放" })
+    expect(screen.queryByRole("button", { name: "播放原文" })).toBeNull()
+  })
+  it("plays any message without sensitivity confirmation", async () => {
     render(
       <WorkspaceProvider>
         <DialogHost />
       </WorkspaceProvider>
     )
     fireEvent.click(await screen.findByRole("button", { name: "现在播放" }))
-    expect(api.job).not.toHaveBeenCalled()
-    expect(
-      screen.getByRole("dialog", { name: "播放这条私密消息？" })
-    ).toBeInTheDocument()
-    fireEvent.click(screen.getByRole("button", { name: "确认并播放" }))
     await waitFor(() =>
-      expect(api.job).toHaveBeenCalledWith("job-1", "play", true)
+      expect(api.job).toHaveBeenCalledWith("job-1", "play")
     )
   })
-  it("keeps played-but-unhandled messages in the pending view", async () => {
+  it("keeps played-but-unhandled messages outside the default pending view", async () => {
     currentSnapshot = {
       ...currentSnapshot,
       jobs: [{ ...baseJob, status: "completed", sensitivity: "normal" }],
@@ -115,9 +128,9 @@ describe("message actions", () => {
         <DialogHost />
       </WorkspaceProvider>
     )
-    expect(
-      await screen.findByRole("button", { name: "重新播放" })
-    ).toBeInTheDocument()
+    expect(await screen.findByText("现在没有待播消息")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("radio", { name: "未处理" }))
+    expect(screen.getByRole("button", { name: "重新播放" })).toBeInTheDocument()
     expect(
       screen.getByRole("button", { name: "标记已处理" })
     ).toBeInTheDocument()
@@ -139,6 +152,7 @@ describe("message actions", () => {
         <DialogHost />
       </WorkspaceProvider>
     )
+    fireEvent.click(await screen.findByRole("radio", { name: "未处理" }))
     const replay = await screen.findByRole("button", { name: "重新播放" })
     const handled = screen.getByRole("button", { name: "标记已处理" })
     fireEvent.click(handled)
@@ -175,6 +189,7 @@ describe("message actions", () => {
         <DialogHost />
       </WorkspaceProvider>
     )
+    fireEvent.click(await screen.findByRole("radio", { name: "未处理" }))
     const replay = await screen.findByRole("button", { name: "重新播放" })
     expect(
       screen.getByRole("heading", { name: "重播 · 晚上好" })
@@ -200,7 +215,7 @@ describe("message actions", () => {
         <DialogHost />
       </WorkspaceProvider>
     )
-    expect(await screen.findByText("现在没有待处理消息")).toBeInTheDocument()
+    expect(await screen.findByText("现在没有待播消息")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("radio", { name: "全部" }))
     expect(
       await screen.findByRole("button", { name: "标记未处理" })

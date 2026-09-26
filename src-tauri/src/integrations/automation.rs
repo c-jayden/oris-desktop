@@ -44,6 +44,12 @@ pub fn validate_script(rule: &AutomationRule) -> Result<(), String> {
     if !metadata.is_file() {
         return Err("请选择文件，不能选择文件夹".into());
     }
+    #[cfg(target_os = "windows")]
+    if !path.extension().and_then(|value| value.to_str()).is_some_and(|value| {
+        value.eq_ignore_ascii_case("exe") || value.eq_ignore_ascii_case("com")
+    }) {
+        return Err("On Windows, select an executable or interpreter such as powershell.exe or python.exe, then add the script path to its arguments.".into());
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -99,17 +105,25 @@ pub async fn run_script(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .env_clear();
-    for name in ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL"] {
+    for name in ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE"] {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }
     }
     #[cfg(unix)]
     command.process_group(0);
+    #[cfg(target_os = "windows")]
+    command.creation_flags(0x08000004); // CREATE_NO_WINDOW | CREATE_SUSPENDED
     let started = Instant::now();
     let mut child = command
         .spawn()
         .map_err(|error| format!("Could not start script: {error}"))?;
+    #[cfg(target_os = "windows")]
+    let _windows_job = match child.id().ok_or_else(|| "Script process has no ID".to_string())
+        .and_then(crate::platform::windows::ChildJob::attach) {
+        Ok(job) => job,
+        Err(error) => { let _ = child.kill().await; return Err(error); }
+    };
     let mut process_group = ProcessGroupGuard(child.id());
     let mut stdin = child
         .stdin

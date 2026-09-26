@@ -1,57 +1,140 @@
 # ORIS implementation contract
 
-User instruction: finish code and static review only. Do not start the app, run tests/builds, request camera access, read actual notifications/mail, or call live services. Credentials are supplied later through a gitignored `.env`; keep `.env.example` safe to commit.
+Current instruction: finish source edits and static review only. Do not run
+tests, compilers, builds or the application, open cameras, inspect real mail or
+notifications, or call live providers. Credentials will be supplied later.
+Earlier check results apply only to their recorded historical revisions.
 
-All wire fields and Tauri command argument names use snake_case. Times are Unix milliseconds. Rust owns persisted state. Frontend reads `get_snapshot` and refreshes on `oris:changed` events (event payload may be empty).
+Wire fields and Tauri argument names use snake_case. Times are Unix milliseconds.
+Rust owns persisted state; React refreshes `get_snapshot` on `oris:changed`.
+
+## Product rules
+
+- Reception, permission availability, history access and permission to make sound
+  are separate decisions. Camera and notification permissions never globally gate
+  ingestion or the workspace.
+- Activity is the default presence signal. `idle_seconds` defaults to 120
+  (15–3,600 allowed). Without camera assistance, input-idle means away.
+- Optional camera assistance checks at that threshold and repeats at the same
+  interval while input remains idle. An owner observation can maintain presence.
+  Recent input does not require verification. Failure falls back to activity.
+- `presence_enabled=false` selects manual delivery. Camera assistance uses
+  `camera_assist_enabled`; it is not a mandatory identity gate.
+- There is no sensitivity-based speech policy. Legacy sensitivity and
+  `confirm_private` fields remain compatibility inputs only.
+- Mute stops sound and preserves unfinished messages; lock/sleep also revokes
+  audio. Returning or unmuting can prepare one fixed recovery batch.
+- Return briefings summarize event originals only. Exact `speak` jobs are never
+  rewritten. A briefing may have multiple bounded segments.
+- Missing/failed summaries remain pending and retry. No automatic original-text
+  fallback. Original reading is a separate explicit local action.
+- Optional password protection hides history/configuration and does not block
+  reception or speech. Password hashes are local; they are never in snapshots.
 
 ## Commands
 
-- `get_snapshot {}` -> Snapshot below
-- `get_permissions {}` -> `{camera,accessibility,input_monitoring,full_disk_access,full_disk_detail}`; read-only live permission checks
-- `update_settings {patch: Partial<Settings>}` -> Settings; deep merge nested settings
-- `save_secret {name,value}` -> void. Names: minimax, summary, mail:<source_id>. Empty value deletes the Keychain override; env credentials remain available.
-- `create_source {name,kind}` -> `{source,token}`; kind webhook/mail/notification; token only for webhook
-- `save_source {source}` -> Source; preserves server-owned token fields
-- `rotate_source_token {id}` -> `{token}`
-- `delete_source {id}` -> void
-- `submit_speech {text}` -> Job; local UI direct text
-- `job_action {id,action,confirm_private}` -> void; actions play/pause/skip/retry/replay/handled/unhandled/cancel; play requires explicit confirmation for private items; HTTP has no equivalent bypass
-- `player_action {action}` -> void; pause/resume/stop/skip
-- `presence_action {action}` -> JSON; enroll/verify/forget/request_camera/open_camera_settings/open_accessibility_settings/open_full_disk_settings
-- `test_connection {kind,source_id}` -> string; kind minimax/summary/mail; source_id nullable
-- `save_automation {rule}` -> AutomationRule
-- `delete_automation {id}` -> void
-- `clear_history {}` -> void
-- `get_output_devices {}` -> `[{id,name,is_default}]`
+Existing source, voice, camera and automation commands retain their names.
 
-## Snapshot
+- `get_snapshot {}`: settings, presence, playback, sources, jobs, events,
+  automation data, diagnostics and current capabilities. When history is locked,
+  message/source/automation collections are redacted.
+- `get_permissions {}`: platform-specific capability checks; not a global gate.
+- `update_settings {patch}`: validated deep merge; protected configuration
+  requires unlocked history when a history password has been configured.
+- `set_muted {muted}`: update the sound barrier independently of history access.
+- `check_and_speak {}`: refresh enabled collectors and capture an explicit local
+  playback batch. It does not unmute or reset collection cursors.
+- `configure_history_password {password}`: set/change a password; empty removes
+  it after existing history protection is unlocked.
+- `unlock_history {password}`, `lock_history {}`,
+  `unlock_history_face {}`: local client-history controls.
+- `save_secret {name,value}`: minimax, summary or mail:<source_id>. Empty removes
+  the platform-store override; environment credentials remain available.
+- `create_source {name,kind}`, `save_source {source}`,
+  `rotate_source_token {id}`, `delete_source {id}`: existing source management.
+- `submit_speech {text}`, `submit_sample {text}`: exact local speech.
+- `job_action {id,action,confirm_private?}`: play, pause, skip, retry, replay,
+  handled, unhandled, cancel, and `play_original`. The latter is an explicit
+  event-only action that creates separate exact speech without consuming a
+  pending briefing. The legacy confirmation argument has no sensitivity effect.
+- `player_action {action}`: pause/resume/stop/skip.
+- `presence_action {action}`: enroll/enroll_add/verify/forget, profile recovery,
+  feature-specific permission requests and system-settings links.
+- `test_connection {kind,source_id?}`: minimax/summary/mail.
+- `save_automation {rule}`, `delete_automation {id}`, `clear_history {}`,
+  `get_output_devices {}`: existing management commands.
 
-```
-{
- settings: Settings,
- secret_status: {minimax:boolean,summary:boolean},
- presence: {state:'unknown'|'present'|'away'|'locked',identity_valid:boolean,identity_expires_at:number|null,last_verified_at:number|null,reason:string,locked:boolean,idle_seconds:number,camera_permission:string,camera_busy:boolean,accessibility:boolean,enrolled:boolean},
- sources: Source[], jobs: Job[], events: EventRecord[],
- automations: AutomationRule[], automation_runs: AutomationRun[],
- playback: {job_id:string|null,status:string,elapsed_ms:number,duration_ms:number|null},
- diagnostics: {api_running:boolean,api_error:string|null,notification_access:object,mail:Record<string,string>,env_loaded:boolean,env_path:string|null}
-}
-```
+## Data and compatibility
 
-Settings: `{speech:{base_url,model,voice_id,speed,pitch,volume},summary:{base_url,model},server:{enabled,host,port},notifications_enabled,presence_enabled,paused,quiet,quiet_schedule_enabled,quiet_start,quiet_end,pause_during_meetings,retention_days,merge_window_seconds,idle_seconds,identity_ttl_seconds,away_poll_seconds,output_device,onboarding_completed,autostart}`. All names strings unless clearly numeric/boolean. Defaults 1.2/-1, 7 days,5/120/300/60 seconds,output_device="default". Secrets never included.
+Settings add `camera_assist_enabled:boolean=false`, `muted:boolean=false`,
+and `shortcuts:{check_and_speak:string|null,toggle_mute:string|null}`.
+New installations default `presence_enabled=true`; migration preserves an
+explicit old value. Existing voice, summary, server, notification, quiet schedule,
+retention, merge window, device, onboarding, salutation and autostart settings
+remain. Old `identity_ttl_seconds` and `away_poll_seconds` fields are retained
+for deserialization compatibility and do not drive the new presence schedule.
 
-Source: `{id,name,kind,enabled,sensitivity:'normal'|'private',summary_enabled,token_hint:string|null,config:object,created_at:number}`. Mail config `{id,host,port,username,mailbox,secret_env}`; password via save_secret or secret_env only. Notification config `{bundle_id}`. Webhook token scoped to Source; request cannot lower source sensitivity.
+Snapshot adds `history_lock:{enabled,locked}`, `refresh:{running,results}`,
+`shortcut_error`, `capabilities`, and `presence.basis`. Secrets and password
+hashes are excluded. Runtime mute is reported even if a persistence error occurred.
 
-EventRecord: `{id,source_id,source,title,body,conversation_id,priority:'normal'|'urgent',sensitivity,created_at:number,handled:boolean}`.
+Source kinds remain webhook/mail/notification, plus the internal local source.
+Wire `sensitivity` is accepted but persisted as `normal`; the UI does not
+expose public/private tiers. `summary_enabled` controls ordinary source-event
+summaries, not whether exact speech is rewritten.
 
-Job: `{id,source_id,source_name,kind:'event'|'speak',title,text,original_text,event_ids:string[],status,wait_reason:string|null,error:string|null,priority,sensitivity,created_at:number,updated_at:number,ready_at:number,expires_at:number|null,handled:boolean}`. Status pending_summary/queued/synthesizing/playing/paused/completed/skipped/expired/failed/interrupted/cancelled.
+Jobs retain their original IDs, source IDs, event IDs, text, originals, priority,
+expiry, handling and status fields. `kind=briefing` adds a derived speech job.
+`status=briefing_member` means the original is claimed by a briefing and cannot
+also enter the ordinary summary/playback queue. Completing speech never sets
+business `handled=true`.
 
-AutomationRule: `{id,name,trigger,source_id:string|null,enabled,executable,args:string[],timeout_seconds:number}`. Triggers message.received/summary.ready/speech.completed/presence.returned. AutomationRun: `{id,rule_id,rule_name,event,started_at:number,finished_at:number|null,success:boolean,output,error:string|null}`.
+## Database and scheduling
 
-## Scope and behavior
+Schema v2 is applied in a transaction after a SQLite backup including committed
+WAL data. It normalizes legacy sensitivity and maps old paused/quiet state into
+`muted` only when the new field is missing, then clears the old duplicate flags.
+Do not overwrite explicit user choices or expose password hashes.
 
-Source events merge for 5 seconds; speech text is never summarized. Sensitive audio requires new verification immediately before sound, normal uses valid5min cache. Camera failure keeps automatic jobs queued; a local explicit play can allow ONLY that current job while unlocked, confirmation for private. Locks/absence/stranger/multiple revoke identity and stop sound. Restarted playback becomes interrupted, no automatic replay. IMAP first connect cursor baseline new-only; BODY.PEEK, no Seen mutation or attachments.
+Persistent backlog metadata records a pending recovery episode. A transaction
+creates briefing jobs and `briefing_members` relations, locking original event
+jobs against further merging or playback. Each segment includes at most 50 events.
+New arrivals after the claim remain separate. `speak` is always excluded.
 
-The current source layout is documented in `docs/ARCHITECTURE.md`. Rust modules
-are grouped under `app`, `domain`, `storage`, `integrations`, and `platform`.
-Moving these modules does not change the Tauri command names or HTTP routes.
+The database checks summary input IDs and membership before accepting a result.
+Briefing summaries must cover the complete expected event-ID set. Successful
+playback atomically completes the segment and its members. Source disablement,
+expiry and member cancellation invalidate stale drafts; remaining originals are
+eligible for a replacement. Explicit skip/cancel of a briefing applies to its
+members and must not immediately recreate it.
+
+Failed briefings do not block ready exact-speech jobs. Retention preserves
+unfinished work, its originals and retry receipts. Restarted in-flight audio is
+interrupted, not assumed heard. Replaying an unfinished briefing must finish its
+original members; replaying completed history must not reopen completed work.
+
+Before sound, recheck job state, source state, system lock, mute and the audio
+generation. Late synthesis/preparation results cannot undo mute, skip or pause.
+History unlocking does not grant speech; manual job/batch grants remain bounded
+to the selected IDs and are revoked on system lock.
+
+## Refresh and integrations
+
+Mail has one worker per source and one cursor writer. A refresh epoch plus
+registered IDLE sockets wakes the existing worker; dropping a blocking task
+future is not cancellation. Complete refresh results must belong to the observed
+epoch. Refresh waits are bounded and individual errors remain visible.
+
+IMAP establishes a new-only baseline and uses EXAMINE/BODY.PEEK. Notifications use
+platform capabilities independently. API/webhook endpoints accept pushes and
+cannot fetch arbitrary upstream messages. Idempotency remains source-scoped.
+
+Windows source includes input/session events, DPAPI credentials, native camera
+capture and a notification listener. The listener additionally needs the signed
+external-location identity package, capability declaration and OS consent.
+Unpackaged operation leaves other features available. Build and device acceptance
+for these paths are pending.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
+[docs/ACCEPTANCE.md](docs/ACCEPTANCE.md). Commands listed for future validation are
+not authorization to run them during the current source-only pass.

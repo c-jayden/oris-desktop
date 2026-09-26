@@ -1,4 +1,4 @@
-// Setup checks describe current readiness; temporary identity expiry is not a reset.
+// Setup keeps camera identity optional and checks the actual voice and source connections.
 import type { Snapshot, Source } from "./api"
 export function sourceReady(snapshot: Snapshot, source: Source): boolean {
   if (!source.enabled) return false
@@ -24,23 +24,19 @@ export function sourceReady(snapshot: Snapshot, source: Source): boolean {
 export function setupSteps(snapshot: Snapshot) {
   const voice = Boolean(snapshot.onboarding?.voice_tested)
   const source = snapshot.sources.some((item) => sourceReady(snapshot, item))
-  const identity =
-    snapshot.presence.enrolled &&
-    snapshot.settings.presence_enabled &&
-    !snapshot.presence.identity_storage_error
+  const modeReady = !snapshot.settings.presence_enabled || !snapshot.settings.camera_assist_enabled ||
+    (snapshot.presence.enrolled && !snapshot.presence.identity_storage_error)
   const sample = Boolean(snapshot.onboarding?.sample_completed)
   return [
     {
-      id: "identity",
-      title: "认识坐在屏幕前的你",
-      description: identity
-        ? "已录入本人身份并开启在场检测"
-        : snapshot.presence.identity_storage_error
-          ? "身份档案暂不可读，请在设置中恢复访问"
-          : snapshot.presence.enrolled
-            ? "身份已录入，请开启在场检测"
-            : "选择摄像头，录入本人身份并开启检测",
-      completed: identity,
+      id: "mode",
+      title: "选择何时开口",
+      description: !snapshot.settings.presence_enabled
+        ? "手动播报：由你决定播放时间"
+        : snapshot.settings.camera_assist_enabled
+          ? modeReady ? "摄像头辅助：识别主人后保持在场" : "摄像头辅助需要先录入本人身份"
+          : "默认根据键鼠活动自动播报，无需摄像头",
+      completed: modeReady,
       page: "settings",
       section: "presence",
     },
@@ -50,7 +46,7 @@ export function setupSteps(snapshot: Snapshot) {
       description: voice
         ? "当前声音配置已通过连接测试"
         : snapshot.secret_origins?.minimax === "unavailable"
-          ? "已保存的密钥暂不可读，请恢复钥匙串访问"
+          ? "已保存的密钥暂不可读，请恢复凭据访问"
           : snapshot.secret_status.minimax
             ? "已填写密钥，请测试已保存的声音配置"
             : "填写 MiniMax 密钥，保存并测试连接",

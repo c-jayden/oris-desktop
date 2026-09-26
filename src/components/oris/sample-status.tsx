@@ -5,7 +5,7 @@ import { reasonLabel, statusLabel } from "@/lib/presentation"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 export function SampleStatus() {
-  const { snapshot, perform, pending, confirm } = useWorkspace()
+  const { snapshot, perform, pending } = useWorkspace()
   const id = snapshot.onboarding?.sample_job_id
   const job = snapshot.jobs.find((item) => item.id === id)
   if (!job)
@@ -14,15 +14,7 @@ export function SampleStatus() {
     ) : null
   const busy = pending.has(`sample:${job.id}`)
   const play = () => {
-    const execute = () => api.job(job.id, "play", true)
-    if (job.sensitivity === "private")
-      confirm({
-        title: "现在播放这段试听？",
-        description: "请确认周围适合外放，仅批准这一次试听；锁屏后仍会停止。",
-        label: "确认并播放",
-        onConfirm: execute,
-      })
-    else void perform(`sample:${job.id}`, execute)
+    void perform(`sample:${job.id}`, () => api.job(job.id, "play"))
   }
   const ended = ["completed", "cancelled", "skipped", "expired"].includes(
     job.status

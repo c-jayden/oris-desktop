@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, OnceLock, Weak},
+    sync::{atomic::{AtomicU64, Ordering}, Arc, OnceLock, Weak},
     time::{Duration, Instant},
 };
 use tauri::{Emitter, Manager};
@@ -38,27 +38,37 @@ extern "C" fn system_blocked() {
                 let mut rt = core.runtime.lock().await;
                 rt.presence.locked = true;
                 invalidate(&mut rt, "locked", "电脑已锁屏或休眠");
+                rt.history.lock();
+                rt.camera_observation = None;
             }
             let _ = core.requeue_active("锁屏或休眠中断，恢复后从头播报").await;
+            let _ = core.db.begin_backlog().await;
         });
     }
 }
 
 // State that lives only while the app runs. Messages themselves are saved in SQLite.
 pub struct Runtime {
+    pub history: super::history::HistoryLock,
+    pub muted: bool,
+    pub input_generation: u64,
+    pub camera_observation: Option<(Instant, bool)>,
+    pub presence_basis: String,
+    pub manual_batch: bool,
+    pub manual_batch_jobs: std::collections::HashSet<String>,
+    pub delivery_available: Option<bool>,
+    pub refresh_running: bool,
+    pub refresh_started_at: Option<Instant>,
+    pub refresh_results: HashMap<String, String>,
+    pub refresh_pending: std::collections::HashSet<String>,
+    pub shortcut_error: Option<String>,
     pub presence: Presence,
-    // All required system permission checks passed on this run.
-    pub permissions_ready: bool,
-    // Use a steady clock for expiry, so changing the system clock cannot extend identity.
-    pub identity_deadline: Option<Instant>,
-    // Include manual and private checks when deciding if another camera check is needed.
+    // Last camera observation controls the next idle recheck.
     pub identity_checked_at: Option<Instant>,
-    pub interaction_checked_at: Option<Instant>,
     pub playback: Playback,
     // A manual approval is valid for this job ID only.
     pub manual_grant: Option<String>,
-    // Save both the private job ID and the time of its fresh identity check.
-    pub private_grant: Option<(String, Instant)>,
+
     pub user_paused: bool,
     pub camera_checking: bool,
     pub camera_preview_active: bool,
@@ -73,14 +83,23 @@ pub struct Runtime {
 impl Default for Runtime {
     fn default() -> Self {
         Self {
+            history: super::history::HistoryLock::default(),
+            muted: false,
+            input_generation: 0,
+            camera_observation: None,
+            presence_basis: "unknown".into(),
+            manual_batch: false,
+            manual_batch_jobs: std::collections::HashSet::new(),
+            delivery_available: None,
+            refresh_running: false,
+            refresh_started_at: None,
+            refresh_results: HashMap::new(),
+            refresh_pending: std::collections::HashSet::new(),
+            shortcut_error: None,
             presence: Presence::default(),
-            permissions_ready: false,
-            identity_deadline: None,
             identity_checked_at: None,
-            interaction_checked_at: None,
             playback: Playback::default(),
             manual_grant: None,
-            private_grant: None,
             user_paused: false,
             camera_checking: false,
             camera_preview_active: false,
@@ -104,6 +123,13 @@ pub struct Core {
     pub env_path: Option<PathBuf>,
     pub script_slots: Arc<Semaphore>,
     pub tray_changed: Notify,
+    pub history_control: Mutex<()>,
+    pub settings_control: Mutex<()>,
+    // Serializes the latest requested mute value with the audio barrier commit.
+    pub mute_intent: std::sync::Mutex<bool>,
+    pub refresh_epoch: Arc<AtomicU64>,
+    pub refresh_changed: Notify,
+    pub mail_interrupts: Arc<std::sync::Mutex<HashMap<String, std::net::TcpStream>>>,
 }
 impl Core {
     // Open saved data, recover unfinished jobs, and create shared services.
@@ -114,20 +140,33 @@ impl Core {
         let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
         let db = Database::open(&data_dir.join("oris.sqlite"))?;
         db.recover().await?;
+        if db.unspoken_count().await? > 0 { db.begin_backlog().await?; }
         let mut settings = db.settings().await?;
         config::apply_environment(&mut settings);
         config::validate(&settings)?;
         let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
+        let mut runtime = Runtime::default();
+        runtime.muted = settings.muted;
+        runtime.history = super::history::HistoryLock::new(db.meta("history_password_hash").await?);
+        let player = speech::AudioPlayer::new()?;
+        player.set_muted(settings.muted);
+        let muted = settings.muted;
         let core = Arc::new(Self {
             db,
             settings: RwLock::new(settings),
-            runtime: Mutex::new(Runtime::default()),
-            player: speech::AudioPlayer::new()?,
+            runtime: Mutex::new(runtime),
+            player,
             app,
             resources,
             env_path,
             script_slots: Arc::new(Semaphore::new(2)),
             tray_changed: Notify::new(),
+            history_control: Mutex::new(()),
+            settings_control: Mutex::new(()),
+            mute_intent: std::sync::Mutex::new(muted),
+            refresh_epoch: Arc::new(AtomicU64::new(0)),
+            refresh_changed: Notify::new(),
+            mail_interrupts: Arc::new(std::sync::Mutex::new(HashMap::new())),
         });
         core.bootstrap_sources().await?;
         crate::integrations::codex_hook::bootstrap(&core).await?;
@@ -137,6 +176,83 @@ impl Core {
     pub fn changed(&self) {
         self.tray_changed.notify_one();
         let _ = self.app.emit("oris:changed", ());
+    }
+    pub async fn set_muted(&self, muted: bool) -> Result<(), String> {
+        self.update_settings(json!({"muted":muted})).await?;
+        Ok(())
+    }
+    async fn mute_immediately(&self) {
+        let mut rt = self.runtime.lock().await;
+        {
+            let intent = self.mute_intent.lock().unwrap_or_else(|error| error.into_inner());
+            if *intent && !rt.muted {
+                rt.muted = true;
+                rt.generation = rt.generation.wrapping_add(1);
+                rt.manual_grant = None;
+                rt.manual_batch = false;
+                rt.manual_batch_jobs.clear();
+            }
+        }
+        drop(rt);
+        self.changed();
+    }
+    fn request_mute(&self, muted: bool) {
+        let mut intent = self.mute_intent.lock().unwrap_or_else(|error| error.into_inner());
+        *intent = muted;
+        if muted { self.player.set_muted(true); }
+    }
+    pub async fn toggle_muted(&self) -> Result<(), String> {
+        let _control = self.settings_control.lock().await;
+        let muted = self.runtime.lock().await.muted;
+        self.request_mute(!muted);
+        if !muted { self.mute_immediately().await; }
+        self.update_settings_locked(json!({"muted":!muted})).await?;
+        Ok(())
+    }
+    pub async fn finish_refresh(&self, id: &str, result: String, observed_epoch: u64) {
+        let mut rt = self.runtime.lock().await;
+        if self.refresh_epoch.load(Ordering::SeqCst) != observed_epoch { return; }
+        if rt.refresh_pending.remove(id) {
+            rt.refresh_results.insert(id.into(), result);
+            rt.refresh_running = !rt.refresh_pending.is_empty();
+        }
+        drop(rt);
+        self.changed();
+    }
+    pub async fn check_and_speak(self: &Arc<Self>) -> Result<(), String> {
+        if native::snapshot()["locked"].as_bool().unwrap_or(true) {
+            return Err("请先解锁电脑".into());
+        }
+        let sources = self.db.sources().await?;
+        let notifications_enabled = self.settings.read().await.notifications_enabled;
+        let mut rt = self.runtime.lock().await;
+        if rt.refresh_running { return Ok(()); }
+        // Freeze the refresh generation under the same lock used by completions.
+        // Persist the backlog before exposing a playable manual request.
+        self.db.begin_backlog().await?;
+        self.refresh_epoch.fetch_add(1, Ordering::SeqCst);
+        rt.manual_batch = !rt.muted;
+        rt.refresh_results.clear();
+        rt.refresh_pending.clear();
+        for source in sources.iter().filter(|s| s.enabled) {
+            match source.kind.as_str() {
+                "mail" => { rt.refresh_pending.insert(source.id.clone()); }
+                "notification" if notifications_enabled => { rt.refresh_pending.insert(source.id.clone()); }
+                "notification" => { rt.refresh_results.insert(source.id.clone(), "通知采集未开启".into()); }
+                "webhook" => { rt.refresh_results.insert(source.id.clone(), "已检查接收队列，等待应用推送".into()); }
+                _ => {}
+            }
+        }
+        rt.refresh_running = !rt.refresh_pending.is_empty();
+        rt.refresh_started_at = Some(Instant::now());
+        drop(rt);
+        // Interrupt the actual IDLE socket, then let its single worker poll again.
+        if let Ok(streams) = self.mail_interrupts.lock() {
+            for stream in streams.values() { let _ = stream.shutdown(std::net::Shutdown::Both); }
+        }
+        self.refresh_changed.notify_waiters();
+        self.changed();
+        Ok(())
     }
     // Create built-in sources and apply optional source settings from .env.
     async fn bootstrap_sources(&self) -> Result<(), String> {
@@ -148,7 +264,7 @@ impl Core {
                         name: "手动播报".into(),
                         kind: "local".into(),
                         enabled: true,
-                        sensitivity: "private".into(),
+                        sensitivity: "normal".into(),
                         summary_enabled: false,
                         token_hint: None,
                         config: json!({}),
@@ -168,7 +284,7 @@ impl Core {
                     name: "外部应用（.env）".into(),
                     kind: "webhook".into(),
                     enabled: true,
-                    sensitivity: "private".into(),
+                    sensitivity: "normal".into(),
                     summary_enabled: false,
                     token_hint: None,
                     config: json!({}),
@@ -209,7 +325,7 @@ impl Core {
                         std::env::var("ORIS_IMAP_ENABLED").as_deref(),
                         Ok("true") | Ok("1")
                     ),
-                    sensitivity: "private".into(),
+                    sensitivity: "normal".into(),
                     summary_enabled: matches!(
                         std::env::var("ORIS_IMAP_SUMMARY").as_deref(),
                         Ok("true") | Ok("1")
@@ -265,35 +381,86 @@ impl Core {
             "sample_completed": self.db.meta("sample_completed").await?.as_deref() == Some("true")});
         let minimax = secrets::get_secret("minimax").ok().flatten().is_some();
         let summary = secrets::get_secret("summary").ok().flatten().is_some();
-        Ok(
-            json!({"onboarding":onboarding,"settings":settings.api_value(),"secret_status":{"minimax":minimax,"summary":summary},"secret_origins":{"minimax":secrets::get_secret_origin("minimax"),"summary":secrets::get_secret_origin("summary")},"presence":presence,"playback":playback,"diagnostics":diagnostics,"sources":sources,"jobs":self.db.jobs().await?,"events":self.db.events().await?,"automations":self.db.automations().await?,"automation_runs":self.db.runs().await?}),
-        )
+        let mut value = json!({"onboarding":onboarding,"settings":settings.api_value(),"secret_status":{"minimax":minimax,"summary":summary},"secret_origins":{"minimax":secrets::get_secret_origin("minimax"),"summary":secrets::get_secret_origin("summary")},"presence":presence,"playback":playback,"diagnostics":diagnostics,"sources":sources,"jobs":self.db.jobs().await?,"events":self.db.events().await?,"automations":self.db.automations().await?,"automation_runs":self.db.runs().await?});
+        // Check after all database reads: a lock during a read must redact that response.
+        let rt = self.runtime.lock().await;
+        value["history_lock"] = rt.history.status();
+        value["presence"]["basis"] = json!(rt.presence_basis);
+        value["settings"]["muted"] = json!(rt.muted);
+        value["refresh"] = json!({"running":rt.refresh_running,"results":rt.refresh_results});
+        value["shortcut_error"] = json!(rt.shortcut_error);
+        value["capabilities"] = native::capabilities();
+        if rt.history.locked {
+            let mut public_settings = Settings::default().api_value();
+            public_settings["muted"] = json!(rt.muted);
+            public_settings["presence_enabled"] = json!(settings.presence_enabled);
+            public_settings["camera_assist_enabled"] = json!(settings.camera_assist_enabled);
+            public_settings["speech"]["volume"] = json!(settings.speech.volume);
+            value["settings"] = public_settings;
+            for key in ["jobs", "events", "sources", "automations", "automation_runs"] {
+                value[key] = json!([]);
+            }
+            value["refresh"] = json!({"running":rt.refresh_running,"results":{}});
+            value["diagnostics"] = json!({"api_running":rt.api_running});
+            value["onboarding"] = json!({});
+        }
+        Ok(value)
     }
     // Check a settings change before saving it. Some changes also clear identity approval.
     pub async fn update_settings(&self, patch: Value) -> Result<Settings, String> {
+        if let Some(muted) = patch.get("muted").and_then(Value::as_bool) {
+            self.request_mute(muted);
+            if muted { self.mute_immediately().await; }
+        }
+        let _control = self.settings_control.lock().await;
+        self.update_settings_locked(patch).await
+    }
+    async fn update_settings_locked(&self, patch: Value) -> Result<Settings, String> {
         let mut guard = self.settings.write().await;
         let old = guard.clone();
+        let update_shortcuts = patch.get("shortcuts").is_some();
         let mut value = serde_json::to_value(&*guard).map_err(|e| e.to_string())?;
+        // Preserve an immediate mute even if an earlier persistence attempt failed.
+        value["muted"] = json!(self.runtime.lock().await.muted);
         deep_merge(&mut value, patch);
         let new: Settings = serde_json::from_value(value).map_err(|e| e.to_string())?;
         config::validate(&new)?;
+        if update_shortcuts {
+            super::shortcuts::replace(&self.app, &old.shortcuts, &new.shortcuts)?;
+        }
+        let mute_changed = self.runtime.lock().await.muted != new.muted;
+        if mute_changed && new.muted {
+            self.player.set_muted(true);
+            let mut rt = self.runtime.lock().await;
+            rt.muted = true;
+            rt.generation = rt.generation.wrapping_add(1);
+            rt.manual_batch = false;
+            rt.manual_batch_jobs.clear();
+        }
         if new.autostart != old.autostart {
             use tauri_plugin_autostart::ManagerExt;
             let launcher = self.app.autolaunch();
-            if new.autostart {
+            let result = if new.autostart {
                 launcher.enable()
             } else {
                 launcher.disable()
+            };
+            if let Err(error) = result {
+                if update_shortcuts { let _ = super::shortcuts::replace(&self.app, &new.shortcuts, &old.shortcuts); }
+                return Err(error.to_string());
             }
-            .map_err(|e| e.to_string())?;
         }
         #[cfg(target_os = "macos")]
         if new.show_in_dock != old.show_in_dock {
-            self.app
-                .set_dock_visibility(new.show_in_dock)
-                .map_err(|e| e.to_string())?;
+            if let Err(error) = self.app.set_dock_visibility(new.show_in_dock) {
+                self.restore_autostart(&old, &new);
+                if update_shortcuts { let _ = super::shortcuts::replace(&self.app, &new.shortcuts, &old.shortcuts); }
+                return Err(error.to_string());
+            }
         }
         if let Err(error) = self.db.save_settings(&new).await {
+            if update_shortcuts { let _ = super::shortcuts::replace(&self.app, &new.shortcuts, &old.shortcuts); }
+            self.restore_autostart(&old, &new);
             #[cfg(target_os = "macos")]
             if new.show_in_dock != old.show_in_dock {
                 let _ = self.app.set_dock_visibility(old.show_in_dock);
@@ -302,31 +469,54 @@ impl Core {
         }
         *guard = new.clone();
         drop(guard);
-        if (!old.paused && new.paused)
+        {
+            let mut rt = self.runtime.lock().await;
+            let intent = self.mute_intent.lock().unwrap_or_else(|error| error.into_inner());
+            // A late unmute save cannot revoke a newer immediate mute request.
+            if new.muted == *intent {
+                rt.muted = new.muted;
+                self.player.set_muted(new.muted);
+            }
+        }
+        if update_shortcuts { self.runtime.lock().await.shortcut_error = None; }
+        if (new.muted && (mute_changed || !old.muted))
+            || (!old.paused && new.paused)
             || (!old.quiet && new.quiet)
             || old.presence_enabled != new.presence_enabled
             || old.quiet_schedule_enabled != new.quiet_schedule_enabled
             || old.quiet_start != new.quiet_start
             || old.quiet_end != new.quiet_end
-            || old.identity_ttl_seconds != new.identity_ttl_seconds
+            || old.camera_assist_enabled != new.camera_assist_enabled
+            || old.idle_seconds != new.idle_seconds
             || old.camera_device_id != new.camera_device_id
             || (!old.pause_during_meetings && new.pause_during_meetings)
         {
             self.player.stop_now();
             self.requeue_active("播报规则已改变，等待条件满足").await?;
+            self.db.begin_backlog().await?;
         }
         if old.presence_enabled != new.presence_enabled
-            || old.identity_ttl_seconds != new.identity_ttl_seconds
+            || old.camera_assist_enabled != new.camera_assist_enabled
+            || old.idle_seconds != new.idle_seconds
             || old.camera_device_id != new.camera_device_id
         {
             let mut rt = self.runtime.lock().await;
             invalidate(&mut rt, "unknown", "在场检测设置已更改");
+            rt.camera_observation = None;
         }
         if old.camera_device_id != new.camera_device_id {
             crate::platform::camera::stop_preview(None)?;
+            crate::platform::camera::reset_default_binding()?;
         }
         self.changed();
         Ok(new)
+    }
+    fn restore_autostart(&self, old: &Settings, new: &Settings) {
+        if old.autostart != new.autostart {
+            use tauri_plugin_autostart::ManagerExt;
+            let launcher = self.app.autolaunch();
+            let _ = if old.autostart { launcher.enable() } else { launcher.disable() };
+        }
     }
     pub async fn create_source(&self, name: String, kind: String) -> Result<Value, String> {
         if !matches!(kind.as_str(), "mail" | "webhook" | "notification") || name.trim().is_empty() {
@@ -353,7 +543,7 @@ impl Core {
             name,
             kind,
             enabled: false,
-            sensitivity: "private".into(),
+            sensitivity: "normal".into(),
             summary_enabled: false,
             token_hint: token.as_ref().map(|v| v[v.len() - 4..].to_string()),
             config,
@@ -369,9 +559,10 @@ impl Core {
         if s.id == "local-ui" || !s.config.is_object() {
             return Err("此来源不可编辑或配置格式无效".into());
         }
-        if s.name.trim().is_empty() || !matches!(s.sensitivity.as_str(), "normal" | "private") {
-            return Err("来源名称或隐私级别无效".into());
+        if s.name.trim().is_empty() {
+            return Err("请填写来源名称".into());
         }
+        s.sensitivity = "normal".into();
         s.kind = old.kind;
         s.created_at = old.created_at;
         s.token_hint = old.token_hint;
@@ -433,9 +624,7 @@ impl Core {
         // lock. A late prepared buffer cannot start between save and revocation.
         let mut rt = self.runtime.lock().await;
         self.db.save_source(&s, None).await?;
-        if (old.enabled && !s.enabled)
-            || (old.sensitivity != "private" && s.sensitivity == "private")
-        {
+        if old.enabled && !s.enabled {
             self.revoke_source_locked(&mut rt, &s.id).await?;
         }
         drop(rt);
@@ -467,20 +656,16 @@ impl Core {
                 .is_ok_and(|j| j.source_id == source_id)
             {
                 rt.manual_grant = None;
-                rt.private_grant = None;
             }
         }
         if let Some(id) = rt.playback.job_id.clone() {
-            if self
-                .db
-                .job(&id)
-                .await
-                .is_ok_and(|j| j.source_id == source_id)
-            {
+            let active = self.db.job(&id).await?;
+            let revoked = active.source_id == source_id || (active.kind == "briefing" && !self.db.validate_briefing(&id).await?);
+            if revoked {
                 self.player.stop_now();
+                rt.generation = rt.generation.wrapping_add(1);
                 rt.playback = Playback::default();
                 rt.manual_grant = None;
-                rt.private_grant = None;
                 rt.user_paused = false;
                 self.db
                     .edit_job(&id, |j| {
@@ -504,9 +689,6 @@ impl Core {
         kind: &str,
         key: Option<String>,
     ) -> Result<Job, String> {
-        if !self.runtime.lock().await.permissions_ready {
-            return Err("请先完成首次权限授权".into());
-        }
         if !source.enabled {
             return Err("来源已停用".into());
         }
@@ -538,103 +720,94 @@ impl Core {
         )
         .await
     }
-    // Foreground/menu events share this path. One click can emit several OS events.
+    // Wake the sampler; focus events themselves are not proof of physical input.
     pub fn request_interaction_verification(self: &Arc<Self>) {
-        let core = self.clone();
-        tauri::async_runtime::spawn(async move {
-            let settings = core.settings.read().await.clone();
-            let mut rt = core.runtime.lock().await;
-            let now = Instant::now();
-            if !interaction_check_due(&settings, &rt, now) {
-                return;
-            }
-            rt.interaction_checked_at = Some(now);
-            drop(rt);
-            let _ = core.verify("verify").await;
-        });
+        self.refresh_changed.notify_waiters();
     }
-    // Run camera work off the async thread, then update the short-lived identity approval.
+    // A fresh camera observation supplements idle input; it is not a speech grant.
     pub async fn verify(self: &Arc<Self>, action: &str) -> Result<Value, String> {
-        // Remember this state version. A later lock or settings change makes the result too old to use.
-        let generation = {
+        if matches!(action, "enroll" | "enroll_add") {
+            self.require_history_unlocked().await?;
+        }
+        let started = Instant::now();
+        let before = native::snapshot();
+        if before["locked"].as_bool().unwrap_or(true) { return Err("请先解锁电脑".into()); }
+        let initial_idle = before["idle_seconds"].as_f64().unwrap_or(f64::INFINITY);
+        let (generation, input_generation) = {
             let mut rt = self.runtime.lock().await;
-            if !rt.permissions_ready {
-                return Err("请先完成首次权限授权".into());
-            }
-            if rt.camera_checking {
-                return Err("摄像头正在核验，请稍后".into());
-            }
+            if rt.presence.locked { return Err("请先解锁电脑".into()); }
+            if rt.camera_checking { return Err("摄像头正在核验，请稍后".into()); }
             rt.camera_checking = true;
-            rt.presence.reason = "正在核验本人身份".into();
-            rt.generation
+            (rt.generation, rt.input_generation)
         };
         self.changed();
-        let device_id = self.settings.read().await.camera_device_id.clone();
+        let settings = self.settings.read().await.clone();
         let resources = self.resources.clone();
+        let device_id = settings.camera_device_id.clone();
         let action = action.to_string();
-        let started = Instant::now();
         let result = tokio::task::spawn_blocking(move || {
             native::verify_identity(&action, &resources, &device_id)
-        })
-        .await
-        .map_err(|e| e.to_string())
-        .and_then(|r| r);
-        let ttl = self.settings.read().await.identity_ttl_seconds;
+        }).await.map_err(|e| e.to_string()).and_then(|r| r);
+        // The sampler may not have observed input in the last second yet.
+        let after = native::snapshot();
+        let input_during_check = input_clock_advanced(initial_idle, after["idle_seconds"].as_f64(), started.elapsed());
         let mut rt = self.runtime.lock().await;
         rt.camera_checking = false;
-        rt.identity_checked_at = Some(Instant::now());
         rt.presence.last_verification_ms = Some(started.elapsed().as_millis() as u64);
-        let away_since = rt.away_since;
+        let applied = generation == rt.generation && input_generation == rt.input_generation
+            && !rt.presence.locked && !after["locked"].as_bool().unwrap_or(true) && !input_during_check;
+        let owner = result.as_ref().is_ok_and(|face| matches!(face.outcome.as_str(), "owner" | "enrolled" | "updated"));
+        if let Ok(face) = &result {
+            rt.presence.enrolled = face.enrolled;
+            rt.presence.identity_samples = face.profile_count;
+            rt.presence.last_verification_ms = Some(face.elapsed_ms);
+        }
         let mut returned = false;
-        match &result {
-            Ok(face) => {
-                rt.presence.last_verification_ms = Some(face.elapsed_ms);
-                rt.presence.enrolled = face.enrolled;
-                rt.presence.identity_samples = face.profile_count;
-                if generation != rt.generation || rt.presence.locked {
-                    rt.presence.reason = "系统状态已改变，请重新核验".into();
-                } else if matches!(face.outcome.as_str(), "owner" | "enrolled" | "updated") {
+        let mut became_away = false;
+        let away_since = rt.away_since;
+        if applied {
+            rt.identity_checked_at = Some(Instant::now());
+            rt.camera_observation = Some((Instant::now(), owner));
+            rt.presence.identity_valid = owner;
+            rt.presence.identity_expires_at = None;
+            if owner { rt.presence.last_verified_at = Some(now_ms()); }
+            if rt.presence.idle_seconds >= settings.idle_seconds as f64 {
+                if owner {
+                    returned = rt.presence.state != "present";
                     rt.presence.state = "present".into();
-                    rt.presence.identity_valid = true;
-                    rt.presence.last_verified_at = Some(now_ms());
-                    rt.presence.identity_expires_at = Some(now_ms() + ttl as i64 * 1000);
-                    rt.identity_deadline = Some(Instant::now() + Duration::from_secs(ttl));
-                    rt.presence.reason = face.detail.clone();
-                    returned = away_since.is_some();
+                    rt.presence_basis = "camera".into();
+                    rt.presence.reason = "摄像头确认你仍在电脑前".into();
                     rt.away_since = None;
                 } else {
-                    let state = if face.outcome == "absent" {
-                        "away"
-                    } else {
-                        "unknown"
-                    };
-                    invalidate(&mut rt, state, &face.detail);
+                    became_away = rt.presence.state != "away";
+                    let reason = result.as_ref().map(|f| f.detail.as_str()).unwrap_or("摄像头暂不可用，等待键鼠活动");
+                    invalidate(&mut rt, "away", reason);
+                    rt.history.lock();
                 }
             }
-            Err(e) => invalidate(&mut rt, "unknown", e),
         }
-        let must_stop = !rt.presence.identity_valid && rt.playback.job_id.is_some();
         drop(rt);
-        if must_stop {
+        if became_away {
             self.player.stop_now();
-            self.requeue_active("在场或身份改变，等待重新核验").await?;
+            self.requeue_active("等待你回来后继续播报").await?;
+            self.db.begin_backlog().await?;
         }
         self.changed();
         if returned {
-            self.fire(
-                "presence.returned",
-                None,
-                json!({"at":now_ms(),"away_since":away_since}),
-            );
+            self.fire("presence.returned", None, json!({"at":now_ms(),"away_since":away_since}));
         }
-        result.map(|v| serde_json::to_value(v).unwrap_or(Value::Null))
+        result.map(|face| {
+            let mut value = serde_json::to_value(face).unwrap_or(Value::Null);
+            value["applied"] = json!(applied);
+            value
+        })
     }
     // Handle user actions such as play, skip, retry, and mark as handled.
     pub async fn job_action(
         self: &Arc<Self>,
         id: String,
         action: String,
-        confirm_private: bool,
+        _confirm_private: bool,
     ) -> Result<(), String> {
         let j = self.db.job(&id).await?;
         match action.as_str() {
@@ -663,6 +836,22 @@ impl Core {
             "pause" => {
                 self.player_action("pause").await?;
             }
+            "play_original" => {
+                if j.kind != "event" { return Err("请从原消息中选择播放原文".into()); }
+                if native::snapshot()["locked"].as_bool().unwrap_or(true) { return Err("请先解锁电脑".into()); }
+                let rt = self.runtime.lock().await;
+                if rt.playback.job_id.is_some() { return Err("请先结束当前播放".into()); }
+                drop(rt);
+                // An explicit raw read is a separate utterance; it never consumes a briefing.
+                let source = self.db.source("local-ui").await?;
+                let raw = self.ingest(source, Incoming {
+                    text: j.original_text.clone(), title: format!("原文 · {}", j.title),
+                    ..Default::default()
+                }, "speak", None).await?;
+                let mut rt = self.runtime.lock().await;
+                rt.manual_grant = Some(raw.id);
+                rt.user_paused = false;
+            }
             "play" | "replay" => {
                 let locked = native::snapshot()
                     .get("locked")
@@ -671,13 +860,14 @@ impl Core {
                 if locked {
                     return Err("请先解锁电脑".into());
                 }
-                if j.sensitivity == "private" && !confirm_private {
-                    return Err("PRIVATE_CONFIRMATION_REQUIRED".into());
-                }
                 if j.handled && action == "play" {
                     return Err("事项已处理，请使用重播".into());
                 }
-                if action == "replay" {
+                // Resume unfinished work on its original ID so completion also consumes
+                // briefing membership. Historical replays are separate utterances.
+                let resume_original = !j.terminal() && (j.kind == "briefing" || j.text.is_empty());
+                if action == "replay" && !resume_original {
+                    if j.text.trim().is_empty() { return Err("摘要尚未生成，请重试摘要或明确选择播放原文".into()); }
                     let rt = self.runtime.lock().await;
                     if rt.playback.job_id.is_some() {
                         return Err("请先结束当前播放再重播".into());
@@ -688,11 +878,7 @@ impl Core {
                         .ingest(
                             source,
                             Incoming {
-                                text: if j.text.is_empty() {
-                                    j.original_text.clone()
-                                } else {
-                                    j.text.clone()
-                                },
+                                text: j.text.clone(),
                                 title: replay_title(&j.title),
                                 ..Default::default()
                             },
@@ -723,16 +909,13 @@ impl Core {
                 {
                     return Err("已有内容正在播放，请先暂停或结束".into());
                 }
-                let confirmation = confirm_private;
+
                 self.db
                     .edit_job(&id, move |j| {
-                        if j.sensitivity == "private" && !confirmation {
-                            return Err("PRIVATE_CONFIRMATION_REQUIRED".into());
-                        }
                         if j.handled {
                             return Err("事项已处理，请使用重播".into());
                         }
-                        j.status = if j.text.is_empty() && j.kind == "event" {
+                        j.status = if j.text.is_empty() && matches!(j.kind.as_str(), "event" | "briefing") {
                             "pending_summary"
                         } else {
                             "queued"
@@ -753,7 +936,7 @@ impl Core {
             "retry" => {
                 self.db
                     .edit_job(&id, |j| {
-                        j.status = if j.text.is_empty() && j.kind == "event" {
+                        j.status = if j.text.is_empty() && matches!(j.kind.as_str(), "event" | "briefing") {
                             "pending_summary"
                         } else {
                             "queued"
@@ -768,6 +951,14 @@ impl Core {
             }
             _ => return Err("未知任务操作".into()),
         }
+        // Cancelling an original can invalidate the aggregate currently speaking.
+        let active_id = self.runtime.lock().await.playback.job_id.clone();
+        if let Some(active_id) = active_id {
+            let active = self.db.job(&active_id).await?;
+            if active.kind == "briefing" && !self.db.validate_briefing(&active_id).await? {
+                self.stop_if_active(&active_id).await?;
+            }
+        }
         self.changed();
         Ok(())
     }
@@ -775,9 +966,9 @@ impl Core {
         let mut rt = self.runtime.lock().await;
         if rt.playback.job_id.as_deref() == Some(id) {
             self.player.stop()?;
+            rt.generation = rt.generation.wrapping_add(1);
             rt.playback = Playback::default();
             rt.manual_grant = None;
-            rt.private_grant = None;
             rt.user_paused = false;
         }
         Ok(())
@@ -787,10 +978,10 @@ impl Core {
         self.player.stop_now();
         let mut rt = self.runtime.lock().await;
         let id = rt.playback.job_id.clone();
+        rt.generation = rt.generation.wrapping_add(1);
         rt.playback = Playback::default();
-        rt.private_grant = None;
-        rt.manual_grant = None;
-        rt.user_paused = false;
+        // Pausing while synthesis is in flight must survive the late result.
+        if !rt.user_paused { rt.manual_grant = None; }
         drop(rt);
         if let Some(id) = id {
             let reason = reason.to_string();
@@ -823,9 +1014,9 @@ impl Core {
             }
             "stop" | "skip" => {
                 self.player.stop()?;
+                rt.generation = rt.generation.wrapping_add(1);
                 rt.playback = Playback::default();
                 rt.manual_grant = None;
-                rt.private_grant = None;
                 rt.user_paused = false;
             }
             _ => return Err("未知播放操作".into()),
@@ -873,9 +1064,6 @@ impl Core {
                 Err(_) => return,
             };
             for rule in rules {
-                if !core.runtime.lock().await.permissions_ready {
-                    return;
-                }
                 if !rule.enabled
                     || rule.trigger != event
                     || rule
@@ -966,6 +1154,16 @@ impl Core {
         }
     }
 }
+// A new input resets the native idle timer. Compare snapshots so a fast camera
+// result cannot beat the once-per-second presence sampler.
+pub(crate) fn input_clock_advanced(initial_idle: f64, final_idle: Option<f64>, elapsed: Duration) -> bool {
+    match final_idle {
+        Some(idle) if initial_idle.is_finite() && initial_idle >= 0.0 && idle.is_finite() && idle >= 0.0 => {
+            idle + 0.1 < initial_idle + elapsed.as_secs_f64()
+        }
+        _ => true,
+    }
+}
 // Clear all old playback approvals when identity or system state changes.
 pub fn invalidate(rt: &mut Runtime, state: &str, reason: &str) {
     rt.generation = rt.generation.wrapping_add(1);
@@ -976,60 +1174,31 @@ pub fn invalidate(rt: &mut Runtime, state: &str, reason: &str) {
     rt.presence.identity_valid = false;
     rt.presence.identity_expires_at = None;
     rt.presence.reason = reason.into();
-    rt.identity_deadline = None;
-    rt.private_grant = None;
     rt.manual_grant = None;
+    rt.manual_batch = false;
+    rt.manual_batch_jobs.clear();
 }
-// Return a waiting reason when speech is blocked. None means the checks passed.
-pub fn gate(settings: &Settings, rt: &Runtime, j: &Job, require_private: bool) -> Option<String> {
-    if !rt.permissions_ready {
-        return Some("必要权限未完成，等待授权".into());
-    }
-    if rt.presence.locked {
-        return Some("电脑已锁屏".into());
-    }
-    if rt.user_paused {
-        return Some("手动暂停".into());
-    }
-    if rt.manual_grant.as_deref() == Some(&j.id) {
-        return None;
-    }
-    if settings.paused {
-        return Some("自动播报已暂停".into());
-    }
-    if config::quiet_now(settings) {
-        return Some("勿扰中".into());
-    }
-    if settings.pause_during_meetings && rt.presence.camera_busy {
-        return Some("摄像头被其他应用使用".into());
-    }
+// Automatic delivery does not depend on history protection or camera identity caches.
+pub fn automatic_block_reason(settings: &Settings, rt: &Runtime) -> Option<String> {
+    if rt.presence.locked { return Some("电脑已锁屏或休眠".into()); }
+    if rt.muted || settings.muted || settings.paused || settings.quiet { return Some("已静音，消息继续积累".into()); }
+    if rt.user_paused { return Some("手动暂停".into()); }
+    if !settings.presence_enabled { return Some("自动播报未开启，可手动播放".into()); }
+    if config::quiet_now(settings) { return Some("勿扰时段，消息继续积累".into()); }
     if settings.pause_during_meetings && rt.presence.microphone_busy {
         return Some("麦克风正在使用，会议保护中".into());
     }
-    if settings.pause_during_meetings && rt.presence.microphone_status == "unknown" {
-        return Some("无法确认麦克风使用状态，可手动播放或关闭会议保护".into());
-    }
-    if !settings.presence_enabled {
-        return Some("尚未开启在场检测，可手动播放".into());
-    }
-    if rt.presence.state != "present" {
-        return Some(rt.presence.reason.clone());
-    }
-    if !rt.identity_deadline.is_some_and(|d| Instant::now() < d) {
-        return Some("身份已过期，等待核验".into());
-    }
-    if require_private
-        && j.sensitivity == "private"
-        && !rt
-            .private_grant
-            .as_ref()
-            .is_some_and(|(id, at)| id == &j.id && at.elapsed() < Duration::from_secs(10))
-    {
-        return Some("私密内容等待即时核验".into());
-    }
+    if rt.presence.state != "present" { return Some(rt.presence.reason.clone()); }
     None
 }
-
+pub fn gate(settings: &Settings, rt: &Runtime, job: &Job, _legacy_private: bool) -> Option<String> {
+    if rt.presence.locked { return Some("电脑已锁屏或休眠".into()); }
+    if rt.muted || settings.muted || settings.paused || settings.quiet { return Some("已静音，消息继续积累".into()); }
+    if rt.user_paused { return Some("手动暂停".into()); }
+    if rt.manual_grant.as_deref() == Some(&job.id) { return None; }
+    if rt.manual_batch_jobs.contains(&job.id) { return None; }
+    automatic_block_reason(settings, rt)
+}
 // Store hashes only. A changed credential or connection setting needs a new test.
 fn voice_test_signature(settings: &Settings) -> String {
     let secret = secrets::get_secret("minimax")
@@ -1058,18 +1227,3 @@ fn mail_test_signature(source: &Source) -> String {
     ))
 }
 
-// A foreground action skips the absent-user polling interval, but never permissions or locks.
-pub fn interaction_check_due(settings: &Settings, rt: &Runtime, now: Instant) -> bool {
-    settings.presence_enabled
-        && rt.permissions_ready
-        && rt.presence.enrolled
-        && !rt.presence.locked
-        && rt.presence.camera_permission == "authorized"
-        && rt.presence.identity_storage_error.is_none()
-        && !rt.camera_checking
-        && !rt.camera_preview_active
-        && !(rt.presence.state == "present" && rt.identity_deadline.is_some_and(|at| at > now))
-        && rt
-            .interaction_checked_at
-            .is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(3))
-}

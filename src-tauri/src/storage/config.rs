@@ -11,8 +11,13 @@ pub fn load_environment() -> Option<PathBuf> {
     if let Ok(path) = std::env::current_dir() {
         candidates.push(path.join(".env"));
     }
+    #[cfg(target_os = "macos")]
     if let Ok(home) = std::env::var("HOME") {
         candidates.push(Path::new(&home).join("Library/Application Support/com.jaydenh.oris/.env"));
+    }
+    #[cfg(target_os = "windows")]
+    if let Ok(app_data) = std::env::var("APPDATA") {
+        candidates.push(Path::new(&app_data).join("com.jaydenh.oris/.env"));
     }
     #[cfg(debug_assertions)]
     candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.env"));
@@ -84,10 +89,13 @@ pub fn validate(s: &Settings) -> Result<(), String> {
     if !(1..=365).contains(&s.retention_days)
         || s.merge_window_seconds > 60
         || !(15..=3600).contains(&s.idle_seconds)
-        || !(30..=300).contains(&s.identity_ttl_seconds)
-        || !(15..=600).contains(&s.away_poll_seconds)
     {
         return Err("保留天数或检测时间超出允许范围".into());
+    }
+    if s.shortcuts.check_and_speak.is_some()
+        && s.shortcuts.check_and_speak == s.shortcuts.toggle_mute
+    {
+        return Err("两个全局热键不能使用同一个组合键".into());
     }
     if s.camera_device_id.is_empty()
         || s.camera_device_id.len() > 512

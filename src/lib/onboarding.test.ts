@@ -80,7 +80,7 @@ describe("setup readiness", () => {
   })
 })
 
-it("puts identity first without changing the meaning of completed steps", () => {
+it("starts with speaking mode without requiring camera identity", () => {
   const steps = setupSteps({
     ...base,
     settings: { ...base.settings, presence_enabled: true },
@@ -92,7 +92,7 @@ it("puts identity first without changing the meaning of completed steps", () => 
     },
   })
   expect(steps.map((step) => step.id)).toEqual([
-    "identity",
+    "mode",
     "voice",
     "sources",
     "sample",

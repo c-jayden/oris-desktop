@@ -2,7 +2,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 
-export type SourceKind = "webhook" | "mail" | "notification"
+export type SourceKind = "webhook" | "mail" | "notification" | "sms"
 export type JobAction =
   | "play"
   | "play_original"
@@ -250,6 +250,7 @@ export interface Snapshot {
     api_addresses?: {interface:string;address:string;url:string;private:boolean}[]
     api_running: boolean
     api_error: string | null
+    sms?: Record<string, unknown>
     notification_access: Record<string, unknown>
     mail: Record<string, string>
     env_loaded: boolean
@@ -398,6 +399,7 @@ export const api = {
   rotateToken: (id: string) =>
     command<{ token: string }>("rotate_source_token", { id }),
   deleteSource: (id: string) => command<void>("delete_source", { id }),
+  recheckSms: () => command<void>("recheck_sms"),
   notificationApps: () => command<NotificationApp[]>("get_notification_apps"),
   sample: (text: string) => command<Job>("submit_sample", { text }),
   speak: (text: string) => command<Job>("submit_speech", { text }),

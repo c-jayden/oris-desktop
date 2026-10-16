@@ -8,6 +8,7 @@ export function sourceReady(snapshot: Snapshot, source: Source): boolean {
       snapshot.diagnostics.notification_access.available === true &&
       Boolean(source.config.bundle_id)
     )
+  if (source.kind === "sms") return snapshot.diagnostics.sms?.status === "watching"
   if (source.kind === "mail")
     return Boolean(
       source.config.password_configured &&
@@ -59,7 +60,7 @@ export function setupSteps(snapshot: Snapshot) {
       title: "接收你关心的消息",
       description: source
         ? "已有可用来源；可继续添加其他应用或邮箱"
-        : "系统通知、邮箱、外部请求，任选一种完成接入",
+        : "系统通知、邮箱、短信或外部请求，任选一种完成接入",
       completed: source,
       page: "connections",
       section: "choose",

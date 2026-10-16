@@ -6,6 +6,7 @@ import {
   Copy,
   KeyRound,
   Mail,
+  MessageSquareText,
   Plus,
   Radio,
   Settings2,
@@ -20,6 +21,7 @@ import { sourceReady } from "@/lib/onboarding"
 import { revealInvalidField } from "@/lib/editor-tabs"
 import { Sheet, SheetTrigger, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet"
 import { notificationAccessMessage } from "@/lib/notification-access"
+import { SmsSettings } from "@/components/oris/sms-settings"
 import { MailReview, type ReviewDraft } from "@/components/oris/mail-review"
 import { AppPicker } from "@/components/oris/app-picker"
 import { Button } from "@/components/ui/button"
@@ -55,8 +57,9 @@ const kindLabels: Record<SourceKind, string> = {
   webhook: "外部请求",
   mail: "邮箱",
   notification: "系统通知",
+  sms: "短信",
 }
-const kindIcons = { webhook: Webhook, mail: Mail, notification: Bell }
+const kindIcons = { webhook: Webhook, mail: Mail, notification: Bell, sms: MessageSquareText }
 const configString = (source: Source | null, key: string, fallback = "") => {
   const value = source?.config[key]
   return typeof value === "string" ? value : fallback
@@ -421,7 +424,7 @@ export function ConnectionsPage({
   const { snapshot, perform, pending, confirm, saveSettings } = useWorkspace()
   const [tab, setTab] = useState<SourceKind>(() => {
     const isSourceTab = (value: string | null): value is SourceKind =>
-      value !== null && ["notification", "mail", "webhook"].includes(value)
+      value !== null && ["notification", "mail", "webhook", "sms"].includes(value)
     if (initialSection === "mail-review") return "mail"
     if (isSourceTab(initialSection)) return initialSection
     try {
@@ -611,6 +614,7 @@ export function ConnectionsPage({
           <TabsList aria-label="消息来源类型">
             <TabsTrigger value="notification">系统通知</TabsTrigger>
             <TabsTrigger value="mail">邮箱</TabsTrigger>
+            <TabsTrigger value="sms">短信</TabsTrigger>
             <TabsTrigger value="webhook">外部请求</TabsTrigger>
           </TabsList>
           <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
@@ -662,14 +666,14 @@ export function ConnectionsPage({
 </div>
             </SheetContent>
           </Sheet>}
-          <Button
+          {tab !== "sms" && <Button
             variant="outline"
             size="sm"
             onClick={() => setEditor({ source: null, kind: tab })}
           >
             <Plus data-icon="inline-start" />
             添加
-          </Button>
+          </Button>}
           </div>
         </div>
         <TabsContent value={tab}>
@@ -677,6 +681,8 @@ export function ConnectionsPage({
           <p className="source-description">
             {tab === "webhook"
               ? "接收脚本、应用和 AI 发来的消息。"
+              : tab === "sms"
+                ? "接收新的服务短信和验证码，不导入聊天历史。"
               : tab === "mail"
                 ? "连接邮箱，只接收后续新邮件。"
                 : "选择应用，接收它们发出的系统通知；未发出通知的应用消息不在监听范围内。"}
@@ -744,7 +750,7 @@ export function ConnectionsPage({
               )}
             </>
           )}
-          {sourceRows}
+          {tab === "sms" ? <SmsSettings /> : sourceRows}
           {tab === "mail" && (
             <p className="form-hint mt-5">
               如果同一邮箱也开启了系统通知，可能收到两份提醒。建议只启用一种来源；无法准确关联时，ORIS

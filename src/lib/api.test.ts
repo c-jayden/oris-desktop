@@ -61,3 +61,9 @@ it("queries available voices without passing credentials or draft URLs from the 
  expect(await api.voices()).toEqual([])
  expect(tauri.invoke).toHaveBeenCalledWith("get_available_voices",undefined)
 })
+
+it("saves SMS topics as a partial update without sending stale source configuration",async()=>{
+ tauri.isTauri.mockReturnValue(true);tauri.invoke.mockResolvedValue({})
+ await api.saveSmsTopics("sms",["活动推广"])
+ expect(tauri.invoke).toHaveBeenCalledWith("save_sms_topics",{source_id:"sms",topics:["活动推广"]})
+})

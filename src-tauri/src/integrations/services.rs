@@ -442,16 +442,17 @@ mod mail_fallback_tests {
     }
 }
 
-pub async fn analyze_sms(config:&SummarySettings,message:&crate::platform::sms::Message)->Result<crate::domain::mail_review::Analysis,MailAnalysisError>{
+pub async fn analyze_sms(config:&SummarySettings,message:&crate::platform::sms::Message,topics:&[String])->Result<Option<crate::domain::mail_review::Analysis>,MailAnalysisError>{
     use MailAnalysisError as E;
     if config.model.trim().is_empty(){return Err(E::service("请先配置分类AI模型"));}
     let secret=get_secret("summary").map_err(E::service)?.ok_or_else(||E::service("请先配置分类AI密钥"))?;
-    let instructions=format!("{} {} {}",crate::domain::sms_policy::PROMPT,crate::domain::mail_policy::CLASSIFICATION,crate::domain::spoken::COMMON);
-    let input=json!({"sender_unverified":message.sender,"service":message.service,"received_at":message.received_at,"body":message.body}).to_string();
+    let instructions=format!("{} {} {} {}",crate::domain::sms_policy::PROMPT,crate::domain::mail_policy::CLASSIFICATION,crate::domain::spoken::COMMON,crate::domain::sms_policy::EXCLUSION_PROMPT);
+    let input=json!({"ignored_topics":topics,"sender_unverified":message.sender,"service":message.service,"received_at":message.received_at,"body":message.body}).to_string();
     let response=request_json(endpoint(&config.base_url,"chat/completions").map_err(E::service)?,&secret,json!({"model":config.model,"stream":false,"messages":[{"role":"system","content":instructions},{"role":"user","content":input}]}),MAX_SUMMARY_RESPONSE_BYTES).await.map_err(E::service)?;
     let choice=response.pointer("/choices/0").ok_or_else(||E::service("AI服务未返回结果"))?;
     if matches!(choice["finish_reason"].as_str(),Some("length"|"content_filter"|"tool_calls")){return Err(E::content("短信分类响应不完整"));}
     let content=choice.pointer("/message/content").and_then(Value::as_str).ok_or_else(||E::content("短信分类没有文本"))?;
+    if crate::domain::sms_policy::semantic_excluded(content,message,topics).map_err(E::content)? { return Ok(None); }
     let mut result=crate::domain::sms_policy::parse(content,message).map_err(E::content)?;
-    result.summary=crate::domain::spoken::clean_summary(&result.summary);Ok(result)
+    result.summary=crate::domain::spoken::clean_summary(&result.summary);Ok(Some(result))
 }

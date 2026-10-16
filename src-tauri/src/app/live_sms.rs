@@ -6,15 +6,15 @@ use crate::{domain::{model::{Source,Settings,Incoming,now_ms},sms_policy::{self,
 
 pub enum Prepared { Duplicate, Excluded, Skipped, Failed, Classified(crate::domain::mail_review::Analysis) }
 pub async fn prepare<F,Fut>(db:&crate::storage::db::Database,source:&Source,message:&sms::Message,analyze:F)->Result<Prepared,String>
-where F:FnOnce()->Fut,Fut:std::future::Future<Output=Result<crate::domain::mail_review::Analysis,String>> {
+where F:FnOnce()->Fut,Fut:std::future::Future<Output=Result<Option<crate::domain::mail_review::Analysis>,String>> {
     if !source.enabled{return Ok(Prepared::Skipped);}
     if !db.sms_claim(&message.guid).await?{return Ok(Prepared::Duplicate);}
     if sms_policy::excluded(source,message){db.sms_finish(&message.guid,"excluded").await?;return Ok(Prepared::Excluded);}
     if !sms_policy::service_candidate(message){db.sms_finish(&message.guid,"private_or_other").await?;return Ok(Prepared::Skipped);}
-    match analyze().await {Ok(analysis)=>Ok(Prepared::Classified(analysis)),Err(_)=>{db.sms_finish(&message.guid,"classification_failed").await?;Ok(Prepared::Failed)}}
+    match analyze().await {Ok(Some(analysis))=>Ok(Prepared::Classified(analysis)),Ok(None)=>{db.sms_finish(&message.guid,"excluded").await?;Ok(Prepared::Excluded)},Err(_)=>{db.sms_finish(&message.guid,"classification_failed").await?;Ok(Prepared::Failed)}}
 }
 pub fn policy_still_allows(current:&Source,initial:&Source,message:&sms::Message)->bool {
-    current.enabled&&epoch(current)==epoch(initial)&&!sms_policy::excluded(current,message)
+    current.enabled&&current.config==initial.config&&epoch(current)==epoch(initial)&&!sms_policy::excluded(current,message)
 }
 pub fn code_allowed(_settings:&Settings,rt:&Runtime)->bool { !rt.presence.locked }
 fn epoch(source:&Source)->&str{source.config["sms_epoch"].as_str().unwrap_or("initial")}
@@ -56,8 +56,9 @@ async fn tick(core:&Arc<Core>,source:&Source)->Result<(),String>{
     for message in batch.messages {
         let current=core.db.source(&source.id).await?;
         if !current.enabled||current.config!=source.config {native::set_sms_codes_allowed(false);return Ok(());}
+        let topics=sms_policy::ignored_topics(&current);
         let analysis=match prepare(&core.db,&current,&message,||async {
-            tokio::time::timeout(Duration::from_secs(20),services::analyze_sms(&settings.summary,&message)).await.map_err(|_|"timeout".to_string())?.map_err(|_|"classification failed".to_string())
+            tokio::time::timeout(Duration::from_secs(20),services::analyze_sms(&settings.summary,&message,&topics)).await.map_err(|_|"timeout".to_string())?.map_err(|_|"classification failed".to_string())
         }).await? {
             Prepared::Duplicate=>continue,
             Prepared::Excluded=>{counts.excluded+=1;continue;},
@@ -113,7 +114,7 @@ async fn tick(core:&Arc<Core>,source:&Source)->Result<(),String>{
         conn.execute("INSERT INTO message VALUES('synthetic-sms','【测试服务】验证码 482916，5分钟内有效。',1,'SMS',?1,0)",[(now+1000-978_307_200_000)*1_000_000]).unwrap();
         let batch=sms::read_batch(&path,Some(initial.watermark),now+2000).unwrap();let message=&batch.messages[0];
         let db=Database::open(&root.path().join("oris.db")).unwrap();let source=source();let calls=AtomicUsize::new(0);
-        let analysis=match prepare(&db,&source,message,||async{calls.fetch_add(1,Ordering::SeqCst);sms_policy::parse(&code_json(),message)}).await.unwrap(){Prepared::Classified(a)=>a,_=>panic!("expected classification")};
+        let analysis=match prepare(&db,&source,message,||async{calls.fetch_add(1,Ordering::SeqCst);sms_policy::parse(&code_json(),message).map(Some)}).await.unwrap(){Prepared::Classified(a)=>a,_=>panic!("expected classification")};
         let code=match sms_policy::decide(message,&analysis,now+2000){Decision::Code(code)=>code,_=>panic!("expected code")};
         db.sms_finish(&message.guid,"code").await.unwrap();
         assert!(matches!(prepare(&db,&source,message,||async{calls.fetch_add(1,Ordering::SeqCst);Err("should not run".into())}).await.unwrap(),Prepared::Duplicate));assert_eq!(calls.load(Ordering::SeqCst),1);
@@ -128,7 +129,7 @@ async fn tick(core:&Arc<Core>,source:&Source)->Result<(),String>{
         let root=tempfile::tempdir().unwrap();let db=Database::open(&root.path().join("oris.db")).unwrap();let source=source();db.save_source(&source,None).await.unwrap();
         let message=sms::Message{guid:"service-notice".into(),sender:"Google".into(),body:"【服务通知】账户已激活。请在客户端查看。".into(),service:"SMS".into(),received_at:now_ms()-3_600_000};
         let response=json!({"category":"important","summary":"账户已激活。","reason":"状态变化","evidence":"账户已激活","deadline":null,"purpose":{"kind":"account","evidence":"账户已激活","substantive_notice":true}}).to_string();
-        let analysis=match prepare(&db,&source,&message,||async{sms_policy::parse(&response,&message)}).await.unwrap(){Prepared::Classified(a)=>a,_=>panic!("expected useful notice")};
+        let analysis=match prepare(&db,&source,&message,||async{sms_policy::parse(&response,&message).map(Some)}).await.unwrap(){Prepared::Classified(a)=>a,_=>panic!("expected useful notice")};
         let text=match sms_policy::decide(&message,&analysis,now_ms()){Decision::Notice(text)=>text,_=>panic!("delayed useful notice must survive")};
         let (job,_)=db.ingest(source.clone(),Incoming{title:"Google · 服务短信".into(),body:message.body.clone(),mail_notice:Some(text),event_id:Some("service-notice".into()),..Default::default()},"event".into(),None,0).await.unwrap();
         assert_eq!(job.status,"queued");assert_eq!(job.text,"你收到一条署名【服务通知】的短信，里面说：账户已激活。");assert_eq!(job.original_text,"【服务通知】账户已激活。请在客户端查看。");assert_eq!(job.summary_mode.as_deref(),Some("notice"));
@@ -136,6 +137,21 @@ async fn tick(core:&Arc<Core>,source:&Source)->Result<(),String>{
         assert!(super::super::core::gate(&settings,&rt,&job,false).is_some());assert!(code_allowed(&settings,&rt));
         rt.muted=false;rt.presence.microphone_busy=true;assert!(super::super::core::gate(&settings,&rt,&job,false).is_some());assert!(code_allowed(&settings,&rt));
         let mut failed=message;failed.guid="failure".into();assert!(matches!(prepare(&db,&source,&failed,||async{Err("synthetic provider error".into())}).await.unwrap(),Prepared::Failed));assert_eq!(db.jobs().await.unwrap().len(),1);
+    }
+    #[tokio::test]async fn semantic_exclusion_precedes_codes_and_allowed_mentions_survive_queue_filters(){
+        let root=tempfile::tempdir().unwrap();let db=Database::open(&root.path().join("semantic")).unwrap();
+        let mut source=source();source.config["exclude_keywords"]=json!(["活动推广"]);db.save_source(&source,None).await.unwrap();
+        let message=sms::Message{guid:"semantic-block".into(),sender:"10690000".into(),service:"SMS".into(),received_at:now_ms(),body:"【测试服务】活动报名验证码 482916".into()};
+        assert!(matches!(prepare(&db,&source,&message,||async{Ok(None)}).await.unwrap(),Prepared::Excluded));
+        assert!(matches!(prepare(&db,&source,&message,||async{panic!("must not repeat excluded classification")}).await.unwrap(),Prepared::Duplicate));
+        assert!(db.jobs().await.unwrap().is_empty());
+        let mut kept=message.clone();kept.guid="semantic-keep".into();kept.body="【测试服务】您已关闭活动推广通知，设置已更新。".into();
+        let raw=json!({"category":"important","summary":"活动推广通知已关闭。","reason":"设置变化","evidence":"设置已更新","deadline":null,"purpose":{"kind":"account","evidence":"设置已更新","substantive_notice":true}}).to_string();
+        let Prepared::Classified(analysis)=prepare(&db,&source,&kept,||async{sms_policy::parse(&raw,&kept).map(Some)}).await.unwrap() else{panic!("keep expected")};
+        let Decision::Notice(text)=sms_policy::decide(&kept,&analysis,now_ms()) else{panic!("notice expected")};
+        let (job,_)=db.ingest(source.clone(),Incoming{body:kept.body.clone(),mail_notice:Some(text),..Default::default()},"event".into(),None,0).await.unwrap();assert_eq!(job.status,"queued");
+        let mut changed=source.clone();changed.config["exclude_keywords"]=json!(["配送进度"]);assert!(!policy_still_allows(&changed,&source,&kept));
+        let mut failed=kept;failed.guid="semantic-failed".into();assert!(matches!(prepare(&db,&source,&failed,||async{Err("invalid exclusion decision".into())}).await.unwrap(),Prepared::Failed));assert_eq!(db.jobs().await.unwrap().len(),1);
     }
     #[test]fn visual_codes_ignore_voice_mute_pause_and_meetings_but_never_ignore_lock(){
         let mut rt=Runtime::default();rt.presence.locked=false;let mut settings=Settings::default();settings.presence_enabled=false;assert!(code_allowed(&settings,&rt));rt.muted=true;rt.user_paused=true;settings.muted=true;assert!(code_allowed(&settings,&rt));rt.muted=false;rt.presence.microphone_busy=true;assert!(code_allowed(&settings,&rt));rt.presence.microphone_busy=false;rt.presence.locked=true;assert!(!code_allowed(&settings,&rt));

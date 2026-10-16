@@ -694,6 +694,21 @@ impl Core {
         self.changed();
         Ok(s)
     }
+    // Topic edits are partial and serialized with collection/source changes.
+    pub async fn save_sms_topics(&self, id: &str, topics: Vec<String>) -> Result<Source, String> {
+        if topics.len()>50 || topics.iter().any(|t| t.trim().is_empty() || t.len()>200 || t.chars().any(char::is_control)) {
+            return Err("最多添加 50 个主题，每项最多 200 字节且不能包含换行".into());
+        }
+        let mut unique=Vec::new();
+        for topic in topics { let topic=topic.trim().to_owned();if !unique.iter().any(|old:&String|old.to_lowercase()==topic.to_lowercase()){unique.push(topic);} }
+        let _guard=self.sms_policy.lock().await;
+        let mut source=self.db.source(id).await?;
+        if source.kind!="sms" {return Err("此来源不是短信来源".into());}
+        source.config["exclude_keywords"]=json!(unique);
+        native::set_sms_codes_allowed(false);
+        self.db.save_source(&source,None).await?;
+        self.changed();Ok(source)
+    }
     // Replace a source token. The previous token will no longer work.
     pub async fn rotate_token(&self, id: &str) -> Result<Value, String> {
         let mut s = self.db.source(id).await?;

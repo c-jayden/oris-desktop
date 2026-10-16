@@ -566,3 +566,9 @@ pub async fn recheck_sms(core: App<'_>) -> Result<(), String> {
     rt.sms_access=status;drop(rt);
     core.changed();Ok(())
 }
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_sms_topics(core: App<'_>, source_id:String, topics:Vec<String>) -> Result<Source,String> {
+    core.require_history_unlocked().await?;
+    core.save_sms_topics(&source_id,topics).await
+}

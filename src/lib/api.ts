@@ -417,6 +417,7 @@ export const api = {
     command<AutomationRule>("save_automation", { rule }),
   deleteAutomation: (id: string) => command<void>("delete_automation", { id }),
   clearHistory: () => command<void>("clear_history"),
+  saveSmsTopics: (source_id: string, topics: string[]) => command<Source>("save_sms_topics", { source_id, topics }),
   voices: () => command<Voice[]>("get_available_voices"),
   outputDevices: () =>
     desktopAvailable()

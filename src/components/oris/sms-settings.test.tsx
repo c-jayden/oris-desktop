@@ -7,7 +7,7 @@ import { WorkspaceProvider } from "@/lib/workspace"
 import { SmsSettings } from "./sms-settings"
 vi.mock("@/lib/api", async (original) => {
   const actual = await original<typeof import("@/lib/api")>()
-  return { ...actual, api: { ...actual.api, snapshot: vi.fn(), saveSource: vi.fn().mockResolvedValue({}), createSource: vi.fn().mockResolvedValue({}), recheckSms: vi.fn().mockResolvedValue(undefined), presence: vi.fn().mockResolvedValue(undefined), onChanged: vi.fn().mockResolvedValue(() => {}) } }
+  return { ...actual, api: { ...actual.api, snapshot: vi.fn(), saveSource: vi.fn().mockResolvedValue({}), saveSmsTopics: vi.fn().mockResolvedValue({}), createSource: vi.fn().mockResolvedValue({}), recheckSms: vi.fn().mockResolvedValue(undefined), presence: vi.fn().mockResolvedValue(undefined), onChanged: vi.fn().mockResolvedValue(() => {}) } }
 })
 const source: Source = { id: "sms", name: "短信", kind: "sms", enabled: false, sensitivity: "normal", summary_enabled: false, token_hint: null, created_at: 0, config: { exclude_keywords: [] } }
 function setup(sources: Source[] = [source]) {
@@ -19,7 +19,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals() })
 it("shows actual permission limits and never enables capture or fills example exclusions", async () => {
   setup()
   expect(await screen.findByText("需要允许读取短信")).toBeVisible()
-  expect(screen.getByRole("textbox", { name: "忽略包含这些词的短信" })).toHaveValue("")
+  expect(screen.getByRole("textbox", { name: "忽略这些主题的短信" })).toHaveValue("")
   expect(screen.getByRole("switch", { name: "接收新的服务短信" })).not.toBeChecked()
   expect(api.saveSource).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole("button", { name: "打开系统设置" }))
@@ -27,10 +27,12 @@ it("shows actual permission limits and never enables capture or fills example ex
 })
 it("saves only user-provided exclusions without enabling the source", async () => {
   setup()
-  const input = await screen.findByRole("textbox", { name: "忽略包含这些词的短信" })
-  fireEvent.change(input, { target: { value: "退订，账户逾期" } })
-  fireEvent.click(screen.getByRole("button", { name: "保存排除词" }))
-  await waitFor(() => expect(api.saveSource).toHaveBeenCalledWith(expect.objectContaining({ enabled: false, config: { exclude_keywords: ["退订", "账户逾期"] } })))
+  const input = await screen.findByRole("textbox", { name: "忽略这些主题的短信" })
+  fireEvent.change(input, { target: { value: "活动推广" } })
+  fireEvent.keyDown(input, {key:"Enter"})
+  await waitFor(() => expect(api.saveSmsTopics).toHaveBeenCalledWith("sms",["活动推广"]))
+  expect(api.saveSource).not.toHaveBeenCalled()
+  expect(screen.queryByRole("button",{name:"保存排除词"})).toBeNull()
 })
 it("explains notification overlap and disables it only after the user's action", async () => {
   setup([source, { ...source, id: "messages", name: "信息", kind: "notification", enabled: true, config: { bundle_id: "com.apple.MobileSMS" } }])
@@ -61,4 +63,27 @@ it("uses full AI readiness and routes configuration to the provided action", asy
   render(<WorkspaceProvider><SmsSettings onConfigureAI={configure} /></WorkspaceProvider>)
   fireEvent.click(await screen.findByRole("button", { name: "配置 AI 摘要" }))
   expect(configure).toHaveBeenCalledOnce()
+})
+
+it("serializes rapid topic additions and removals without overwriting the latest intent",async()=>{
+ let finish!:(value:Source)=>void
+ vi.mocked(api.saveSmsTopics).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+ setup();const input=await screen.findByRole("textbox",{name:"忽略这些主题的短信"})
+ for(const value of ["活动推广","配送进度"]){fireEvent.change(input,{target:{value}});fireEvent.keyDown(input,{key:"Enter"})}
+ fireEvent.click(screen.getByRole("button",{name:"移除主题 活动推广"}))
+ await waitFor(()=>expect(api.saveSmsTopics).toHaveBeenCalledTimes(1))
+ expect(screen.getByRole("switch",{name:"接收新的服务短信"})).toBeDisabled()
+ finish(source)
+ await waitFor(()=>expect(api.saveSmsTopics).toHaveBeenCalledTimes(3))
+ expect(api.saveSmsTopics).toHaveBeenLastCalledWith("sms",["配送进度"])
+ expect(api.saveSource).not.toHaveBeenCalled()
+})
+it("keeps unsaved tags visible with retry after a failed automatic save",async()=>{
+ vi.mocked(api.saveSmsTopics).mockRejectedValueOnce(new Error("temporary failure"))
+ setup();const input=await screen.findByRole("textbox",{name:"忽略这些主题的短信"})
+ fireEvent.change(input,{target:{value:"活动推广"}});fireEvent.keyDown(input,{key:"Enter"})
+ expect(await screen.findByText(/忽略主题未保存/)).toBeVisible();expect(screen.getByText("活动推广")).toBeVisible()
+ fireEvent.click(screen.getByRole("button",{name:"重试保存"}))
+ await waitFor(()=>expect(api.saveSmsTopics).toHaveBeenCalledTimes(2))
+ await waitFor(()=>expect(screen.queryByText(/忽略主题未保存/)).toBeNull())
 })

@@ -88,6 +88,10 @@ function SourceEditor({
   onToken: (token: string) => void
 }) {
   const { snapshot, perform, pending } = useWorkspace()
+  const origin = useRef<HTMLElement | null>(document.activeElement instanceof HTMLElement ? document.activeElement : null)
+  const tokenAfterClose = useRef<string | null>(null)
+  const [closing, setClosing] = useState(false)
+  const close = () => setClosing(true)
   const [editorSection, setEditorSection] = useState("basic")
   const [invalid, setInvalid] = useState(false)
   const [mailDraftId] = useState(() => source?.id || createMailDraftId())
@@ -133,7 +137,7 @@ function SourceEditor({
     try {
       const result = await api.mailSetup(draft, credentialMode === "env" ? "" : password, save)
       setMailResult({success:result.success,message: !save && result.success ? "草稿只读测试成功，尚未保存或切换采集配置。" : result.message})
-      if (result.activated) { setPassword(""); await perform("source-save", async () => {}, "邮箱配置已保存并通过只读验证"); onClose() }
+      if (result.activated) { setPassword(""); await perform("source-save", async () => {}, "邮箱配置已保存并通过只读验证"); close() }
     } catch(error) {setMailResult({success:false,message:`操作未完成，当前连接未切换。${errorText(error)}`})}
     finally {setMailBusy(false)}
   }
@@ -144,7 +148,7 @@ function SourceEditor({
       const ids = source ? [bundleId].filter(Boolean) : selectedApps
       if (!ids.length) return
       const ok = await perform("source-save", () => api.saveNotificationApps(ids, source?.id ?? null), source ? "通知应用已更新" : "通知应用已添加")
-      if (ok) onClose()
+      if (ok) close()
       return
     }
     const resolvedName = name.trim()
@@ -185,18 +189,18 @@ function SourceEditor({
     )
     if (ok) {
       setPassword("")
-      onClose()
-      if (draftToken.current) onToken(draftToken.current)
+      close()
+      if (draftToken.current) tokenAfterClose.current = draftToken.current
     }
   }
   return (
     <Dialog
-      open={open}
+      open={open && !closing}
       onOpenChange={(value) => {
-        if (!value && !pending.has("source-save") && !mailBusy) onClose()
+        if (!value && !pending.has("source-save") && !mailBusy) close()
       }}
     >
-      <DialogContent className="sm:max-w-xl mail-source-dialog">
+      <DialogContent className="sm:max-w-xl mail-source-dialog" onCloseAutoFocus={event => { event.preventDefault(); origin.current?.focus(); onClose(); if (tokenAfterClose.current) onToken(tokenAfterClose.current) }}>
         <DialogHeader>
           <DialogTitle>
             {source ? "编辑" : "添加"}
@@ -385,7 +389,7 @@ function SourceEditor({
             <Button
               type="button"
               variant="outline"
-              onClick={onClose}
+              onClick={close}
               disabled={pending.has("source-save") || mailBusy}
             >
               取消

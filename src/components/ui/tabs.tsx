@@ -42,16 +42,41 @@ const tabsListVariants = cva(
 function TabsList({
   className,
   variant = "default",
+  children,
   ...props
 }: React.ComponentProps<typeof TabsPrimitive.List> &
   VariantProps<typeof tabsListVariants>) {
+  const listRef = React.useRef<HTMLDivElement>(null)
+  const indicatorRef = React.useRef<HTMLSpanElement>(null)
+  React.useLayoutEffect(() => {
+    const list = listRef.current
+    const indicator = indicatorRef.current
+    if (!list || !indicator) return
+    const update = () => {
+      const active = list.querySelector<HTMLElement>('[data-slot="tabs-trigger"][data-state="active"]')
+      if (!active) { indicator.hidden = true; return }
+      indicator.hidden = false
+      indicator.style.width = `${active.offsetWidth}px`
+      indicator.style.transform = `translateX(${active.offsetLeft}px)`
+    }
+    update()
+    const changes = new MutationObserver(update)
+    changes.observe(list, { subtree: true, attributes: true, attributeFilter: ["data-state"], childList: true })
+    const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update)
+    sizes?.observe(list)
+    return () => { changes.disconnect(); sizes?.disconnect() }
+  }, [variant])
   return (
     <TabsPrimitive.List
+      ref={listRef}
       data-slot="tabs-list"
       data-variant={variant}
       className={cn(tabsListVariants({ variant }), className)}
       {...props}
-    />
+    >
+      {children}
+      {variant === "line" && <span ref={indicatorRef} className="tabs-line-indicator" aria-hidden="true" />}
+    </TabsPrimitive.List>
   )
 }
 

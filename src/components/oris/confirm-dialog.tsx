@@ -1,4 +1,5 @@
 // Shared confirmation UI for destructive or irreversible changes.
+import { useState } from "react"
 import {
   Dialog,
   DialogContent,
@@ -32,6 +33,9 @@ export function ConfirmDialog({
   onClose: () => void
   onConfirm: () => void
 }) {
+  const [retained, setRetained] = useState(confirmation)
+  if (confirmation && confirmation !== retained) setRetained(confirmation)
+  const content = confirmation ?? retained
   return (
     <Dialog
       open={Boolean(confirmation)}
@@ -41,8 +45,8 @@ export function ConfirmDialog({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{confirmation?.title}</DialogTitle>
-          <DialogDescription>{confirmation?.description}</DialogDescription>
+          <DialogTitle>{content?.title}</DialogTitle>
+          <DialogDescription>{content?.description}</DialogDescription>
         </DialogHeader>
         {error && (
           <Alert variant="destructive">
@@ -55,10 +59,10 @@ export function ConfirmDialog({
           </Button>
           <BusyButton
             busy={busy}
-            variant={confirmation?.destructive ? "destructive" : "default"}
+            variant={content?.destructive ? "destructive" : "default"}
             onClick={onConfirm}
           >
-            {confirmation?.label}
+            {content?.label}
           </BusyButton>
         </DialogFooter>
       </DialogContent>

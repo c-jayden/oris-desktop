@@ -176,7 +176,10 @@ function ReviewDetails({initial,runs,onViewSummary,onRefresh,onCloseAutoFocus}:{
 
 export function MailReview({sources,onOpenChange,resume,openOnMount=false,onConfigure,onDraftChange,onViewSummary}:{sources:Source[];onOpenChange?:(open:boolean)=>void;resume?:ReviewDraft|null;openOnMount?:boolean;onConfigure?:(draft:ReviewDraft)=>void;onDraftChange?:(draft:ReviewDraft)=>void;onViewSummary?:(id:string)=>void}){
   const historyTrigger=useRef<HTMLButtonElement>(null), detailOrigin=useRef<HTMLElement|null>(null)
-  const [open,setOpen]=useState(openOnMount),[detailsOpen,setDetailsOpen]=useState(false)
+  const [open,setOpenState]=useState(openOnMount),[detailsOpen,setDetailsOpen]=useState(false)
+  const [mounted,setMounted]=useState(openOnMount)
+  const openRef=useRef(openOnMount)
+  const setOpen=(value:boolean)=>{openRef.current=value;if(value)setMounted(true);setOpenState(value)}
   const [detailRun,setDetailRun]=useState<MailReviewRun|null>(null)
   const [draft,setDraft]=useState<ReviewDraft|undefined>(resume??undefined)
   const [runs,setRuns]=useState<MailReviewRun[]>([]),[error,setError]=useState("")
@@ -198,7 +201,7 @@ export function MailReview({sources,onOpenChange,resume,openOnMount=false,onConf
     {error&&<span role="alert" className="text-xs text-destructive" title={error}>状态暂不可用</span>}
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild><Button ref={historyTrigger} variant="ghost" size="sm"><History data-icon="inline-start"/>历史邮件</Button></DialogTrigger>
-      {open&&<ReviewContent sources={sources} resume={draft} runs={runs} onDraftChange={capture} onChecked={run=>{if(hasStartedReview(run))setRuns(old=>[run,...old.filter(row=>row.id!==run.id)]);void refresh()}} onStarted={()=>{setOpen(false);void refresh()}} onConfigure={value=>{pending.current={configure:value};setOpen(false)}} onDetails={run=>{pending.current={details:run};setOpen(false)}} onCloseAutoFocus={event=>{const next=pending.current;if(next){event.preventDefault();pending.current=null;if(next.configure)onConfigure?.(next.configure);if(next.details)showDetails(next.details)}}}/>}</Dialog>
+      {mounted&&<ReviewContent sources={sources} resume={draft} runs={runs} onDraftChange={capture} onChecked={run=>{if(hasStartedReview(run))setRuns(old=>[run,...old.filter(row=>row.id!==run.id)]);void refresh()}} onStarted={()=>{setOpen(false);void refresh()}} onConfigure={value=>{pending.current={configure:value};setOpen(false)}} onDetails={run=>{pending.current={details:run};setOpen(false)}} onCloseAutoFocus={event=>{if(openRef.current){event.preventDefault();return}setMounted(false);const next=pending.current;if(next){event.preventDefault();pending.current=null;if(next.configure)onConfigure?.(next.configure);if(next.details)showDetails(next.details)}}}/>}</Dialog>
     <Sheet open={detailsOpen} onOpenChange={setDetailsOpen}>{detailsOpen&&detailRun&&<ReviewDetails key={detailRun.id} initial={detailRun} runs={runs} onViewSummary={onViewSummary} onRefresh={refresh} onCloseAutoFocus={event=>{event.preventDefault();(detailOrigin.current?.isConnected?detailOrigin.current:historyTrigger.current)?.focus()}}/>}</Sheet>
   </>
 }

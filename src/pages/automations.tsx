@@ -1,5 +1,5 @@
 // Map app events to fixed scripts and show the results of past script runs.
-import { useState, type FormEvent } from "react"
+import { useRef, useState, type FormEvent } from "react"
 import {
   ArrowRight,
   Code2,
@@ -63,6 +63,9 @@ function RuleEditor({
   rule: AutomationRule | null
   onClose: () => void
 }) {
+  const origin = useRef<HTMLElement | null>(document.activeElement instanceof HTMLElement ? document.activeElement : null)
+  const [closing, setClosing] = useState(false)
+  const close = () => setClosing(true)
   const { snapshot, perform, pending } = useWorkspace()
   const [rule, setRule] = useState<AutomationRule>(
     original || {
@@ -92,16 +95,16 @@ function RuleEditor({
         }),
       "自动化已保存"
     )
-    if (ok) onClose()
+    if (ok) close()
   }
   return (
     <Dialog
-      open
+      open={!closing}
       onOpenChange={(open) => {
-        if (!open && !pending.has("automation-save")) onClose()
+        if (!open && !pending.has("automation-save")) close()
       }}
     >
-      <DialogContent className="sm:max-w-xl mail-source-dialog">
+      <DialogContent className="sm:max-w-xl mail-source-dialog" onCloseAutoFocus={event => { event.preventDefault(); origin.current?.focus(); onClose() }}>
         <DialogHeader>
           <DialogTitle>{original ? "编辑自动化" : "添加自动化"}</DialogTitle>
           <DialogDescription>
@@ -253,7 +256,7 @@ function RuleEditor({
             <Button
               variant="outline"
               type="button"
-              onClick={onClose}
+              onClick={close}
               disabled={pending.has("automation-save")}
             >
               取消

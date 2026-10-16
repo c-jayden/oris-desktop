@@ -48,6 +48,37 @@ function DialogOverlay({
   )
 }
 
+function DialogBody({ children }: { children: React.ReactNode }) {
+  const bodyRef = React.useRef<HTMLDivElement>(null)
+  React.useLayoutEffect(() => {
+    const body = bodyRef.current
+    const shell = body?.parentElement
+    if (!body || !shell || typeof ResizeObserver === "undefined" || typeof window.matchMedia !== "function") return
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)")
+    let previous = 0
+    let animation: Animation | undefined
+    const measure = () => {
+      const style = getComputedStyle(shell)
+      const target = body.offsetHeight + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth)
+      if (Math.abs(target - previous) < 1) return
+      const from = animation ? parseFloat(style.height) : previous
+      animation?.cancel()
+      previous = target
+      if (from && shell.dataset.state === "open" && !reducedMotion.matches && shell.animate) {
+        animation = shell.animate([{ height: `${from}px` }, { height: `${target}px` }], { duration: 220, easing: "cubic-bezier(0.16, 1, 0.3, 1)" })
+        animation.onfinish = () => { animation = undefined }
+      }
+    }
+    const motionChanged = () => { if (reducedMotion.matches) { animation?.cancel(); animation = undefined } }
+    reducedMotion.addEventListener("change", motionChanged)
+    const observer = new ResizeObserver(measure)
+    observer.observe(body)
+    measure()
+    return () => { observer.disconnect(); animation?.cancel(); reducedMotion.removeEventListener("change", motionChanged) }
+  }, [])
+  return <div ref={bodyRef} data-slot="dialog-body">{children}</div>
+}
+
 function DialogContent({
   className,
   children,
@@ -67,7 +98,7 @@ function DialogContent({
         )}
         {...props}
       >
-        {children}
+        <DialogBody>{children}</DialogBody>
         {showCloseButton && (
           <DialogPrimitive.Close data-slot="dialog-close" asChild>
             <Button

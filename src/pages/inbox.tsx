@@ -1,5 +1,5 @@
 // Show queued messages, their original text, and actions for one selected job.
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import {
   Archive,
   ArrowRight,
@@ -373,6 +373,7 @@ export function InboxPage({
   const [archiveFilter, setArchiveFilter] = useState("active")
   const [sourceFilter, setSourceFilter] = useState("all")
   const [query, setQuery] = useState("")
+  const detailOrigin = useRef<HTMLButtonElement | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(initialJobId ?? null)
   const [detailOpen, setDetailOpen] = useState(Boolean(initialJobId))
   const [narrow, setNarrow] = useState(
@@ -554,7 +555,8 @@ export function InboxPage({
               <button
                 className={cn("message-row", history && "message-row-history")}
                 aria-current={selected?.id === job.id ? "true" : undefined}
-                onClick={() => {
+                onClick={(event) => {
+                  detailOrigin.current = event.currentTarget
                   setSelectedId(job.id)
                   setDetailOpen(true)
                 }}
@@ -624,7 +626,7 @@ export function InboxPage({
           open={detailOpen && Boolean(selected)}
           onOpenChange={setDetailOpen}
         >
-          <SheetContent className="mobile-detail-sheet w-full overflow-auto sm:max-w-lg">
+          <SheetContent className="mobile-detail-sheet w-full overflow-auto sm:max-w-lg" onCloseAutoFocus={event => { if (detailOrigin.current?.isConnected) { event.preventDefault(); detailOrigin.current.focus({preventScroll:true}) } }}>
             <SheetHeader>
               <SheetTitle>消息详情</SheetTitle>
               <SheetDescription>查看原文、播放或标记处理。</SheetDescription>

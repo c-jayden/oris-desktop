@@ -313,3 +313,12 @@ it("keeps batch selection in the right lane without changing the current detail"
   expect(document.querySelector('.message-row[aria-current="true"]')).toBe(current)
   expect(api.job).not.toHaveBeenCalled()
 })
+it("returns keyboard focus to the message row after closing narrow details", async () => {
+  vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+  render(<WorkspaceProvider><DialogHost /></WorkspaceProvider>)
+  const row = await screen.findByRole("button", { name: new RegExp(baseJob.title) })
+  fireEvent.click(row)
+  expect(await screen.findByRole("dialog", { name: "消息详情" })).toBeVisible()
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+  await waitFor(() => expect(row).toHaveFocus())
+})

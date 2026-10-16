@@ -54,9 +54,9 @@ function HistoryContent() {
       {selected ? <><Button ref={backRef} variant="outline" size="sm" onClick={() => { setInspected(null); requestAnimationFrame(() => { if (bodyRef.current) { bodyRef.current.scrollTop = listScroll.current; Array.from(bodyRef.current.querySelectorAll<HTMLButtonElement>("[data-run-detail]")).find(button => button.dataset.runDetail === selected.id)?.focus({preventScroll:true}) } }) }}>返回执行历史</Button><h3 className="section-heading">{selected.rule_name}</h3><pre className="code-block whitespace-pre-wrap break-words">{[selected.error, selected.output].filter(Boolean).join("\n\n") || "暂无输出。"}</pre></> : <>
       {sortRuns(items.map((run) => live.get(run.id) ?? run)).map((run) => <AutomationRunRow key={run.id} run={run} onInspect={() => { listScroll.current = bodyRef.current?.scrollTop ?? 0; setInspected(run.id); requestAnimationFrame(() => { backRef.current?.focus(); if (bodyRef.current) bodyRef.current.scrollTop = 0 }) }} />)}
       {!items.length && !busy && !error && <p className="form-hint py-6">暂无执行记录。</p>}
-      {error && <p role="alert" className="form-hint py-3">{error}</p>}
       {(cursor || error) && <BusyButton className="mt-4" variant="outline" busy={busy} onClick={() => void load(cursor)}>{error ? "重试" : "加载更多"}</BusyButton>}
       </>}
+      {error && <p role="alert" className="form-hint py-3">{error}</p>}
     </div>
     <SheetFooter className="shrink-0"><BusyButton variant="outline" busy={busy} onClick={() => void load(null)}>刷新</BusyButton></SheetFooter>
   </SheetContent>

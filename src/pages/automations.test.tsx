@@ -54,3 +54,14 @@ it("navigates an execution inside one drawer and restores focus on return", asyn
   fireEvent.click(back)
   await waitFor(() => expect(within(drawer).getByRole("button", { name: "详情" })).toHaveFocus())
 })
+it("keeps refresh failures visible while reading an execution", async () => {
+  snapshot = { ...snapshot, automation_runs: [run("latest", 5)] }
+  vi.mocked(api.automationRuns).mockResolvedValueOnce({ items: [run("latest", 5)], next_cursor: null }).mockRejectedValueOnce(new Error("fixture"))
+  render(<AutomationsPage />)
+  fireEvent.click(screen.getByRole("button", { name: "查看全部" }))
+  const drawer = await screen.findByRole("dialog", { name: "全部执行历史" })
+  fireEvent.click(await within(drawer).findByRole("button", { name: "详情" }))
+  fireEvent.click(within(drawer).getByRole("button", { name: "刷新" }))
+  expect(await within(drawer).findByRole("alert")).toHaveTextContent("无法读取执行历史")
+  expect(within(drawer).getByRole("button", { name: "返回执行历史" })).toBeVisible()
+})

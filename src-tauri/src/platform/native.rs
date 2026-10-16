@@ -360,6 +360,32 @@ pub fn open_settings(pane: &str) -> Result<(), String> {
     { let _ = pane; Err("System settings are unsupported on this platform".into()) }
 }
 
+// Fixed external destination; never accept a credential or arbitrary URL from the webview.
+pub const MINIMAX_CONSOLE_URL: &str = "https://platform.minimax.cn/console/plan";
+pub fn open_minimax_console() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    { return std::process::Command::new("/usr/bin/open").arg(MINIMAX_CONSOLE_URL).spawn().map(|_|()).map_err(|_|"无法打开默认浏览器".into()); }
+    #[cfg(target_os = "windows")]
+    {
+        use ::windows::{core::PCWSTR,Win32::{UI::Shell::ShellExecuteW,UI::WindowsAndMessaging::SW_SHOWNORMAL}};
+        let operation:Vec<u16>="open".encode_utf16().chain(Some(0)).collect();
+        let url:Vec<u16>=MINIMAX_CONSOLE_URL.encode_utf16().chain(Some(0)).collect();
+        let handle=unsafe{ShellExecuteW(None,PCWSTR(operation.as_ptr()),PCWSTR(url.as_ptr()),PCWSTR::null(),PCWSTR::null(),SW_SHOWNORMAL)};
+        return if handle.0 as isize > 32 {Ok(())} else {Err("无法打开默认浏览器".into())};
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {Err("当前平台不支持打开默认浏览器".into())}
+}
+#[cfg(test)]
+mod console_link_tests {
+    #[test]
+    fn only_the_requested_https_destination_is_exposed() {
+        let url=reqwest::Url::parse(super::MINIMAX_CONSOLE_URL).unwrap();
+        assert_eq!(url.as_str(),"https://platform.minimax.cn/console/plan");
+        assert!(url.query().is_none()&&url.fragment().is_none()&&url.username().is_empty()&&url.password().is_none());
+    }
+}
+
 pub fn capabilities() -> Value {
     #[cfg(target_os = "windows")]
     {

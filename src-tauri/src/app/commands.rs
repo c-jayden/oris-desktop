@@ -572,3 +572,9 @@ pub async fn save_sms_topics(core: App<'_>, source_id:String, topics:Vec<String>
     core.require_history_unlocked().await?;
     core.save_sms_topics(&source_id,topics).await
 }
+
+#[tauri::command]
+pub async fn open_minimax_console(core: App<'_>) -> Result<(), String> {
+    core.require_history_unlocked().await?;
+    native::open_minimax_console()
+}

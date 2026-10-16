@@ -67,3 +67,9 @@ it("saves SMS topics as a partial update without sending stale source configurat
  await api.saveSmsTopics("sms",["活动推广"])
  expect(tauri.invoke).toHaveBeenCalledWith("save_sms_topics",{source_id:"sms",topics:["活动推广"]})
 })
+
+it("opens the fixed MiniMax console without accepting a URL or credential argument",async()=>{
+ tauri.isTauri.mockReturnValue(true);tauri.invoke.mockResolvedValue(undefined)
+ await api.openMinimaxConsole()
+ expect(tauri.invoke).toHaveBeenCalledWith("open_minimax_console",undefined)
+})

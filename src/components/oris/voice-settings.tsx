@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { api, type OutputDevice, type SettingsPatch } from "@/lib/api"
+import { api, MINIMAX_CONSOLE_URL, type OutputDevice, type SettingsPatch } from "@/lib/api"
 import { useWorkspace } from "@/lib/workspace"
 import { errorText, sampleGreeting } from "@/lib/presentation"
 import { VoicePicker } from "./voice-picker"
@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFooter } from "@/components/ui/sheet"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Textarea } from "@/components/ui/textarea"
-import { SlidersHorizontal } from "lucide-react"
+import { ExternalLink, SlidersHorizontal } from "lucide-react"
 
 type SaveKind = "voice" | "output" | "key" | "parameters"
 
@@ -104,7 +104,7 @@ export function VoiceSettings() {
       <ChoiceField label="输出设备" disabled={pending.has("test-minimax")} value={output} options={outputOptions} onChange={value => { setOutput(value); void enqueue("output", () => api.settings({output_device:value})) }} />
       {deviceError && <p className="form-hint text-destructive" role="alert">设备列表未能读取：{deviceError}</p>}
       <VoicePicker key={`${snapshot.settings.speech.base_url}:${origin}:${snapshot.secret_status.minimax}:${voiceRevision}`} value={voice} onChange={value => { setVoice(value); void enqueue("voice", () => api.settings({speech:{voice_id:value}})) }} configured={snapshot.secret_status.minimax} addressChanged={false} disabled={pending.has("test-minimax") || !!secret.trim() || !!errors.key} />
-      <TextField label="API Key" value={secret} type="password" autoComplete="new-password" disabled={externalKey || pending.has("test-minimax")} placeholder={origin === "unavailable" || origin === "legacy_pending" ? "已保存的密钥暂不可读" : snapshot.secret_status.minimax ? "已配置，留空不修改" : "粘贴 API Key"} description={externalKey ? "由外部配置管理，请修改配置后重启。" : "输入后离开此框即可保存。"} onChange={event => { secretDraft.current = event.target.value; setSecret(event.target.value) }} onBlur={saveKey} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); saveKey() } }} />
+      <TextField label="API Key" action={<Button asChild variant="ghost" size="sm"><a href={MINIMAX_CONSOLE_URL} target="_blank" rel="noopener noreferrer" aria-label="MiniMax 控制台（在默认浏览器中打开）" aria-disabled={pending.has("minimax-console")} onClick={event => { event.preventDefault(); if (!pending.has("minimax-console")) void perform("minimax-console", api.openMinimaxConsole) }}>MiniMax 控制台<ExternalLink data-icon="inline-end" /></a></Button>} value={secret} type="password" autoComplete="new-password" disabled={externalKey || pending.has("test-minimax")} placeholder={origin === "unavailable" || origin === "legacy_pending" ? "已保存的密钥暂不可读" : snapshot.secret_status.minimax ? "已配置，留空不修改" : "粘贴 API Key"} description={externalKey ? "由外部配置管理，请修改配置后重启。" : "输入后离开此框即可保存。"} onChange={event => { secretDraft.current = event.target.value; setSecret(event.target.value) }} onBlur={saveKey} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); saveKey() } }} />
       {(origin === "unavailable" || origin === "legacy_pending") && <BusyButton variant="outline" size="sm" busy={pending.has("secret:minimax")} onClick={() => { void perform("secret:minimax", () => api.authorizeSecret("minimax")).then(ok => { if (ok) setVoiceRevision(n => n + 1) }) }}>{snapshot.configuration ? "迁移旧密钥" : "恢复系统凭据库访问"}</BusyButton>}
     </FieldGroup>
     <div aria-live="polite" className="voice-save-status">

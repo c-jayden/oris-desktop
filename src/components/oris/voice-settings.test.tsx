@@ -7,7 +7,7 @@ import { VoiceSettings } from "./voice-settings"
 let snapshot: Snapshot
 const perform=vi.fn(async(_key:string,task:()=>Promise<unknown>)=>{try{await task();return true}catch{return false}})
 vi.mock("@/lib/workspace",()=>({useWorkspace:()=>({snapshot,perform,pending:new Set()})}))
-vi.mock("@/lib/api",async original=>{const actual=await original<typeof import("@/lib/api")>();return {...actual,api:{...actual.api,voices:vi.fn(),outputDevices:vi.fn(),settings:vi.fn(),secret:vi.fn(),test:vi.fn(),sample:vi.fn()}}})
+vi.mock("@/lib/api",async original=>{const actual=await original<typeof import("@/lib/api")>();return {...actual,api:{...actual.api,voices:vi.fn(),outputDevices:vi.fn(),settings:vi.fn(),secret:vi.fn(),test:vi.fn(),sample:vi.fn(),openMinimaxConsole:vi.fn().mockResolvedValue(undefined)}}})
 // Test save ordering independently of Radix portal timing; browser acceptance covers native dropdown interaction.
 vi.mock("./form-controls",async original=>{
  const actual=await original<typeof import("./form-controls")>()
@@ -112,4 +112,14 @@ it("keeps audition disabled when a key change has failed",async()=>{
  fireEvent.change(key,{target:{value:"fixture-only"}});fireEvent.blur(key);await screen.findByText(/密钥未保存/)
  fireEvent.click(screen.getByRole("button",{name:"试听一句话"}));await screen.findByRole("dialog",{name:"试听一句话"})
  expect(screen.getByRole("button",{name:"加入试听队列"})).toBeDisabled();expect(api.sample).not.toHaveBeenCalled()
+})
+
+it("opens only the requested console through the native bridge without changing credentials",async()=>{
+ render(<VoiceSettings />)
+ const link=screen.getByRole("link",{name:"MiniMax 控制台（在默认浏览器中打开）"})
+ expect(link).toHaveAttribute("href","https://platform.minimax.cn/console/plan")
+ expect(link).toHaveAttribute("rel","noopener noreferrer")
+ fireEvent.click(link)
+ await waitFor(()=>expect(api.openMinimaxConsole).toHaveBeenCalledTimes(1))
+ expect(api.secret).not.toHaveBeenCalled();expect(api.test).not.toHaveBeenCalled()
 })

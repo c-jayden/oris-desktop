@@ -2,6 +2,8 @@
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 
+export const MINIMAX_CONSOLE_URL = "https://platform.minimax.cn/console/plan"
+
 export type SourceKind = "webhook" | "mail" | "notification" | "sms"
 export type JobAction =
   | "play"
@@ -418,6 +420,7 @@ export const api = {
   deleteAutomation: (id: string) => command<void>("delete_automation", { id }),
   clearHistory: () => command<void>("clear_history"),
   saveSmsTopics: (source_id: string, topics: string[]) => command<Source>("save_sms_topics", { source_id, topics }),
+  openMinimaxConsole: () => command<void>("open_minimax_console"),
   voices: () => command<Voice[]>("get_available_voices"),
   outputDevices: () =>
     desktopAvailable()

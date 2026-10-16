@@ -578,7 +578,6 @@ export function InboxPage({
                   </time>
                 </span>
                 <span className="message-row-title">{jobTitle(job.title)}</span>
-                {selected?.id === job.id && <span className="message-row-current">当前详情</span>}
                 {(job.kind === "briefing" || job.event_ids.length > 1) && <span className="text-xs text-muted-foreground">已合并 · {job.event_ids.length} 条原始消息</span>}
                 {query.trim() && <span className="message-row-preview">{searchSnippet(job, snapshot.events, query)}</span>}
                 {history && job.handled && <span className="connection-state"><CheckCheck />已处理</span>}

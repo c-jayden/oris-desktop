@@ -249,6 +249,7 @@ it("searches original members and exposes archive and confirmed single-record de
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "独特成员关键词" } })
   expect(screen.getByText(/原始消息命中/)).toBeVisible()
   expect(screen.getAllByText("合并汇总", { selector: ".message-row-title" })).toHaveLength(1)
+  expect(screen.queryByText("当前详情")).toBeNull()
   expect(document.querySelector(".detail-original")!.compareDocumentPosition(document.querySelector(".detail-record-actions")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   fireEvent.click(screen.getByRole("button", { name: "删除" }))
   expect(api.job).not.toHaveBeenCalled()

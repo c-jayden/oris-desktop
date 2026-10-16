@@ -1,0 +1,62 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+import { api, type AutomationRun } from "@/lib/api"
+import { useWorkspace } from "@/lib/workspace"
+import { sortRuns } from "@/lib/automation-runs"
+import { fullTime } from "@/lib/presentation"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import { BusyButton } from "./form-controls"
+import { Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogClose } from "@/components/ui/dialog"
+
+
+
+export function AutomationRunRow({ run }: { run: AutomationRun }) {
+  const [expanded, setExpanded] = useState(false)
+  return <div className="border-b border-border py-4">
+    <div className="flex items-center gap-3">
+      <div className="min-w-0 flex-1"><p className="text-sm break-words">{run.rule_name}</p><p className="form-hint">{fullTime(run.started_at)}</p></div>
+      <Badge variant={run.finished_at === null ? "secondary" : run.success ? "outline" : "destructive"}>{run.finished_at === null ? "运行中" : run.success ? "完成" : "失败"}</Badge>
+      <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? "收起" : "详情"}</Button>
+    </div>
+    {expanded && <pre className="code-block mt-3 break-words whitespace-pre-wrap">{[run.error, run.output].filter(Boolean).join("\n\n") || (run.finished_at === null ? "执行中，尚无输出。" : "程序没有输出文本。")}</pre>}
+  </div>
+}
+
+function HistoryContent() {
+  const { snapshot } = useWorkspace()
+  const [items, setItems] = useState<AutomationRun[]>([])
+  const [cursor, setCursor] = useState<[number, string] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const mounted = useRef(false)
+  const inFlight = useRef(false)
+  const load = useCallback(async (next: [number, string] | null) => {
+    if (inFlight.current) return
+    inFlight.current = true; setBusy(true); setError("")
+    try {
+      const page = await api.automationRuns(next)
+      if (mounted.current) {
+        setItems((old) => Array.from(new Map([...(next ? old : []), ...page.items].map((item) => [item.id, item])).values()))
+        setCursor(page.next_cursor)
+      }
+    } catch { if (mounted.current) setError("无法读取执行历史，请重试。") }
+    finally { inFlight.current = false; if (mounted.current) setBusy(false) }
+  }, [])
+  useEffect(() => { mounted.current = true; let active = true; queueMicrotask(() => { if (active) void load(null) }); return () => { active = false; mounted.current = false } }, [load])
+  const live = new Map(snapshot.automation_runs.map((run) => [run.id, run]))
+  return <DialogContent className="sm:max-w-2xl flex max-h-[calc(100dvh-32px)] flex-col">
+    <DialogHeader><DialogTitle>全部执行历史</DialogTitle><DialogDescription>按开始执行时间倒序排列；仅显示保留期限内的记录。</DialogDescription></DialogHeader>
+    <div className="min-h-0 overflow-y-auto" aria-busy={busy}>
+      {sortRuns(items.map((run) => live.get(run.id) ?? run)).map((run) => <AutomationRunRow key={run.id} run={run} />)}
+      {!items.length && !busy && !error && <p className="form-hint py-6">暂无执行记录。</p>}
+      {error && <p role="alert" className="form-hint py-3">{error}</p>}
+      {(cursor || error) && <BusyButton className="mt-4" variant="outline" busy={busy} onClick={() => void load(cursor)}>{error ? "重试" : "加载更多"}</BusyButton>}
+    </div>
+    <DialogFooter className="shrink-0"><BusyButton variant="outline" busy={busy} onClick={() => void load(null)}>刷新</BusyButton><DialogClose asChild><Button variant="outline">关闭</Button></DialogClose></DialogFooter>
+  </DialogContent>
+}
+
+export function AutomationHistory() {
+  const [open, setOpen] = useState(false)
+  return <Dialog open={open} onOpenChange={setOpen}><DialogTrigger asChild><Button variant="ghost" size="sm">查看全部</Button></DialogTrigger>{open && <HistoryContent />}</Dialog>
+}

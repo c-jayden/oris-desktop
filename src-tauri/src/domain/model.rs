@@ -86,7 +86,7 @@ impl Default for ServerSettings {
         Self {
             enabled: true,
             host: "127.0.0.1".into(),
-            port: 17653,
+            port: crate::instance::API_PORT,
         }
     }
 }
@@ -104,6 +104,7 @@ impl Default for ShortcutSettings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub theme: String,
     pub salutation: String,
     pub show_in_dock: bool,
     pub speech: SpeechSettings,
@@ -134,6 +135,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            theme: "system".into(),
             salutation: "先生".into(),
             show_in_dock: true,
             speech: Default::default(),
@@ -177,6 +179,10 @@ pub struct Source {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 // The original message. Keep it even when a job uses a shorter summary.
 pub struct EventRecord {
+    #[serde(default)]
+    pub mail_identity: Option<String>,
+    #[serde(default)]
+    pub source_kind: String,
     pub id: String,
     pub source_id: String,
     pub source: String,
@@ -191,6 +197,14 @@ pub struct EventRecord {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 // One unit of queued speech. It may refer to several original messages.
 pub struct Job {
+    #[serde(default)]
+    pub summary_event_ids: Vec<String>,
+    #[serde(default)]
+    pub summary_mode: Option<String>,
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub deleted: bool,
     pub id: String,
     pub source_id: String,
     pub source_name: String,
@@ -236,6 +250,9 @@ pub struct MailConfig {
     pub username: String,
     pub mailbox: String,
     pub secret_env: String,
+    pub credential_mode: String,
+    #[serde(skip_serializing_if="String::is_empty")]
+    pub credential_id: String,
 }
 impl Default for MailConfig {
     fn default() -> Self {
@@ -246,6 +263,8 @@ impl Default for MailConfig {
             username: String::new(),
             mailbox: "INBOX".into(),
             secret_env: "ORIS_IMAP_PASSWORD".into(),
+            credential_mode: "managed".into(),
+            credential_id: String::new(),
         }
     }
 }
@@ -338,6 +357,8 @@ impl Default for Playback {
 #[serde(default)]
 // Input from an external caller. Validate it and apply source rules before saving.
 pub struct Incoming {
+    #[serde(skip)]
+    pub mail_notice: Option<String>,
     pub text: String,
     pub title: String,
     pub body: String,
@@ -346,6 +367,8 @@ pub struct Incoming {
     pub sensitivity: String,
     pub event_id: Option<String>,
     pub ttl_seconds: Option<u64>,
+    #[serde(skip_deserializing,skip_serializing_if="Option::is_none")]
+    pub mail_identity: Option<String>,
 }
 impl Default for Incoming {
     fn default() -> Self {
@@ -358,6 +381,8 @@ impl Default for Incoming {
             sensitivity: "normal".into(),
             event_id: None,
             ttl_seconds: Some(86400),
+            mail_identity: None,
+            mail_notice: None,
         }
     }
 }

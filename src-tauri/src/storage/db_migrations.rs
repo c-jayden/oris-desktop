@@ -1,7 +1,7 @@
 use super::*;
 use serde_json::{json, Value};
 
-const VERSION: u64 = 2;
+const VERSION: u64 = 3;
 
 pub(super) fn migrate(conn: &mut Connection, path: &Path, existing: bool) -> Result<(), String> {
     let version: String = conn
@@ -42,7 +42,8 @@ pub(super) fn migrate(conn: &mut Connection, path: &Path, existing: bool) -> Res
         let object = settings.as_object_mut().ok_or("Saved settings must be an object")?;
         let old_muted = object.get("paused").and_then(Value::as_bool).unwrap_or(false)
             || object.get("quiet").and_then(Value::as_bool).unwrap_or(false);
-        object.entry("muted").or_insert(json!(old_muted));
+        let muted = object.get("muted").and_then(Value::as_bool).unwrap_or(false) || old_muted;
+        object.insert("muted".into(), json!(muted));
         object.insert("paused".into(), json!(false));
         object.insert("quiet".into(), json!(false));
         object.entry("presence_enabled").or_insert(json!(true));
@@ -59,6 +60,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn version_two_manual_blocks_remain_muted_until_explicit_resume() {
+        for flag in ["paused", "quiet"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("v2.sqlite");
+            let mut conn = Connection::open(&path).unwrap();
+            conn.execute_batch("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE jobs(id TEXT PRIMARY KEY,data TEXT); CREATE TABLE sources(data TEXT); CREATE TABLE events(data TEXT); INSERT INTO meta VALUES('schema_version','2');").unwrap();
+            let settings = json!({"muted":false, flag:true, "presence_enabled":true, "quiet_schedule_enabled":true});
+            conn.execute("INSERT INTO meta VALUES('settings',?1)", [settings.to_string()]).unwrap();
+            migrate(&mut conn, &path, true).unwrap();
+            let raw: String = conn.query_row("SELECT value FROM meta WHERE key='settings'", [], |r| r.get(0)).unwrap();
+            let mut migrated: Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(migrated["muted"], true);
+            assert_eq!(migrated["paused"], false);
+            assert_eq!(migrated["quiet"], false);
+            assert_eq!(migrated["quiet_schedule_enabled"], true);
+            migrated["muted"] = json!(false);
+            conn.execute("UPDATE meta SET value=?1 WHERE key='settings'", [migrated.to_string()]).unwrap();
+            migrate(&mut conn, &path, true).unwrap();
+            let raw: String = conn.query_row("SELECT value FROM meta WHERE key='settings'", [], |r| r.get(0)).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&raw).unwrap()["muted"], false);
+        }
+    }
+
+    #[test]
     fn legacy_settings_are_backed_up_and_migrated_once() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("legacy.sqlite");
@@ -71,7 +96,7 @@ mod tests {
         assert_eq!(settings["muted"], true);
         assert_eq!(settings["paused"], false);
         assert_eq!(settings["quiet_schedule_enabled"], true);
-        let count_backups = || std::fs::read_dir(dir.path()).unwrap().filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().contains("before-v2")).count();
+        let count_backups = || std::fs::read_dir(dir.path()).unwrap().filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().contains("before-v3")).count();
         assert_eq!(count_backups(), 1);
         migrate(&mut conn, &path, true).unwrap();
         assert_eq!(count_backups(), 1);

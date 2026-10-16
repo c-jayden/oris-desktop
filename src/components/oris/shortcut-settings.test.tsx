@@ -1,23 +1,20 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest"
-import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import "@testing-library/jest-dom/vitest"
-import { previewSnapshot } from "@/lib/api"
+import { api, previewSnapshot } from "@/lib/api"
 import { ShortcutSettings } from "./shortcut-settings"
-
-const saveSettings = vi.fn()
-vi.mock("@/lib/workspace", () => ({
-  useWorkspace: () => ({ snapshot: previewSnapshot, saveSettings, pending: new Set() }),
-}))
-afterEach(() => { cleanup(); vi.clearAllMocks() })
-
-it("preserves Control and system modifiers separately when recording", () => {
-  render(<ShortcutSettings />)
-  const record = screen.getByRole("button", { name: "录制检查并播报快捷键" })
-  fireEvent.click(record)
-  fireEvent.keyDown(record, { key: "x", code: "KeyX", ctrlKey: true, metaKey: true, shiftKey: true })
-  fireEvent.click(screen.getByRole("button", { name: "保存快捷键" }))
-  expect(saveSettings).toHaveBeenCalledWith({
-    shortcuts: { check_and_speak: "Control+Super+Shift+X", toggle_mute: null },
-  }, "快捷键已保存")
+const perform=vi.fn(async(_key:string,task:()=>Promise<unknown>)=>{try{await task();return true}catch{return false}})
+vi.mock("@/lib/workspace",()=>({useWorkspace:()=>({snapshot:previewSnapshot,perform,pending:new Set()})}))
+vi.mock("@/lib/api",async original=>{const actual=await original<typeof import("@/lib/api")>();return {...actual,api:{...actual.api,settings:vi.fn().mockResolvedValue(actual.previewSnapshot.settings)}}})
+afterEach(()=>{cleanup();vi.clearAllMocks();previewSnapshot.settings.shortcuts={check_and_speak:null,toggle_mute:null}})
+it("immediately saves only the recorded field and keeps modifier identity",async()=>{
+ render(<ShortcutSettings />);const record=screen.getByRole("button",{name:"录入检查并播报快捷键"});fireEvent.click(record);fireEvent.keyDown(record,{key:"x",code:"KeyX",ctrlKey:true,metaKey:true,shiftKey:true});await waitFor(()=>expect(api.settings).toHaveBeenCalledWith({shortcuts:{check_and_speak:"Control+Super+Shift+X"}}));expect(screen.queryByRole("button",{name:"保存快捷键"})).toBeNull()
+})
+it("keeps the committed binding on cancel and registration failure; clear does not start recording",async()=>{
+ previewSnapshot.settings.shortcuts={check_and_speak:"Control+O",toggle_mute:"Alt+M"}
+ vi.mocked(api.settings).mockRejectedValueOnce(new Error("已被占用"))
+ render(<ShortcutSettings />);const record=screen.getByRole("button",{name:"录入检查并播报快捷键"});fireEvent.click(record);fireEvent.keyDown(record,{key:"Escape",code:"Escape"});expect(api.settings).not.toHaveBeenCalled();expect(record).toHaveTextContent("Control+O")
+ fireEvent.click(record);fireEvent.keyDown(record,{key:"k",code:"KeyK",ctrlKey:true});expect(await screen.findByText("已被占用")).toBeVisible();expect(record).toHaveTextContent("Control+O")
+ fireEvent.click(screen.getByRole("button",{name:"清除检查并播报快捷键"}));await waitFor(()=>expect(api.settings).toHaveBeenLastCalledWith({shortcuts:{check_and_speak:null}}));expect(record).not.toHaveTextContent("请按组合键")
 })

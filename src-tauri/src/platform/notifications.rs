@@ -61,7 +61,15 @@ fn open_readonly(path: &Path) -> Result<Connection, String> {
 }
 
 // Report what this Mac can read, including unsupported or unavailable cases.
-pub fn access_status() -> Value {
+pub fn access_status() -> Value { cached_access(Duration::from_secs(15)) }
+pub fn refresh_access_status() -> Value { cached_access(Duration::from_secs(2)) }
+fn cached_access(age:Duration)->Value {
+    static CACHE:OnceLock<Mutex<Option<(Instant,Value)>>>=OnceLock::new();
+    let mut cache=CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e|e.into_inner());
+    if let Some((at,status))=&*cache {if at.elapsed()<age{return status.clone();}}
+    let status=probe_access_status();*cache=Some((Instant::now(),status.clone()));status
+}
+fn probe_access_status() -> Value {
     #[cfg(target_os = "windows")]
     { return super::windows_notifications::access_status(); }
     #[cfg(not(target_os = "windows"))]
@@ -70,69 +78,46 @@ pub fn access_status() -> Value {
         .get("accessibility")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let mut denied = false;
-    let mut exists = false;
-    for path in candidates() {
-        // Opening the file probes Full Disk Access without querying notification bodies.
-        match std::fs::File::open(&path) {
-            Ok(_) => {
-                let apps = list_applications(&path).unwrap_or_default();
-                return json!({"available": true, "status": "available", "state": "available", "database": true,
-                    "accessibility": accessibility, "full_disk_access": true, "apps": apps,
-                    "message": "Notification database is readable; capture starts only when enabled",
-                    "detail": "Notification database is readable; capture starts only when enabled"});
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-                denied = true;
-                exists = true;
-            }
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                exists = true;
-            }
-            _ => {}
-        }
-    }
-    let status = if accessibility {
-        "banner_only"
-    } else if denied {
-        "permission_required"
-    } else {
-        "unavailable"
-    };
-    let message = if denied {
-        "Grant Full Disk Access to ORIS Desktop and reopen the app for notification history"
-    } else if accessibility {
-        "Only visible Accessibility banners are available. Banners without an identifiable originating app are marked unknown and cannot be routed to a selected app."
-    } else if exists {
-        "Notification database is not readable"
-    } else {
-        "No supported notification database was found; Accessibility can capture visible banners"
-    };
-    json!({"available": accessibility, "status": status, "state": status,
-        "database": false, "accessibility": accessibility, "full_disk_access": false, "apps": [],
-        "message": message, "detail": message})
+    inspect_paths(&candidates(), accessibility)
     }
 }
 
-fn list_applications(path: &Path) -> Result<Vec<Value>, String> {
-    let connection = open_readonly(path)?;
-    let schema = columns(&connection, "app")?;
-    if !schema.contains("identifier") {
-        return Err("Notification app metadata schema is unsupported".into());
+fn inspect_paths(paths: &[PathBuf], accessibility: bool) -> Value {
+    let mut denied = false; let mut readable = false; let mut unsupported = false; let mut failed = false;
+    for path in paths {
+        // Probe file access, then schema metadata only; do not query notification bodies.
+        match std::fs::File::open(path) {
+            Ok(_) => {
+                readable = true;
+                match open_readonly(path).and_then(|connection| {
+                    let fields = columns(&connection, "record")?;
+                    Ok(fields.contains("data") && ["delivered_date", "presented_date", "date"].iter().any(|key| fields.contains(*key)))
+                }) {
+                    Ok(true) => return diagnostic("readable", accessibility, true),
+                    Ok(false) => unsupported = true,
+                    Err(_) => failed = true,
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => denied = true,
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => failed = true,
+            _ => {}
+        }
     }
-    let mut statement = connection.prepare("SELECT DISTINCT identifier FROM app WHERE identifier IS NOT NULL ORDER BY identifier LIMIT 1000")
-        .map_err(|error| error.to_string())?;
-    let rows = statement
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(|error| error.to_string())?;
-    rows.map(|row| {
-        row.map(|bundle| {
-            let name = bundle.rsplit('.').next().unwrap_or(&bundle).to_owned();
-            json!({"bundle_id": bundle, "name": name})
-        })
-        .map_err(|error| error.to_string())
-    })
-    .collect()
+    let reason = if unsupported { "unsupported_schema" } else if failed || readable { "read_error" } else if denied { "permission_required" } else { "not_found" };
+    diagnostic(reason, accessibility, readable)
+}
+
+fn diagnostic(reason: &str, accessibility: bool, readable: bool) -> Value {
+    let database = reason == "readable";
+    let message = match reason {
+        "readable" => "通知存储可读取；只有开启采集后才接收所选应用的通知，不保证覆盖所有通知。",
+        "permission_required" => "系统拒绝访问通知历史文件。请检查 ORIS 的完全磁盘访问授权并重新检测；这不是发送通知权限。若系统提示需要退出，请自行退出并重新打开。",
+        "unsupported_schema" => "通知文件可访问，但系统存储格式尚不受支持；这不是权限拒绝。",
+        "read_error" => "通知存储检查失败，可能是文件占用或读取异常，请稍后重新检测；目前无法判断权限状态。",
+        _ => "未找到受支持位置的通知数据库，可能与系统版本或尚未生成通知历史有关；不能据此判断缺少权限。",
+    };
+    json!({"available":database || accessibility,"status":if database {"available"} else if accessibility {"banner_only"} else {reason},"database_status":reason,
+        "database":database,"accessibility":accessibility,"full_disk_access":readable,"apps":[],"message":message,"detail":message})
 }
 
 pub fn collect_since(timestamp_ms: i64) -> Result<Vec<CapturedNotification>, String> {
@@ -177,7 +162,7 @@ pub fn collect_since(timestamp_ms: i64) -> Result<Vec<CapturedNotification>, Str
         .unwrap_or(false);
     if !database_read && !accessibility && output.is_empty() {
         return Err(database_errors.first().cloned().unwrap_or_else(||
-            "Notification capture is unavailable. Enable Accessibility or Full Disk Access for ORIS Desktop.".into()));
+            "通知历史暂不可读取，请重新检测。系统权限、存储路径和格式都可能影响读取。".into()));
     }
     output.sort_by_key(|item| item.timestamp);
     Ok(deduplicate(output))
@@ -615,6 +600,25 @@ fn deduplicate(items: Vec<CapturedNotification>) -> Vec<CapturedNotification> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .collect(items, Instant::now())
+}
+
+#[cfg(test)]
+mod access_tests {
+    use super::*;
+    #[test]
+    fn access_probe_distinguishes_missing_invalid_and_supported_storage() {
+        let root=tempfile::tempdir().unwrap(); let path=root.path().join("db");
+        assert_eq!(inspect_paths(&[path.clone()],false)["database_status"],"not_found");
+        std::fs::write(&path,b"not sqlite").unwrap();
+        assert_eq!(inspect_paths(&[path.clone()],false)["database_status"],"read_error");
+        std::fs::remove_file(&path).unwrap();
+        let db=Connection::open(&path).unwrap(); db.execute_batch("CREATE TABLE other (value TEXT);").unwrap();
+        assert_eq!(inspect_paths(&[path.clone()],false)["database_status"],"unsupported_schema");
+        db.execute_batch("CREATE TABLE record (data BLOB, delivered_date REAL);").unwrap();
+        assert_eq!(inspect_paths(&[path],false)["database_status"],"readable");
+        let denied=diagnostic("permission_required",true,false);
+        assert_eq!(denied["status"],"banner_only");assert_eq!(denied["database_status"],"permission_required");
+    }
 }
 
 #[cfg(test)]

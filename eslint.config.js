@@ -12,6 +12,7 @@ export default defineConfig([
     "src-tauri/target/**",
     "src-tauri/gen/**",
     ".native-build/**",
+    ".release-builds/**",
   ]),
   {
     files: ["**/*.{ts,tsx}"],

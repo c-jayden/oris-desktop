@@ -1,0 +1,173 @@
+use crate::{domain::model::MailConfig, integrations::mail::MailMessage, storage::db::token_hash};
+use serde::{Deserialize, Serialize};
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReviewRun {
+    #[serde(default)]
+    pub attempt: String,
+    #[serde(default)]
+    pub model: String,
+    pub id: String,
+    pub source_id: String,
+    pub source_name: String,
+    #[serde(default)]
+    pub account_label: String,
+    pub from: String,
+    pub through: String,
+    pub account: String,
+    pub mailbox: String,
+    pub uid_validity: u32,
+    pub state: String,
+    pub total: usize,
+    pub completed: usize,
+    pub failed: usize,
+    pub error: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Analysis {
+    #[serde(default)]
+    pub purpose: Option<super::mail_policy::Purpose>,
+    #[serde(default, skip_serializing)]
+    pub verification: Option<super::mail_policy::CodeCandidate>,
+    #[serde(default)]
+    pub basis: String,
+    #[serde(default)]
+    pub fallback_reason: Option<String>,
+    pub category: String,
+    pub summary: String,
+    pub reason: String,
+    pub evidence: String,
+    pub deadline: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReviewItem {
+    pub key: String,
+    pub uid: u32,
+    pub state: String,
+    pub message: Option<MailMessage>,
+    pub header: Option<MailMessage>,
+    pub body_state: String,
+    pub body_error: Option<String>,
+    pub analysis: Option<Analysis>,
+    pub error: Option<String>,
+    pub summary_owner: Option<String>,
+    pub notification_job: Option<String>,
+    pub reminded_at: Option<i64>,
+}
+pub fn account(config: &MailConfig) -> String {
+    token_hash(
+        &serde_json::to_string(&(
+            config.host.to_ascii_lowercase(),
+            config.port,
+            &config.username,
+        ))
+        .unwrap_or_default(),
+    )
+}
+pub fn identity(account: &str, mailbox: &str, validity: u32, uid: u32) -> String {
+    let mailbox = if mailbox.eq_ignore_ascii_case("INBOX") {
+        "INBOX"
+    } else {
+        mailbox
+    };
+    token_hash(&serde_json::to_string(&(account, mailbox, validity, uid)).unwrap_or_default())
+}
+pub fn text(message: &MailMessage) -> String {
+    format!(
+        "{}\n{}\n{}\n{}",
+        message.subject,
+        message.from,
+        message.date,
+        message.body.chars().take(12000).collect::<String>()
+    )
+}
+pub fn parse_analysis(content: &str, message: &MailMessage) -> Result<Analysis, String> {
+    let mut result: Analysis = serde_json::from_str(content).map_err(|_| "AI结果格式无效，可重试")?;
+    let input = text(message);
+    if !["action", "important", "low"].contains(&result.category.as_str())
+        || result.summary.trim().is_empty()
+        || result.summary.chars().count() > 800
+        || result.reason.trim().is_empty()
+        || result.reason.chars().count() > 800
+        || result.evidence.trim().is_empty()
+        || result.evidence.chars().count() > 600
+        || !input.contains(&result.evidence)
+    {
+        return Err("AI结果缺少可核验的原文依据，可重试".into());
+    }
+    if result.deadline.as_ref().is_some_and(|d| {
+        d.trim().is_empty()
+            || d.chars().count() > 120
+            || !format!(
+                "{}\n{}",
+                message.subject,
+                message.body.chars().take(12000).collect::<String>()
+            )
+            .contains(d)
+    }) {
+        return Err("AI截止时间没有原文依据，可重试".into());
+    }
+    if let Some(purpose)=&result.purpose {
+        if !["account","business","promotion","verification_code","other","uncertain"].contains(&purpose.kind.as_str()) || purpose.evidence.trim().is_empty() || !input.contains(&purpose.evidence) {return Err("AI邮件类型缺少原文依据，可重试".into());}
+    }
+    if let Some(purpose)=&mut result.purpose {if purpose.kind=="verification_code" && (purpose.substantive_notice || super::mail_policy::substantive_notice(&input)) {purpose.kind="account".into();purpose.substantive_notice=true;}}
+    if result.verification.as_ref().is_some_and(|code|!super::mail_policy::valid_code_identity(message,code)) {result.verification=None;}
+    if result.purpose.as_ref().is_some_and(|p|p.kind=="verification_code") {
+        if let Some(purpose)=&mut result.purpose {if purpose.kind=="verification_code" && (purpose.substantive_notice || super::mail_policy::substantive_notice(&input)) {purpose.kind="account".into();purpose.substantive_notice=true;}}
+    if result.verification.as_ref().is_some_and(|code|super::mail_policy::valid_code_identity(message,code)) {
+            let evidence=super::mail_policy::code_cue(&input).unwrap_or_else(||message.subject.clone());
+            result.category="low".into();result.summary="验证码通知，不作为普通待办事项。".into();result.reason="一次性验证信息，仅新收到且有效的验证码会单独提醒。".into();result.evidence=evidence.clone();result.deadline=None;
+            if let Some(purpose)=&mut result.purpose {purpose.evidence=evidence;}
+        } else {
+            if let Some(purpose)=&mut result.purpose {purpose.kind="uncertain".into();purpose.substantive_notice=true;}
+            result.verification=None;
+        }
+    } else if let Some(candidate)=&result.verification {
+        result.summary=result.summary.replace(&candidate.code,"验证码");
+        result.reason=result.reason.replace(&candidate.code,"验证码");
+        if result.evidence.contains(&candidate.code) {result.evidence=super::mail_policy::code_cue(&input).unwrap_or_else(||message.subject.clone());}
+        if let Some(purpose)=&mut result.purpose {if purpose.evidence.contains(&candidate.code){purpose.evidence=result.evidence.clone();}}
+    }
+    result.basis="body".into();
+    result.fallback_reason=None;
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_the_standard_inbox_name_is_case_insensitive() {
+        assert_eq!(
+            identity("account", "inbox", 1, 7),
+            identity("account", "INBOX", 1, 7)
+        );
+        assert_ne!(
+            identity("account", "Archive", 1, 7),
+            identity("account", "archive", 1, 7)
+        );
+    }
+    #[test]
+    fn ai_evidence_and_deadlines_must_exist_in_the_supplied_mail() {
+        let mail = MailMessage {
+            uid: 1,
+            subject: "请回复".into(),
+            from: "fixture".into(),
+            date: "2026-10-01".into(),
+            body: "请于2026-10-10前回复。".into(),
+        };
+        let valid = r#"{"category":"action","summary":"请回复","reason":"原文有要求","evidence":"请于2026-10-10前回复。","deadline":"2026-10-10"}"#;
+        assert!(parse_analysis(valid, &mail).is_ok());
+        assert!(parse_analysis(&valid.replace("2026-10-10", "2026-11-10"), &mail).is_err());
+        assert!(parse_analysis(
+            &valid.replace("\"deadline\":\"2026-10-10\"", "\"deadline\":\"2026-10-01\""),
+            &mail
+        )
+        .is_err());
+        assert!(
+            parse_analysis(&valid.replace("\"action\"", "\"execute_command\""), &mail).is_err()
+        );
+    }
+}

@@ -7,6 +7,7 @@ use crate::{
 
 fn job(private: bool) -> Job {
     Job {
+                summary_event_ids: Vec::new(), summary_mode: None, archived: false, deleted: false,
         id: "one".into(),
         source_id: "source".into(),
         source_name: "Test".into(),

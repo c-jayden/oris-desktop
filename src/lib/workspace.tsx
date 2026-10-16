@@ -29,9 +29,10 @@ interface Workspace {
   preview: boolean
   actionCompletion: { key: string; sequence: number } | null
   pending: Set<string>
-  feedback: { id: number; message: string; error: boolean } | null
+  feedback: { id: number; message: string; error: boolean; operation?: string } | null
   refresh: () => Promise<boolean>
   dismissFeedback: () => void
+  setFeedbackContext: (context: string) => void
   perform: (
     key: string,
     task: () => Promise<unknown>,
@@ -59,13 +60,29 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const mounted = useRef(false)
   const lastSnapshotRequest = useRef(0)
   const feedbackSequence = useRef(0)
+  const feedbackContext = useRef("")
+  const feedbackEpoch = useRef(0)
+  const preferenceSequence = useRef(0)
+  const preferenceQueue = useRef<Promise<unknown>>(Promise.resolve())
+  const preferenceCount = useRef(0)
+  const preferenceWrites = useRef(new Map<"theme"|"salutation", {version:number;value:string}>())
+  const committedPreferences = useRef({theme:previewSnapshot.settings.theme,salutation:previewSnapshot.settings.salutation})
+  const projectPreferences = useCallback((next:Snapshot):Snapshot => ({...next,settings:{...next.settings,...Object.fromEntries([...preferenceWrites.current].map(([key,entry])=>[key,entry.value]))}}),[])
+
+  const setFeedbackContext = useCallback((context: string) => {
+    if (feedbackContext.current === context) return
+    feedbackContext.current = context
+    feedbackEpoch.current += 1
+    setFeedback(null)
+  }, [])
   // Fetch backend state. The request number keeps a slow old reply from replacing newer data.
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (scope = feedbackEpoch.current) => {
     const request = ++lastSnapshotRequest.current
     try {
       const next = await api.snapshot()
       if (mounted.current && request === lastSnapshotRequest.current) {
-        setSnapshot(next)
+        committedPreferences.current={theme:next.settings.theme,salutation:next.settings.salutation}
+        setSnapshot(projectPreferences(next))
         setReady(true)
       }
       return true
@@ -80,7 +97,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         } : current)
         setReady(false)
         setConfirmation(null)
-        setFeedback({
+        if (scope === feedbackEpoch.current) setFeedback({
           id: ++feedbackSequence.current,
           message: `无法读取本机状态：${errorText(error)}`,
           error: true,
@@ -91,7 +108,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (mounted.current && request === lastSnapshotRequest.current)
         setLoading(false)
     }
-  }, [])
+  }, [projectPreferences])
   useEffect(() => {
     mounted.current = true
     let active = true
@@ -136,27 +153,32 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       success?: SuccessMessage
     ) => {
       if (inFlight.current.has(key)) return false
+      const scope = feedbackEpoch.current
       // A new explicit action replaces feedback from the previous attempt.
-      setFeedback(null)
+      setFeedback((current) => current?.error && current.operation === key ? current : null)
       inFlight.current.add(key)
       setPending(new Set(inFlight.current))
       try {
         const result = await task()
-        const refreshed = await refresh()
-        if (refreshed)
+        const refreshed = await refresh(scope)
+        if (refreshed && scope === feedbackEpoch.current && mounted.current)
           setActionCompletion({ key, sequence: ++actionSequence.current })
-        if (success && refreshed)
+        if (success && refreshed && scope === feedbackEpoch.current && mounted.current)
           setFeedback({
             id: ++feedbackSequence.current,
             message: typeof success === "function" ? success(result) : success,
             error: false,
+            operation: key,
           })
+        if (!success && refreshed && scope === feedbackEpoch.current && mounted.current) setFeedback(null)
         return true
       } catch (error) {
-        setFeedback({
+        if (desktopAvailable()) void api.reportFailure(key).catch(() => {})
+        if (scope === feedbackEpoch.current && mounted.current) setFeedback({
           id: ++feedbackSequence.current,
           message: errorText(error),
           error: true,
+          operation: key,
         })
         return false
       } finally {
@@ -166,11 +188,37 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     },
     [refresh]
   )
-  const saveSettings = useCallback(
-    (patch: SettingsPatch, message?: string) =>
-      perform("settings", () => api.settings(patch), message),
-    [perform]
-  )
+  const saveSettings = useCallback((patch:SettingsPatch,message?:string):Promise<boolean> => {
+    const keys=Object.keys(patch)
+    if (!keys.length || !keys.every(key=>key==="theme"||key==="salutation")) return perform("settings",()=>api.settings(patch),message)
+    // Only presentation preferences are optimistic. Writes are serialized; newest UI intent wins.
+    const fields=keys as ("theme"|"salutation")[]
+    const version=++preferenceSequence.current,scope=feedbackEpoch.current
+    for(const key of fields)preferenceWrites.current.set(key,{version,value:String(patch[key])})
+    setSnapshot(current=>projectPreferences(current))
+    preferenceCount.current++;inFlight.current.add("preferences");setPending(new Set(inFlight.current))
+    const task=preferenceQueue.current.then(async()=>{
+      let currentIntent=false
+      try {
+        const saved=await api.settings(patch)
+        for(const key of fields){Object.assign(committedPreferences.current,{[key]:saved[key]});if(preferenceWrites.current.get(key)?.version===version){preferenceWrites.current.delete(key);currentIntent=true}}
+        if(mounted.current)setSnapshot(current=>projectPreferences({...current,settings:{...current.settings,...committedPreferences.current}}))
+        const refreshed=await refresh(scope)
+        if(message&&refreshed&&currentIntent&&version===preferenceSequence.current&&scope===feedbackEpoch.current&&mounted.current)setFeedback({id:++feedbackSequence.current,message,error:false,operation:"preferences"})
+        return true
+      } catch(error) {
+        for(const key of fields)if(preferenceWrites.current.get(key)?.version===version){preferenceWrites.current.delete(key);currentIntent=true}
+        if(mounted.current)setSnapshot(current=>projectPreferences({...current,settings:{...current.settings,...committedPreferences.current}}))
+        if(currentIntent&&scope===feedbackEpoch.current&&mounted.current)setFeedback({id:++feedbackSequence.current,message:`偏好未保存，已恢复原值：${errorText(error)}`,error:true,operation:"preferences"})
+        return false
+      } finally {
+        preferenceCount.current--;if(!preferenceCount.current)inFlight.current.delete("preferences")
+        if(mounted.current)setPending(new Set(inFlight.current))
+      }
+    })
+    preferenceQueue.current=task
+    return task
+  },[perform,refresh,projectPreferences])
   const value = useMemo<Workspace>(
     () => ({
       snapshot,
@@ -182,6 +230,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       feedback,
       refresh,
       dismissFeedback: () => setFeedback(null),
+      setFeedbackContext,
       perform,
       saveSettings,
       confirm: setConfirmation,
@@ -202,6 +251,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       actionCompletion,
       feedback,
       refresh,
+      setFeedbackContext,
       perform,
       saveSettings,
       confirmation,

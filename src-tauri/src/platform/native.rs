@@ -95,7 +95,7 @@ pub fn permissions() -> PermissionReport {
     {
         let permission = unsafe { ffi::take_json(ffi::oris_permissions_snapshot()) };
         let (full_disk_access, full_disk_detail) = full_disk_access_probe();
-        match permission {
+        return match permission {
             Ok(value) => PermissionReport {
                 camera: value
                     .get("camera")
@@ -120,16 +120,16 @@ pub fn permissions() -> PermissionReport {
                 full_disk_access,
                 full_disk_detail: format!("{full_disk_detail} 原生权限检查失败：{error}"),
             },
-        }
+        };
     }
     #[cfg(target_os = "windows")]
-    PermissionReport {
+    { return PermissionReport {
         camera: super::windows_camera::permission_status().into(),
         accessibility: true,
         input_monitoring: true,
         full_disk_access: "not_required".into(),
         full_disk_detail: "Windows notification access is requested separately when that source is enabled.".into(),
-    }
+    }; }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     PermissionReport {
         camera: "unavailable".into(),
@@ -391,4 +391,12 @@ pub fn request_notification_permission() -> Result<(), String> {
     { return open_settings("notifications"); }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     Err("Notification listening is unsupported on this platform".into())
+}
+
+#[cfg(target_os="macos")]
+pub fn show_code_alert(id:&str,source:&str,subject:&str,code:&str,expires_at:i64)->Result<(),String>{
+    unsafe extern "C" { fn oris_code_alert_present(payload:*const std::ffi::c_char)->i32; }
+    let payload=serde_json::json!({"id":id,"source":source,"subject":subject,"code":code,"expires_at":expires_at}).to_string();
+    let payload=std::ffi::CString::new(payload).map_err(|_|"验证码提醒格式无效")?;
+    if unsafe{oris_code_alert_present(payload.as_ptr())}==1{Ok(())}else{Err("验证码提醒未展示".into())}
 }

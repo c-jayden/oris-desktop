@@ -25,18 +25,20 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { cn } from "@/lib/utils"
 
 export function TextField({
   label,
   description,
+  action,
   ...props
-}: ComponentProps<typeof Input> & { label: string; description?: string }) {
+}: ComponentProps<typeof Input> & { label: string; description?: string; action?: ReactNode }) {
   const generated = useId()
   const id = props.id ?? generated
   return (
     <Field data-disabled={props.disabled}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <Input {...props} id={id} />
+      {action ? <div className="field-input-action"><Input {...props} id={id} />{action}</div> : <Input {...props} id={id} />}
       {description && <FieldDescription>{description}</FieldDescription>}
     </Field>
   )
@@ -107,21 +109,6 @@ export function NumberField({
         <InputGroupAddon align="inline-end" className="number-stepper-actions">
           <InputGroupButton
             size="icon-sm"
-            aria-label={`减少${label}`}
-            aria-controls={id}
-            disabled={
-              unavailable ||
-              (current !== null &&
-                props.min !== undefined &&
-                current <= Number(props.min))
-            }
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => adjust(-1)}
-          >
-            <ChevronDown aria-hidden="true" />
-          </InputGroupButton>
-          <InputGroupButton
-            size="icon-sm"
             aria-label={`增加${label}`}
             aria-controls={id}
             disabled={
@@ -134,6 +121,21 @@ export function NumberField({
             onClick={() => adjust(1)}
           >
             <ChevronUp aria-hidden="true" />
+          </InputGroupButton>
+          <InputGroupButton
+            size="icon-sm"
+            aria-label={`减少${label}`}
+            aria-controls={id}
+            disabled={
+              unavailable ||
+              (current !== null &&
+                props.min !== undefined &&
+                current <= Number(props.min))
+            }
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => adjust(-1)}
+          >
+            <ChevronDown aria-hidden="true" />
           </InputGroupButton>
         </InputGroupAddon>
       </InputGroup>
@@ -149,6 +151,7 @@ export function ChoiceField({
   onChange,
   description,
   disabled,
+  wrapOptions = false,
 }: {
   label: string
   value: string
@@ -156,16 +159,17 @@ export function ChoiceField({
   onChange: (value: string) => void
   description?: string
   disabled?: boolean
+  wrapOptions?: boolean
 }) {
   const id = useId()
   return (
-    <Field data-disabled={disabled}>
+    <Field data-disabled={disabled} className={cn(wrapOptions && "wrapped-choice")}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <Select value={value} onValueChange={onChange} disabled={disabled}>
         <SelectTrigger id={id} className="w-full">
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent position={wrapOptions ? "popper" : undefined} className={cn(wrapOptions && "wrapped-choice-options")}>
           <SelectGroup>
             {options.map((option) => (
               <SelectItem key={option.value} value={option.value}>

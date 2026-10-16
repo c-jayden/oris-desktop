@@ -1,7 +1,18 @@
 // Keep the menu-bar indicator in sync without depending on an open React window.
 use crate::app::core::Core;
 use std::{sync::Arc, time::Duration};
-use tauri::tray::TrayIcon;
+use tauri::{tray::TrayIcon, Manager};
+
+// Both the tray click and its menu action restore the same window and Dock state.
+pub fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        #[cfg(target_os = "macos")]
+        let _ = app.set_dock_visibility(true);
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
 
 pub fn start(core: Arc<Core>, tray: TrayIcon) {
     tauri::async_runtime::spawn(async move {
@@ -28,12 +39,12 @@ pub fn start(core: Arc<Core>, tray: TrayIcon) {
                         "ORIS · 暂无待播消息".into()
                     };
                     if let Err(error) = icon_result.and_then(|_| tray.set_tooltip(Some(label))) {
-                        log::warn!("Could not update the tray indicator: {error}");
+                        log::warn!("TRAY_UPDATE_FAILED category={}", crate::app::diagnostics::category(&error.to_string()));
                     } else {
                         displayed = Some(count);
                     }
                 }
-                Err(error) => log::warn!("Could not read the tray queue count: {error}"),
+                Err(error) => log::warn!("TRAY_QUEUE_FAILED category={}", crate::app::diagnostics::category(&error.to_string())),
                 _ => {}
             }
             // Changes wake this task immediately. The timer also catches message expiry.

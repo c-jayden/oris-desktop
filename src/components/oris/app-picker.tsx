@@ -1,6 +1,6 @@
 // Choose an app by its local display name; keep bundle IDs out of the main form.
 import { useEffect, useMemo, useState } from "react"
-import { AppWindow } from "lucide-react"
+import { AppWindow, Check } from "lucide-react"
 import { api, type NotificationApp } from "@/lib/api"
 import {
   appSearchTerms,
@@ -29,16 +29,20 @@ export function AppPicker({
   onSelect,
   selectedApp,
   excluded,
+  values,
 }: {
   value: string
   onSelect: (app: NotificationApp) => void
   selectedApp?: NotificationApp
+  values?: string[]
   excluded: string[]
 }) {
   const [apps, setApps] = useState<NotificationApp[]>([])
   const [query, setQuery] = useState("")
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
+  const [attempt, setAttempt] = useState(0)
+  const selected = values ?? (value ? [value] : [])
   useEffect(() => {
     let active = true
     void api
@@ -49,7 +53,7 @@ export function AppPicker({
       .catch(() => {
         if (active)
           setError(
-            "无法读取应用列表，请稍后重试，或在更多设置中手动填写应用标识。"
+            "无法读取系统应用列表，请重试。"
           )
       })
       .finally(() => {
@@ -58,7 +62,7 @@ export function AppPicker({
     return () => {
       active = false
     }
-  }, [])
+  }, [attempt])
   const indexedApps = useMemo(
     () => apps.map((app) => ({ app, terms: appSearchTerms(app) })),
     [apps]
@@ -88,14 +92,15 @@ export function AppPicker({
           <Button
             key={app.bundle_id}
             type="button"
-            variant={value === app.bundle_id ? "secondary" : "ghost"}
+            variant={selected.includes(app.bundle_id) ? "secondary" : "ghost"}
             className="app-picker-option justify-start"
-            aria-pressed={value === app.bundle_id}
+            aria-pressed={selected.includes(app.bundle_id)}
             disabled={excluded.includes(app.bundle_id)}
             onClick={() => onSelect(app)}
           >
             <AppIcon app={app} />
             <span className="truncate">{app.name}</span>
+            {selected.includes(app.bundle_id) && <Check className="ml-auto size-4" aria-hidden="true" />}
             {excluded.includes(app.bundle_id) && (
               <span className="ml-auto text-xs">已添加</span>
             )}
@@ -105,11 +110,12 @@ export function AppPicker({
           <p className="form-hint">
             {loading
               ? "正在读取应用列表…"
-              : "没有找到应用。可换个名称搜索，或在更多设置中手动填写。"}
+              : "没有找到应用，请换个名称搜索，或确认应用已安装。"}
           </p>
         )}
       </div>
-      {value && (
+      {values && <p className="form-hint">已选择 {values.length} 个应用，可多选。</p>}
+      {!values && value && (
         <p className="form-hint">
           已选择：
           {apps.find((app) => app.bundle_id === value)?.name ||
@@ -117,7 +123,7 @@ export function AppPicker({
             value}
         </p>
       )}
-      {error && <p className="form-hint">{error}</p>}
+      {error && <div><p className="form-hint" role="alert">{error}</p><Button type="button" variant="outline" size="sm" onClick={() => { setLoading(true); setError(""); setAttempt((n) => n + 1) }}>重新读取应用列表</Button></div>}
     </div>
   )
 }

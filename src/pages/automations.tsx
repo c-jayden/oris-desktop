@@ -10,9 +10,11 @@ import {
 } from "lucide-react"
 import { api, type AutomationRule } from "@/lib/api"
 import { useWorkspace } from "@/lib/workspace"
-import { fullTime } from "@/lib/presentation"
+import { sortRuns } from "@/lib/automation-runs"
+import { AutomationHistory, AutomationRunRow } from "@/components/oris/automation-history"
+import { revealInvalidField } from "@/lib/editor-tabs"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import {
   Dialog,
   DialogContent,
@@ -74,6 +76,8 @@ function RuleEditor({
       timeout_seconds: 30,
     }
   )
+  const [section, setSection] = useState("basic")
+  const [invalid, setInvalid] = useState(false)
   const [args, setArgs] = useState(rule.args.join("\n"))
   const save = async (event: FormEvent) => {
     event.preventDefault()
@@ -97,7 +101,7 @@ function RuleEditor({
         if (!open && !pending.has("automation-save")) onClose()
       }}
     >
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="sm:max-w-xl mail-source-dialog">
         <DialogHeader>
           <DialogTitle>{original ? "编辑自动化" : "添加自动化"}</DialogTitle>
           <DialogDescription>
@@ -105,12 +109,17 @@ function RuleEditor({
           </DialogDescription>
         </DialogHeader>
         <form
+          onInvalidCapture={(event) => { setInvalid(true); revealInvalidField(event, setSection) }}
           onSubmit={(event) => {
             void save(event)
           }}
         >
           <div className="dialog-form">
+            <Tabs className="editor-tabs" value={section} onValueChange={setSection}>
+              <TabsList variant="line" aria-label="自动化设置"><TabsTrigger value="basic" id="automation-basic-tab" aria-controls="automation-basic-panel">基本设置</TabsTrigger><TabsTrigger value="advanced" id="automation-advanced-tab" aria-controls="automation-advanced-panel">参数与高级设置</TabsTrigger></TabsList>
+              {invalid && <p className="form-hint" role="alert">请检查当前页中未填写或超出范围的项目。</p>}
             <FieldGroup>
+              <div className="flex flex-col gap-5" id="automation-basic-panel" role="tabpanel" aria-labelledby="automation-basic-tab" data-form-section="basic" hidden={section !== "basic"}>
               <TextField
                 label="名称"
                 value={rule.name}
@@ -186,8 +195,8 @@ function RuleEditor({
                   {rule.executable || "尚未选择文件"}
                 </span>
               </div>
-              <details className="source-options">
-                <summary>参数与高级设置（选填）</summary>
+              </div>
+              <div id="automation-advanced-panel" role="tabpanel" aria-labelledby="automation-advanced-tab" data-form-section="advanced" hidden={section !== "advanced"}>
                 <FieldGroup>
                   <TextField
                     label="手动填写程序路径"
@@ -229,8 +238,9 @@ function RuleEditor({
                     required
                   />
                 </FieldGroup>
-              </details>
+              </div>
             </FieldGroup>
+            </Tabs>
             <Preference
               label="启用这条自动化"
               description="开启后符合条件的事件会自动运行此程序。"
@@ -267,7 +277,7 @@ export function AutomationsPage() {
   const [editor, setEditor] = useState<{ rule: AutomationRule | null } | null>(
     null
   )
-  const [expandedRun, setExpandedRun] = useState<string | null>(null)
+  const latest = sortRuns(snapshot.automation_runs)[0]
   return (
     <div className="content-page">
       <div className="flex items-start justify-between gap-4">
@@ -367,50 +377,7 @@ export function AutomationsPage() {
           ))}
         </div>
       )}
-      <Separator className="form-separator" />
-      <h3 className="section-heading">最近执行</h3>
-      {snapshot.automation_runs.length === 0 ? (
-        <p className="section-description">
-          规则执行后，结果和错误会显示在这里。
-        </p>
-      ) : (
-        snapshot.automation_runs.map((run) => (
-          <div key={run.id} className="border-b border-border py-4">
-            <div className="flex items-center gap-3">
-              <div className="flex-1">
-                <p className="text-sm">{run.rule_name}</p>
-                <p className="form-hint">{fullTime(run.started_at)}</p>
-              </div>
-              <Badge
-                variant={
-                  !run.finished_at
-                    ? "secondary"
-                    : run.success
-                      ? "outline"
-                      : "destructive"
-                }
-              >
-                {!run.finished_at ? "运行中" : run.success ? "完成" : "失败"}
-              </Badge>
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-expanded={expandedRun === run.id}
-                onClick={() =>
-                  setExpandedRun(expandedRun === run.id ? null : run.id)
-                }
-              >
-                {expandedRun === run.id ? "收起" : "详情"}
-              </Button>
-            </div>
-            {expandedRun === run.id && (
-              <pre className="code-block mt-3 break-words whitespace-pre-wrap">
-                {run.error || run.output || "程序没有输出文本。"}
-              </pre>
-            )}
-          </div>
-        ))
-      )}
+      {latest && <><Separator className="form-separator" /><div className="flex items-center justify-between gap-3"><h3 className="section-heading">最近一次执行</h3><AutomationHistory /></div><AutomationRunRow key={latest.id} run={latest} /></>}
       {editor && (
         <RuleEditor
           key={editor.rule?.id || "new"}

@@ -73,6 +73,7 @@ function SheetContent({
               variant="ghost"
               className="absolute top-3 right-3"
               size="icon-sm"
+              aria-label="关闭"
             >
               <XIcon />
               <span className="sr-only">关闭</span>

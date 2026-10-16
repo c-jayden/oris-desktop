@@ -66,7 +66,7 @@ export function SampleStatus() {
           )}
           <Button
             size="sm"
-            variant="ghost"
+            variant="outline"
             disabled={busy}
             onClick={() =>
               void perform(`sample:${job.id}`, () => api.job(job.id, "skip"))

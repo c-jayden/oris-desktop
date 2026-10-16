@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { StrictMode } from "react"
 import { beforeEach, afterEach, expect, it, vi } from "vitest"
 import {
   cleanup,
@@ -133,16 +134,20 @@ it("starts with general settings and saves an empty salutation", async () => {
   )
 })
 
-it("saves Dock visibility independently of login startup", async () => {
-  render(
-    <WorkspaceProvider>
-      <SettingsPage />
-    </WorkspaceProvider>
-  )
-  const toggle = await screen.findByRole("switch", { name: "在 Dock 中显示" })
-  expect(toggle).toBeChecked()
-  fireEvent.click(toggle)
-  await waitFor(() =>
-    expect(api.settings).toHaveBeenCalledWith({ show_in_dock: false })
-  )
+it("uses automatic window Dock visibility and preserves login startup", async () => {
+  render(<WorkspaceProvider><SettingsPage /></WorkspaceProvider>)
+  expect(await screen.findByRole("heading", { name: "通用设置" })).toBeVisible()
+  expect(screen.queryByRole("switch", { name: "在 Dock 中显示" })).toBeNull()
+  expect(screen.getByRole("switch", { name: "登录时启动" })).toBeVisible()
+})
+
+it("opens general connection settings before scrolling and highlighting the exact group", async () => {
+  const original=HTMLElement.prototype.scrollTo
+  const scroll=vi.fn();HTMLElement.prototype.scrollTo=scroll
+  try {
+    render(<StrictMode><WorkspaceProvider><SettingsPage initialSection="connection" /></WorkspaceProvider></StrictMode>)
+    expect(await screen.findByLabelText("监听范围")).toBeVisible()
+    await waitFor(()=>expect(scroll).toHaveBeenCalledWith(expect.objectContaining({behavior:"auto"})))
+    expect(screen.getByLabelText("连接设置")).toHaveAttribute("data-highlight","true")
+  } finally {HTMLElement.prototype.scrollTo=original}
 })

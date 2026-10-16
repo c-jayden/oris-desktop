@@ -195,13 +195,19 @@ async fn fail_active(core: &Core, id: &str, generation: u64, error: String) -> R
 async fn summary_loop(core: Arc<Core>) {
     loop {
         if let Err(e) = summary_tick(&core).await {
-            log::warn!("Summary loop: {e}");
+            log::warn!("SUMMARY_FAILED category={}", super::diagnostics::category(&e));
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }
 // A claimed briefing is summarized from its fixed originals, never from other summaries.
 async fn summary_tick(core: &Arc<Core>) -> Result<(), String> {
+    if let Some(batch)=core.db.claim_external_batch(now_ms()).await? {
+        let result=if batch.use_ai {let config=core.settings.read().await.summary.clone();Some(services::summarize_briefing(&config,&batch.events).await)}else{None};
+        if let Some(job)=core.db.finish_external_batch(batch,result).await?{core.fire("message.received",Some(job.source_id.clone()),json!({"job_id":job.id,"title":job.title,"text":job.original_text}));}
+        core.changed();
+    }
+
     let backlog = core.db.backlog_pending().await?;
     for job in core.db.pending_jobs().await? {
         if job.status != "pending_summary" || job.handled || job.ready_at > now_ms() { continue; }
@@ -217,7 +223,7 @@ async fn summary_tick(core: &Arc<Core>) -> Result<(), String> {
         };
         if job.kind != "briefing" && !source.summary_enabled {
             core.db.edit_job(&job.id, |j| {
-                if j.status == "pending_summary" { j.text = j.original_text.clone(); j.status = "queued".into(); }
+                if j.status == "pending_summary" { j.text = j.original_text.clone(); j.summary_mode = Some("original".into()); j.status = "queued".into(); }
                 Ok(())
             }).await?;
             continue;
@@ -258,7 +264,7 @@ async fn summary_tick(core: &Arc<Core>) -> Result<(), String> {
 
 async fn delivery_loop(core: Arc<Core>) {
     loop {
-        if let Err(error) = delivery_tick(&core).await { log::warn!("Delivery loop: {error}"); }
+        if let Err(error) = delivery_tick(&core).await { log::warn!("DELIVERY_FAILED category={}", super::diagnostics::category(&error)); }
         tokio::time::sleep(Duration::from_millis(400)).await;
     }
 }
@@ -607,7 +613,13 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
                 let validity = batch.cursor.uid_validity;
                 let mut ingest_failed = false;
                 for message in batch.messages {
+                    let identity=match core.db.cache_mail(&crate::domain::mail_review::account(&cfg),&cfg.mailbox,validity,message.clone()).await {Ok(key)=>key,Err(_)=>{ingest_failed=true;break;}};
+                    let delivery=match super::live_mail::classify(&core,&source,&cfg,&identity,&message).await {Ok(value)=>value,Err(_)=>{ingest_failed=true;break;}};
+                    if matches!(delivery,super::live_mail::Delivery::Consumed){continue;}
+                    let notice=match delivery{super::live_mail::Delivery::Notice(text)=>Some(text),_=>None};
                     let input = Incoming {
+                        mail_notice:notice,
+                        mail_identity:Some(identity),
                         title: message.subject,
                         body: format!("发件人：{}\n{}", message.from, message.body)
                             .chars()

@@ -13,6 +13,9 @@ export type JobAction =
   | "handled"
   | "unhandled"
   | "cancel"
+  | "archive"
+  | "restore"
+  | "delete"
 export type PresenceAction =
   | "enroll"
   | "enroll_add"
@@ -70,6 +73,7 @@ export interface PermissionReport {
   full_disk_detail: string
 }
 export interface Settings {
+  theme: "light" | "dark" | "system"
   show_in_dock: boolean
   salutation: string
   speech: {
@@ -108,8 +112,9 @@ export interface Settings {
   autostart: boolean
 }
 export type SettingsPatch = Partial<
-  Omit<Settings, "speech" | "summary" | "server">
+  Omit<Settings, "speech" | "summary" | "server" | "shortcuts">
 > & {
+  shortcuts?: Partial<Settings["shortcuts"]>
   speech?: Partial<Settings["speech"]>
   summary?: Partial<Settings["summary"]>
   server?: Partial<Settings["server"]>
@@ -138,6 +143,9 @@ export interface EventRecord {
   handled: boolean
 }
 export interface Job {
+  summary_mode?: "ai" | "original" | "fallback" | "filtered" | "notice" | null
+  archived?: boolean
+  deleted?: boolean
   id: string
   source_id: string
   source_name: string
@@ -202,6 +210,16 @@ export interface OutputDevice {
 }
 // One complete view of backend state used to render the app.
 export interface Snapshot {
+  summary_readiness?: {ready:boolean;missing:string[]}
+  configuration?: {
+    store: "files"
+    config_path: string
+    env_path: string
+    log_path: string
+    client_theme_pending: boolean
+    overrides: { field: string; variable: string; origin: string }[]
+    legacy_migration: { attempted: boolean; pending: number; error?: string }
+  }
   history_lock: { enabled: boolean; locked: boolean; error?: string | null }
   capabilities?: Record<string, unknown>
   shortcut_error?: string | null
@@ -228,6 +246,8 @@ export interface Snapshot {
     duration_ms: number | null
   }
   diagnostics: {
+    api_bound?: Settings["server"] | null
+    api_addresses?: {interface:string;address:string;url:string;private:boolean}[]
     api_running: boolean
     api_error: string | null
     notification_access: Record<string, unknown>
@@ -238,6 +258,7 @@ export interface Snapshot {
 }
 export const desktopAvailable = () => isTauri()
 export const defaultSettings: Settings = {
+  theme: "system",
   show_in_dock: true,
   salutation: "先生",
   speech: {
@@ -318,7 +339,29 @@ async function command<T>(
   return invoke<T>(name, args)
 }
 // Small UI-facing methods map to Rust command names and argument shapes.
+export interface MailReviewRun { scope_id?:string;analysis_started?:boolean;attempt?:string; reused?:boolean;can_summarize?:boolean;updated_at?:number; summary_job?:string|null;summary_status?:string|null;header_only?:number; id:string;source_id:string;source_name:string;account_label?:string;from:string;through:string;mailbox:string;uid_validity:number;state:string;total:number;completed:number;failed:number;error:string|null;created_at:number;model:string }
+export interface MailReviewItem { key:string;uid:number;state:string;message:{uid:number;subject:string;from:string;date:string;body:string}|null;header?:{uid:number;subject:string;from:string;date:string;body:string}|null;body_state?:string;body_error?:string|null;analysis:{purpose?:{kind:string;evidence:string;substantive_notice:boolean}|null;basis?:string;fallback_reason?:string|null;category:"action"|"important"|"low";summary:string;reason:string;evidence:string;deadline:string|null}|null;error:string|null;summary_owner:string|null;notification_job:string|null;reminded_at:number|null }
 export const api = {
+  reuseMailReviewResults:(id:string)=>command<MailReviewRun>("reuse_mail_review_results",{id}),
+  mailReviewBody:(id:string,uid:number)=>command<MailReviewItem>("get_mail_review_body",{id,uid}),
+  planMailReview: (source_id:string,from:string,through:string) => command<MailReviewRun>("plan_mail_review",{source_id,from,through}),
+  replayMailReviewSummary:(id:string,request_id:string)=>command<string>("replay_mail_review_summary",{id,request_id}),
+  enqueueMailReviewSummary:(id:string)=>command<string>("enqueue_mail_review_summary",{id}),
+  startMailReview: (id:string) => command<void>("start_mail_review",{id}),
+  cancelMailReview: (id:string) => command<void>("cancel_mail_review",{id}),
+  mailReviews: () => desktopAvailable() ? command<MailReviewRun[]>("get_mail_reviews") : Promise.resolve([]),
+  mailReviewItems: (id:string,before:number|null=null,category:string|null=null) => desktopAvailable() ? command<{items:MailReviewItem[];next:number|null}>("get_mail_review_items",{id,before,category}) : Promise.resolve({items:[],next:null}),
+  mailSetup: (draft: Source, password: string, save: boolean) => command<{saved:boolean;activated:boolean;success:boolean;message:string}>("mail_setup", {draft,password,save}),
+  automationRuns: (cursor: [number, string] | null = null) => desktopAvailable() ? command<{items: AutomationRun[]; next_cursor: [number, string] | null}>("get_automation_runs", { cursor }) : Promise.resolve({items: previewSnapshot.automation_runs, next_cursor: null}),
+  saveNotificationApps: (bundle_ids: string[], source_id: string | null) => command<void>("save_notification_apps", { bundle_ids, source_id }),
+  recheckNotifications: () => command<void>("recheck_notifications"),
+  removeSecret: (name: string) => command<void>("remove_secret", { name }),
+  openLogs: () => command<void>("open_logs_folder"),
+  openConfig: () => command<void>("open_config_folder"),
+  clearOverride: (variable: string) => command<void>("clear_environment_override", { variable }),
+  adoptTheme: (theme: string) => command<void>("adopt_legacy_theme", { theme }),
+  migrateCredentials: () => command<void>("migrate_legacy_credentials"),
+  reportFailure: (operation: string) => command<void>("report_operation_failure", { operation: operation.split(":")[0], category: "unknown" }),
   checkAndSpeak: () => command<void>("check_and_speak"),
   setMuted: (muted: boolean) => command<void>("set_muted", { muted }),
   configureHistoryPassword: (password: string) =>

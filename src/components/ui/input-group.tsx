@@ -94,6 +94,7 @@ function InputGroupButton({
     <Button
       type={type}
       data-size={size}
+      tooltip={size?.startsWith("icon") ? props["aria-label"] : undefined}
       variant={variant}
       className={cn(inputGroupButtonVariants({ size }), className)}
       {...props}

@@ -9,6 +9,13 @@ Built with Tauri 2, Rust, React, TypeScript, Tailwind CSS v4 and shadcn/ui.
 See [PRODUCT.md](PRODUCT.md) for the approved behavior and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the code map.
 
+For a standalone Mac build that coexists with the existing development install,
+use `pnpm release:mac`. See [docs/MAC_RELEASE.md](docs/MAC_RELEASE.md) for isolated
+data/credentials under `~/.oris`, the separate API port, safe startup migration,
+installation and verification limits. The isolated Mac build ignores
+`ORIS_ENV_FILE` and reads `~/.oris/.env`; the legacy/default build keeps the
+environment lookup described below.
+
 **Current verification boundary — September 26, 2026:** this pass is source edits
 and static review only. No tests, compilation, app launches, cameras, live accounts
 or providers are run. Historical macOS check results do not validate the new
@@ -55,11 +62,18 @@ exists in a fresh checkout. MiniMax is sufficient for exact/manual speech;
 AI-generated event briefings also require the summary endpoint, model and key.
 IMAP accounts are optional. No other application's credentials are copied.
 
-For packaged installations, place configuration in the application's data
+For default/development builds, place configuration in the application's data
 directory, or supply `ORIS_ENV_FILE` with an absolute path. On macOS the data
 directory is `~/Library/Application Support/com.jaydenh.oris`. Credentials can
 also use macOS Keychain or Windows DPAPI-backed local storage. Environment
 configuration is loaded at startup and takes precedence; restart after edits.
+
+The standalone Mac release instead uses `~/.oris/config.toml` for ordinary
+settings and `~/.oris/.env` for secrets, with GUI saves applied immediately.
+Normal use does not access Keychain; legacy release credentials migrate once
+with existing authorization, and denied items require explicit retry. Private
+files are permission-restricted, not Keychain-encrypted. See
+[the standalone release guide](docs/MAC_RELEASE.md).
 
 Permissions are checked by feature. Camera permission belongs to camera
 assistance; notification access belongs to collection. No all-permissions screen

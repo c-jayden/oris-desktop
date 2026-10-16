@@ -1,37 +1,44 @@
-// A workspace password is independent of whether ORIS can speak in the background.
+// Password drafts exist only while the editor is mounted; backend authorization is unchanged.
 import { useState } from "react"
 import { api } from "@/lib/api"
 import { useWorkspace } from "@/lib/workspace"
+import { errorText } from "@/lib/presentation"
 import { Button } from "@/components/ui/button"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
 import { BusyButton, TextField } from "@/components/oris/form-controls"
 
+function PasswordEditor({enabled,onSaved,onBusy}:{enabled:boolean;onSaved:()=>void;onBusy:(busy:boolean)=>void}) {
+  const { refresh, confirm } = useWorkspace()
+  const [password,setPassword]=useState(""),[repeated,setRepeated]=useState("")
+  const [error,setError]=useState(""),[busy,setBusy]=useState(false)
+  return <DialogContent>
+    <DialogHeader><DialogTitle>{enabled?"修改客户端密码":"设置客户端密码"}</DialogTitle><DialogDescription>8–256 个字符；仅用于 ORIS。不会显示旧密码。</DialogDescription></DialogHeader>
+    <form onSubmit={async event=>{
+      event.preventDefault()
+      if(password!==repeated){setError("两次输入的密码不一致。");return}
+      if(Array.from(password).length<8||Array.from(password).length>256){setError("密码须为 8–256 个字符。");return}
+      if(busy)return
+      setBusy(true);onBusy(true);setError("")
+      try{await api.configureHistoryPassword(password);setPassword("");setRepeated("");await refresh();onSaved()}catch(e){setError(errorText(e))}finally{setBusy(false);onBusy(false)}
+    }}>
+      <div className="flex flex-col gap-4"><TextField label={enabled?"新密码":"设置密码"} type="password" autoComplete="new-password" required value={password} disabled={busy} onChange={e=>setPassword(e.target.value)} autoFocus /><TextField label="再次输入密码" type="password" autoComplete="new-password" required value={repeated} disabled={busy} onChange={e=>setRepeated(e.target.value)} />{error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}</div>
+      <DialogFooter className="mt-6">
+        {enabled && <Button type="button" variant="destructive" disabled={busy} className="mr-auto" onClick={()=>confirm({title:"移除客户端密码？",description:"之后打开 ORIS 将直接显示消息和设置。",label:"移除密码",destructive:true,onConfirm:async()=>{await api.configureHistoryPassword("");onSaved()}})}>移除密码</Button>}
+        <Button type="button" variant="outline" disabled={busy} onClick={onSaved}>取消</Button><BusyButton type="submit" busy={busy}>保存</BusyButton>
+      </DialogFooter>
+    </form>
+  </DialogContent>
+}
 export function HistoryLockSettings() {
-  const { snapshot, perform, pending, confirm } = useWorkspace()
-  const [password, setPassword] = useState("")
-  const [repeated, setRepeated] = useState("")
-  const [error, setError] = useState("")
-  return (
-    <section className="flex flex-col gap-4">
-      <h3 className="section-heading">客户端密码</h3>
-      <p className="section-description">{snapshot.history_lock.enabled ? "已启用客户端锁。" : "尚未设置客户端密码。"} 密码保护消息、历史和设置的查看。自动播报不等待客户端解锁；摄像头识别到已录入的主人也可以解锁。系统锁屏时停止声音。</p>
-      <form className="flex flex-col gap-4" onSubmit={(event) => {
-        event.preventDefault()
-        if (password !== repeated) { setError("两次输入的密码不一致。"); return }
-        setError("")
-        void perform("history-password", () => api.configureHistoryPassword(password), "客户端密码已保存").then((ok) => {
-          if (ok) { setPassword(""); setRepeated("") }
-        })
-      }}>
-        <TextField label={snapshot.history_lock.enabled ? "新密码" : "设置密码"} type="password" autoComplete="new-password" minLength={8} maxLength={256} required value={password} onChange={(event) => setPassword(event.target.value)} description="8–256 个字符。此密码仅用于 ORIS，不是系统账户密码。" />
-        <TextField label="再次输入密码" type="password" autoComplete="new-password" minLength={8} maxLength={256} required value={repeated} onChange={(event) => setRepeated(event.target.value)} />
-        {error && <Alert variant="destructive"><AlertDescription role="alert">{error}</AlertDescription></Alert>}
-        <div className="form-footer">
-          <BusyButton type="submit" busy={pending.has("history-password")}>保存客户端密码</BusyButton>
-          {snapshot.history_lock.enabled && <Button type="button" variant="outline" onClick={() => void perform("history-lock", api.lockHistory)}>立即锁定</Button>}
-          {snapshot.history_lock.enabled && <Button type="button" variant="ghost" onClick={() => confirm({ title: "移除客户端密码？", description: "之后打开 ORIS 将直接显示消息和设置。", label: "移除密码", destructive: true, onConfirm: () => api.configureHistoryPassword("") })}>移除密码</Button>}
-        </div>
-      </form>
-    </section>
-  )
+  const { snapshot } = useWorkspace()
+  const [open,setOpen]=useState(false),[busy,setBusy]=useState(false)
+  return <section className="flex flex-col gap-4">
+    <h3 className="section-heading">客户端密码</h3>
+    <p className="section-description">{snapshot.history_lock.enabled?"已启用客户端锁。":"尚未设置客户端密码。"} 密码保护消息、历史和设置的查看；不影响后台接收与播报。</p>
+    <Dialog open={open} onOpenChange={value=>{if(!busy)setOpen(value)}}>
+      <DialogTrigger asChild><Button variant="outline" className="self-start">{snapshot.history_lock.enabled?"修改密码":"设置密码"}</Button></DialogTrigger>
+      {open && <PasswordEditor enabled={snapshot.history_lock.enabled} onSaved={()=>setOpen(false)} onBusy={setBusy} />}
+    </Dialog>
+  </section>
 }

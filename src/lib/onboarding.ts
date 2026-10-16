@@ -59,7 +59,7 @@ export function setupSteps(snapshot: Snapshot) {
       title: "接收你关心的消息",
       description: source
         ? "已有可用来源；可继续添加其他应用或邮箱"
-        : "系统通知、邮箱、应用与 AI，任选一种完成接入",
+        : "系统通知、邮箱、外部请求，任选一种完成接入",
       completed: source,
       page: "connections",
       section: "choose",

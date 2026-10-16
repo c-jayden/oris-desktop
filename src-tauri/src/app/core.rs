@@ -76,6 +76,7 @@ pub struct Runtime {
     pub generation: u64,
     pub away_since: Option<i64>,
     pub api_running: bool,
+    pub api_bound: Option<ServerSettings>,
     pub api_error: Option<String>,
     pub notification_access: Value,
     pub mail: HashMap<String, String>,
@@ -106,6 +107,7 @@ impl Default for Runtime {
             generation: 0,
             away_since: None,
             api_running: false,
+            api_bound: None,
             api_error: None,
             notification_access: json!({"available":false,"status":"unchecked","message":"尚未启用通知采集","apps":[]}),
             mail: HashMap::new(),
@@ -122,6 +124,7 @@ pub struct Core {
     pub resources: PathBuf,
     pub env_path: Option<PathBuf>,
     pub script_slots: Arc<Semaphore>,
+    pub review_slots: Arc<Semaphore>,
     pub tray_changed: Notify,
     pub history_control: Mutex<()>,
     pub settings_control: Mutex<()>,
@@ -137,11 +140,24 @@ impl Core {
         app: tauri::AppHandle,
         env_path: Option<PathBuf>,
     ) -> Result<Arc<Self>, String> {
-        let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        let data_dir = crate::storage::paths::data_dir(&app)?;
         let db = Database::open(&data_dir.join("oris.sqlite"))?;
+        #[cfg(all(target_os = "macos", feature = "isolated-release"))]
+        let db = db.with_files(&data_dir, crate::storage::env_file::global()?.clone()).await?;
+        #[cfg(all(target_os = "macos", feature = "isolated-release"))]
+        {
+            let sources = db.sources().await?;
+            let result = tokio::task::spawn_blocking(move || crate::storage::legacy_credentials::migrate_once(&sources, false)).await;
+            if !matches!(result, Ok(Ok(()))) { log::warn!("LEGACY_MIGRATION_PENDING; no automatic authorization retry"); }
+        }
         db.recover().await?;
+        db.recover_reviews().await?;
+        db.recover_external_batches().await?;
+        db.recover_review_deliveries().await?;
         if db.unspoken_count().await? > 0 { db.begin_backlog().await?; }
         let mut settings = db.settings().await?;
+        #[cfg(all(target_os = "macos", feature = "isolated-release"))]
+        config::validate_environment()?;
         config::apply_environment(&mut settings);
         config::validate(&settings)?;
         let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
@@ -159,6 +175,7 @@ impl Core {
             app,
             resources,
             env_path,
+            review_slots: Arc::new(Semaphore::new(1)),
             script_slots: Arc::new(Semaphore::new(2)),
             tray_changed: Notify::new(),
             history_control: Mutex::new(()),
@@ -219,6 +236,16 @@ impl Core {
         drop(rt);
         self.changed();
     }
+    pub fn credentials_changed(&self, mail: bool) {
+        if mail {
+            self.refresh_epoch.fetch_add(1, Ordering::SeqCst);
+            if let Ok(sockets) = self.mail_interrupts.lock() {
+                for socket in sockets.values() { let _ = socket.shutdown(std::net::Shutdown::Both); }
+            }
+            self.refresh_changed.notify_waiters();
+        }
+        self.changed();
+    }
     pub async fn check_and_speak(self: &Arc<Self>) -> Result<(), String> {
         if native::snapshot()["locked"].as_bool().unwrap_or(true) {
             return Err("请先解锁电脑".into());
@@ -274,7 +301,7 @@ impl Core {
                 )
                 .await?;
         }
-        if let Ok(token) = std::env::var("ORIS_LOCAL_API_TOKEN") {
+        if let Some(token) = config::environment_value("ORIS_LOCAL_API_TOKEN") {
             if !token.is_empty() {
                 if token.len() < 32 {
                     return Err("ORIS_LOCAL_API_TOKEN 至少需要 32 个字符".into());
@@ -300,35 +327,41 @@ impl Core {
                         .rev()
                         .collect(),
                 );
+                #[cfg(all(target_os = "macos", feature = "isolated-release"))]
+                {
+                    s.config["token_env"] = json!("ORIS_LOCAL_API_TOKEN");
+                    s.config["token_mode"] = json!("reference");
+                }
                 self.db.save_source(&s, Some(&token)).await?;
             }
         }
-        if let Ok(host) = std::env::var("ORIS_IMAP_HOST") {
+        if let Some(host) = config::environment_value("ORIS_IMAP_HOST") {
             if !host.is_empty() {
-                let username = std::env::var("ORIS_IMAP_USERNAME").unwrap_or_default();
+                let username = config::environment_value("ORIS_IMAP_USERNAME").unwrap_or_default();
                 let conf = MailConfig {
                     id: "mail-env".into(),
                     host,
-                    port: std::env::var("ORIS_IMAP_PORT")
-                        .ok()
+                    port: config::environment_value("ORIS_IMAP_PORT")
                         .and_then(|v| v.parse().ok())
                         .unwrap_or(993),
                     username,
-                    mailbox: std::env::var("ORIS_IMAP_MAILBOX").unwrap_or("INBOX".into()),
+                    mailbox: config::environment_value("ORIS_IMAP_MAILBOX").unwrap_or("INBOX".into()),
                     secret_env: "ORIS_IMAP_PASSWORD".into(),
+                    credential_mode: "reference".into(),
+                    credential_id: String::new(),
                 };
                 let s = Source {
                     id: "mail-env".into(),
                     name: "邮箱（.env）".into(),
                     kind: "mail".into(),
                     enabled: matches!(
-                        std::env::var("ORIS_IMAP_ENABLED").as_deref(),
-                        Ok("true") | Ok("1")
+                        config::environment_value("ORIS_IMAP_ENABLED").as_deref(),
+                        Some("true") | Some("1")
                     ),
                     sensitivity: "normal".into(),
                     summary_enabled: matches!(
-                        std::env::var("ORIS_IMAP_SUMMARY").as_deref(),
-                        Ok("true") | Ok("1")
+                        config::environment_value("ORIS_IMAP_SUMMARY").as_deref(),
+                        Some("true") | Some("1")
                     ),
                     token_hint: None,
                     config: serde_json::to_value(conf).map_err(|e| e.to_string())?,
@@ -345,21 +378,19 @@ impl Core {
         let rt = self.runtime.lock().await;
         let presence = rt.presence.clone();
         let playback = rt.playback.clone();
-        let diagnostics = json!({"api_running":rt.api_running,"api_error":rt.api_error,"notification_access":rt.notification_access,"mail":rt.mail,"env_loaded":self.env_path.is_some(),"env_path":self.env_path.as_ref().map(|p|p.display().to_string())});
+        let diagnostics = json!({"api_bound":rt.api_bound,"api_addresses":rt.api_bound.as_ref().filter(|s|s.host=="0.0.0.0").map(|s|crate::platform::network::addresses(s.port)).unwrap_or_default(),"api_running":rt.api_running,"api_error":rt.api_error,"notification_access":rt.notification_access,"mail":rt.mail,"env_loaded":self.env_path.as_ref().is_some_and(|p|p.is_file()),"env_path":self.env_path.as_ref().map(|p|p.display().to_string())});
         drop(rt);
         let mut sources = self.db.sources().await?;
         for s in &mut sources {
+            if s.kind == "webhook" { s.config["last_received_at"] = json!(self.db.meta(&format!("source_last_received:{}",s.id)).await?.and_then(|v|v.parse::<i64>().ok())); }
             if s.kind == "mail" {
                 let conf: MailConfig = serde_json::from_value(s.config.clone()).unwrap_or_default();
-                let configured = (!conf.secret_env.is_empty()
-                    && secrets::environment_secret(&conf.secret_env).is_some())
-                    || secrets::get_secret(&format!("mail:{}", s.id))
-                        .ok()
-                        .flatten()
-                        .is_some();
-                s.config["password_configured"] = json!(configured);
-                s.config["credential_unavailable"] =
-                    json!(!configured && secrets::get_secret(&format!("mail:{}", s.id)).is_err());
+                let credential = mail::password(&conf);
+                s.config["password_configured"] = json!(credential.is_ok());
+                let origin = secrets::get_secret_origin(&format!("mail:{}", if conf.credential_id.is_empty() { &s.id } else { &conf.credential_id }));
+                s.config["credential_unavailable"] = json!(credential.is_err() && matches!(origin.as_str(), "unavailable" | "legacy_pending"));
+                s.config["credential_origin"] = json!(origin);
+
             }
         }
         let voice_signature = voice_test_signature(&settings);
@@ -381,7 +412,13 @@ impl Core {
             "sample_completed": self.db.meta("sample_completed").await?.as_deref() == Some("true")});
         let minimax = secrets::get_secret("minimax").ok().flatten().is_some();
         let summary = secrets::get_secret("summary").ok().flatten().is_some();
-        let mut value = json!({"onboarding":onboarding,"settings":settings.api_value(),"secret_status":{"minimax":minimax,"summary":summary},"secret_origins":{"minimax":secrets::get_secret_origin("minimax"),"summary":secrets::get_secret_origin("summary")},"presence":presence,"playback":playback,"diagnostics":diagnostics,"sources":sources,"jobs":self.db.jobs().await?,"events":self.db.events().await?,"automations":self.db.automations().await?,"automation_runs":self.db.runs().await?});
+        let missing=services::review_missing(&settings.summary,summary);
+        let mut value = json!({"summary_readiness":{"ready":missing.is_empty(),"missing":missing},"onboarding":onboarding,"settings":settings.api_value(),"secret_status":{"minimax":minimax,"summary":summary},"secret_origins":{"minimax":secrets::get_secret_origin("minimax"),"summary":secrets::get_secret_origin("summary")},"presence":presence,"playback":playback,"diagnostics":diagnostics,"sources":sources,"jobs":self.db.jobs().await?,"events":self.db.events().await?,"automations":self.db.automations().await?,"automation_runs":self.db.runs().await?});
+        #[cfg(all(target_os = "macos", feature = "isolated-release"))]
+        {
+            let root = crate::storage::paths::mac_data_dir()?;
+            value["configuration"] = json!({"store":"files","config_path":root.join("config.toml"),"env_path":root.join(".env"),"log_path":root.join("logs"),"overrides":config::environment_overrides(),"legacy_migration":crate::storage::legacy_credentials::status(),"client_theme_pending":self.db.files.as_ref().is_some_and(|f| f.theme_pending())});
+        }
         // Check after all database reads: a lock during a read must redact that response.
         let rt = self.runtime.lock().await;
         value["history_lock"] = rt.history.status();
@@ -393,6 +430,7 @@ impl Core {
         if rt.history.locked {
             let mut public_settings = Settings::default().api_value();
             public_settings["muted"] = json!(rt.muted);
+            public_settings["theme"] = json!(settings.theme);
             public_settings["presence_enabled"] = json!(settings.presence_enabled);
             public_settings["camera_assist_enabled"] = json!(settings.camera_assist_enabled);
             public_settings["speech"]["volume"] = json!(settings.speech.volume);
@@ -408,6 +446,7 @@ impl Core {
     }
     // Check a settings change before saving it. Some changes also clear identity approval.
     pub async fn update_settings(&self, patch: Value) -> Result<Settings, String> {
+        let patch = config::normalize_mute_patch(patch);
         if let Some(muted) = patch.get("muted").and_then(Value::as_bool) {
             self.request_mute(muted);
             if muted { self.mute_immediately().await; }
@@ -416,14 +455,25 @@ impl Core {
         self.update_settings_locked(patch).await
     }
     async fn update_settings_locked(&self, patch: Value) -> Result<Settings, String> {
+        #[cfg(all(target_os = "macos", feature = "isolated-release"))]
+        let patch = config::filter_settings_patch(patch)?;
         let mut guard = self.settings.write().await;
         let old = guard.clone();
         let update_shortcuts = patch.get("shortcuts").is_some();
-        let mut value = serde_json::to_value(&*guard).map_err(|e| e.to_string())?;
+        #[cfg(all(target_os = "macos", feature = "isolated-release"))]
+        let base = if self.db.files.is_some() { self.db.settings().await? } else { guard.clone() };
+        #[cfg(not(all(target_os = "macos", feature = "isolated-release")))]
+        let base = guard.clone();
+        let mut value = serde_json::to_value(base).map_err(|e| e.to_string())?;
         // Preserve an immediate mute even if an earlier persistence attempt failed.
         value["muted"] = json!(self.runtime.lock().await.muted);
         deep_merge(&mut value, patch);
-        let new: Settings = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        value["paused"] = json!(false);
+        value["quiet"] = json!(false);
+        let persisted: Settings = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        let mut new = persisted.clone();
+        #[cfg(all(target_os = "macos", feature = "isolated-release"))]
+        config::apply_environment(&mut new);
         config::validate(&new)?;
         if update_shortcuts {
             super::shortcuts::replace(&self.app, &old.shortcuts, &new.shortcuts)?;
@@ -450,21 +500,9 @@ impl Core {
                 return Err(error.to_string());
             }
         }
-        #[cfg(target_os = "macos")]
-        if new.show_in_dock != old.show_in_dock {
-            if let Err(error) = self.app.set_dock_visibility(new.show_in_dock) {
-                self.restore_autostart(&old, &new);
-                if update_shortcuts { let _ = super::shortcuts::replace(&self.app, &new.shortcuts, &old.shortcuts); }
-                return Err(error.to_string());
-            }
-        }
-        if let Err(error) = self.db.save_settings(&new).await {
+        if let Err(error) = self.db.save_settings(&persisted).await {
             if update_shortcuts { let _ = super::shortcuts::replace(&self.app, &new.shortcuts, &old.shortcuts); }
             self.restore_autostart(&old, &new);
-            #[cfg(target_os = "macos")]
-            if new.show_in_dock != old.show_in_dock {
-                let _ = self.app.set_dock_visibility(old.show_in_dock);
-            }
             return Err(error);
         }
         *guard = new.clone();
@@ -480,8 +518,6 @@ impl Core {
         }
         if update_shortcuts { self.runtime.lock().await.shortcut_error = None; }
         if (new.muted && (mute_changed || !old.muted))
-            || (!old.paused && new.paused)
-            || (!old.quiet && new.quiet)
             || old.presence_enabled != new.presence_enabled
             || old.quiet_schedule_enabled != new.quiet_schedule_enabled
             || old.quiet_start != new.quiet_start
@@ -556,12 +592,14 @@ impl Core {
     // Save source rules and stop old playback if those rules now block it.
     pub async fn save_source(&self, mut s: Source) -> Result<Source, String> {
         let old = self.db.source(&s.id).await?;
+        if s.id == "mail-env" && config::environment_value("ORIS_IMAP_HOST").is_some() { return Err("此邮箱由环境配置管理，请修改对应 ORIS_IMAP_* 变量后重启".into()); }
         if s.id == "local-ui" || !s.config.is_object() {
             return Err("此来源不可编辑或配置格式无效".into());
         }
         if s.name.trim().is_empty() {
             return Err("请填写来源名称".into());
         }
+        s.config.as_object_mut().map(|object|object.remove("last_received_at"));
         s.sensitivity = "normal".into();
         s.kind = old.kind;
         s.created_at = old.created_at;
@@ -587,7 +625,13 @@ impl Core {
                 )
             })
             .collect::<Vec<_>>();
-        if s.kind == "notification" && s.enabled {
+        if s.kind=="webhook" {
+            let enabled=s.config.get("debounce_enabled").and_then(Value::as_bool).unwrap_or(false);
+            let seconds=s.config.get("debounce_seconds").and_then(Value::as_u64).unwrap_or(5);
+            if !(1..=60).contains(&seconds){return Err("合并等待时长须为1至60秒".into());}
+            s.config["debounce_enabled"]=json!(enabled);s.config["debounce_seconds"]=json!(seconds);
+        }
+        if s.kind == "notification" {
             let bundle = s
                 .config
                 .get("bundle_id")
@@ -623,7 +667,10 @@ impl Core {
         // Playback commits, grant changes and source policy changes share this
         // lock. A late prepared buffer cannot start between save and revocation.
         let mut rt = self.runtime.lock().await;
-        self.db.save_source(&s, None).await?;
+        if let Err(error) = self.db.save_source(&s, None).await {
+            self.player.stop_now();
+            return Err(error);
+        }
         if old.enabled && !s.enabled {
             self.revoke_source_locked(&mut rt, &s.id).await?;
         }
@@ -636,6 +683,9 @@ impl Core {
         let mut s = self.db.source(id).await?;
         if s.kind != "webhook" {
             return Err("只有接口来源使用令牌".into());
+        }
+        if s.config.get("token_mode").and_then(Value::as_str) == Some("reference") {
+            return Err("此来源令牌由环境变量提供，不能在界面静默替换".into());
         }
         let token = new_token();
         s.token_hint = Some(token[token.len() - 4..].into());
@@ -697,7 +747,7 @@ impl Core {
             .db
             .ingest(source, input, kind.into(), key, merge)
             .await?;
-        if new && j.status != "skipped" {
+        if new && !matches!(j.status.as_str(),"skipped"|"buffered") {
             self.changed();
             self.fire(
                 "message.received",
@@ -810,7 +860,11 @@ impl Core {
         _confirm_private: bool,
     ) -> Result<(), String> {
         let j = self.db.job(&id).await?;
+        if j.deleted { return Err("记录已删除".into()); }
         match action.as_str() {
+            "archive" | "restore" | "delete" => {
+                self.db.set_history_visibility(&id, &action).await?;
+            }
             "handled" | "unhandled" => {
                 if action == "handled" {
                     self.stop_if_active(&id).await?;
@@ -865,7 +919,7 @@ impl Core {
                 }
                 // Resume unfinished work on its original ID so completion also consumes
                 // briefing membership. Historical replays are separate utterances.
-                let resume_original = !j.terminal() && (j.kind == "briefing" || j.text.is_empty());
+                let resume_original = !j.handled && !j.terminal() && (j.kind == "briefing" || j.text.is_empty());
                 if action == "replay" && !resume_original {
                     if j.text.trim().is_empty() { return Err("摘要尚未生成，请重试摘要或明确选择播放原文".into()); }
                     let rt = self.runtime.lock().await;
@@ -1181,7 +1235,7 @@ pub fn invalidate(rt: &mut Runtime, state: &str, reason: &str) {
 // Automatic delivery does not depend on history protection or camera identity caches.
 pub fn automatic_block_reason(settings: &Settings, rt: &Runtime) -> Option<String> {
     if rt.presence.locked { return Some("电脑已锁屏或休眠".into()); }
-    if rt.muted || settings.muted || settings.paused || settings.quiet { return Some("已静音，消息继续积累".into()); }
+    if rt.muted || settings.muted { return Some("已静音，消息继续积累".into()); }
     if rt.user_paused { return Some("手动暂停".into()); }
     if !settings.presence_enabled { return Some("自动播报未开启，可手动播放".into()); }
     if config::quiet_now(settings) { return Some("勿扰时段，消息继续积累".into()); }
@@ -1193,7 +1247,7 @@ pub fn automatic_block_reason(settings: &Settings, rt: &Runtime) -> Option<Strin
 }
 pub fn gate(settings: &Settings, rt: &Runtime, job: &Job, _legacy_private: bool) -> Option<String> {
     if rt.presence.locked { return Some("电脑已锁屏或休眠".into()); }
-    if rt.muted || settings.muted || settings.paused || settings.quiet { return Some("已静音，消息继续积累".into()); }
+    if rt.muted || settings.muted { return Some("已静音，消息继续积累".into()); }
     if rt.user_paused { return Some("手动暂停".into()); }
     if rt.manual_grant.as_deref() == Some(&job.id) { return None; }
     if rt.manual_batch_jobs.contains(&job.id) { return None; }
@@ -1213,13 +1267,7 @@ fn voice_test_signature(settings: &Settings) -> String {
 }
 fn mail_test_signature(source: &Source) -> String {
     let config: MailConfig = serde_json::from_value(source.config.clone()).unwrap_or_default();
-    let secret = secrets::environment_secret(&config.secret_env)
-        .or_else(|| {
-            secrets::get_secret(&format!("mail:{}", source.id))
-                .ok()
-                .flatten()
-        })
-        .unwrap_or_default();
+    let secret = mail::password(&config).unwrap_or_default();
     token_hash(&format!(
         "{}:{}",
         serde_json::to_string(&config).unwrap_or_default(),

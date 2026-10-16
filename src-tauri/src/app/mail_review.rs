@@ -1,0 +1,246 @@
+use crate::{
+    app::core::Core,
+    domain::{
+        mail_review::{account, ReviewRun},
+        model::{now_ms, MailConfig},
+    },
+    integrations::{mail, services},
+};
+use std::sync::Arc;
+
+#[derive(serde::Serialize)]
+pub struct PlanOutcome { pub analysis_started:bool, pub scope_id:String, #[serde(flatten)] pub run:ReviewRun, pub reused:bool, pub summary_job:Option<String>, pub can_summarize:bool, pub summary_status:Option<String> }
+
+pub async fn plan(
+    core: &Core,
+    source_id: String,
+    from: String,
+    through: String,
+) -> Result<PlanOutcome, String> {
+    core.require_history_unlocked().await?;
+    let source = core.db.source(&source_id).await?;
+    if source.kind != "mail" {
+        return Err("请选择邮箱来源".into());
+    }
+    let config: MailConfig = serde_json::from_value(source.config).map_err(|_| "邮箱配置无效")?;
+    let index = mail::history_index(&config, &from, &through).await?;
+    let headers = mail::history_headers(&config, index.uid_validity, index.uids.clone()).await?;
+    core.require_history_unlocked().await?;
+    let run = ReviewRun {
+        id: uuid::Uuid::new_v4().to_string(),
+        source_id,
+        source_name: source.name,
+        account_label: format!("{} · {}:{}", config.username, config.host, config.port),
+        from,
+        through,
+        account: account(&config),
+        mailbox: config.mailbox,
+        uid_validity: index.uid_validity,
+        state: "ready".into(),
+        total: index.uids.len(),
+        completed: 0,
+        failed: 0,
+        error: None,
+        created_at: now_ms(),
+        updated_at: now_ms(),
+        attempt: String::new(),
+        model: String::new(),
+    };
+    let (run,reused)=core.db.prepare_review(run,index.uids.clone()).await?;
+    core.db
+        .cache_review_headers(run.clone(), headers, index.uids)
+        .await?;
+    core.changed();
+    let can_summarize=core.db.review_can_summarize(&run.id).await?;
+    if can_summarize {core.db.request_review_delivery(&run.id).await?;core.require_history_unlocked().await?;core.db.finalize_review(run.clone(),source.sensitivity).await?;}
+    let mut latest=core.db.review(&run.id).await?;let (_,done,failed)=core.db.review_counts(&run.id).await?;latest.completed=done;latest.failed=failed;
+    let view=core.db.review_delivery_view(&run.id).await?;
+    let (summary_job,summary_status)=view.map(|(id,state)|(Some(id),Some(state))).unwrap_or((None,None));
+    core.changed();Ok(PlanOutcome{scope_id:core.db.review_scope(&run.id).await?,analysis_started:core.db.review_started(&run.id).await?,run:latest,reused,summary_job,can_summarize,summary_status})
+}
+
+pub async fn execute(core: Arc<Core>, id: String) {
+    let Ok(_permit) = core.review_slots.clone().acquire_owned().await else {
+        return;
+    };
+    let Ok(mut run) = core.db.review(&id).await else {
+        return;
+    };
+    if run.state != "queued" {
+        return;
+    }
+    let settings = core.settings.read().await.summary.clone();
+    run.model = settings.model.clone();
+    run.state = "running".into();
+    let result = work(&core, &mut run, &settings).await;
+    if let Err(error) = result {
+        run.state = "failed".into();
+        run.error = Some(error);
+    }
+    let sensitivity=match core.db.source(&run.source_id).await {Ok(source)=>source.sensitivity,Err(_)=>{run.state="cancelled".into();run.error=Some("邮箱来源已删除，未生成汇总".into());"normal".into()}};
+    if let Err(error)=core.db.finalize_review(run.clone(),sensitivity).await {run.state="failed".into();run.error=Some(format!("回顾汇总保存失败：{error}"));let _=core.db.update_review(run).await;}
+    core.changed();
+}
+async fn work(
+    core: &Core,
+    run: &mut ReviewRun,
+    settings: &crate::domain::model::SummarySettings,
+) -> Result<(), String> {
+    core.db.update_review(run.clone()).await?;
+    core.changed();
+    let queue = core.db.review_queue(&run.id).await?;
+    let mut consecutive_failures = 0;
+    for batch in queue.chunks(5) {
+        let current = core.db.review(&run.id).await?;
+        if current.attempt != run.attempt || current.state == "cancelled" {
+            run.state = "cancelled".into();
+            return Ok(());
+        }
+        let source = core
+            .db
+            .source(&run.source_id)
+            .await
+            .map_err(|_| "来源已删除，回顾停止；已完成结果保留")?;
+        let config: MailConfig =
+            serde_json::from_value(source.config).map_err(|_| "邮箱配置无效")?;
+        if account(&config) != run.account || !(config.mailbox == run.mailbox || config.mailbox.eq_ignore_ascii_case("INBOX") && run.mailbox.eq_ignore_ascii_case("INBOX")) {
+            return Err("邮箱账号或文件夹已改变，请重新检查日期范围".into());
+        }
+        let missing: Vec<_> = batch
+            .iter()
+            .filter(|(_, _, state, cached)| {
+                !cached && !matches!(state.as_str(), "done" | "expired")
+            })
+            .map(|(_, uid, _, _)| *uid)
+            .collect();
+        if !missing.is_empty() {
+            match mail::history_messages(&config, run.uid_validity, missing.clone()).await {
+                Ok(messages) => {
+                    let current = core.db.review(&run.id).await?;
+                    if current.attempt != run.attempt || current.state == "cancelled" {
+                        run.state = "cancelled".into();
+                        return Ok(());
+                    }
+                    for message in messages {
+                        core.db
+                            .cache_mail(&run.account, &run.mailbox, run.uid_validity, message)
+                            .await?;
+                    }
+                }
+                Err(error) => {
+                    if error.contains("邮箱版本已改变"){return Err(error);}
+                    // Preserve the read failure, but an already bounded header can still support limited analysis.
+                    for (key, uid, _, _) in batch {
+                        if missing.contains(uid) {core.db.set_review_body(&run.id,key,Err(error.clone())).await?;}
+                    }
+                }
+            }
+        }
+        for (key, _, _, _) in batch {
+            let current = core.db.review(&run.id).await?;
+            if current.attempt != run.attempt || current.state == "cancelled" {
+                run.state = "cancelled".into();
+                return Ok(());
+            }
+            let item = core.db.review_item(key).await?;
+            if matches!(item.state.as_str(), "done" | "expired") {
+                continue;
+            }
+            let Some(message) = item.message.or(item.header) else {
+                core.db
+                    .fail_unread_mail(key, "邮件已移除或暂时无法读取，可重试")
+                    .await?;
+                continue;
+            };
+            let mut service_failure=None;
+            if core.db.claim_mail(key, &run.id).await? {
+                let analysis = services::analyze_mail(settings, &message).await;
+                if analysis.is_err() {
+                    consecutive_failures += 1;
+                } else {
+                    consecutive_failures = 0;
+                }
+                service_failure=analysis.as_ref().err().filter(|e|!e.content).map(|e|e.message.clone());
+                core.db.finish_mail(key, &run.id, analysis.map_err(|e|e.message)).await?;
+            }
+            let (_, completed, failed) = core.db.review_counts(&run.id).await?;
+            run.completed = completed;
+            run.failed = failed;
+            core.db.update_review(run.clone()).await?;
+            core.changed();
+            if let Some(reason)=service_failure{return Err(format!("{reason}；已停止后续AI调用，请修复后重试"));}
+            if consecutive_failures >= 3 {
+                return Err(
+                    "连续3次AI分析失败，已停止后续调用；请检查摘要服务后重试未完成项".into(),
+                );
+            }
+        }
+    }
+    let (_, completed, failed) = core.db.review_counts(&run.id).await?;
+    run.completed = completed;
+    run.failed = failed;
+    run.state = if failed > 0 { "partial" } else { "completed" }.into();
+    if failed == 0 {
+        run.error = None;
+    }
+    Ok(())
+}
+
+pub async fn ensure_headers(core: &Core, run: &ReviewRun, uids: Vec<u32>) -> Result<(), String> {
+    if uids.is_empty() {
+        return Ok(());
+    }
+    let config = review_config(core, run).await?;
+    let headers = mail::history_headers(&config, run.uid_validity, uids.clone()).await?;
+    core.db
+        .cache_review_headers(run.clone(), headers, uids)
+        .await
+}
+async fn review_config(core: &Core, run: &ReviewRun) -> Result<MailConfig, String> {
+    let source = core
+        .db
+        .source(&run.source_id)
+        .await
+        .map_err(|_| "原邮箱来源已删除，无法从服务器重新读取")?;
+    let config: MailConfig = serde_json::from_value(source.config).map_err(|_| "邮箱配置无效")?;
+    if account(&config) != run.account
+        || !(config.mailbox == run.mailbox
+            || config.mailbox.eq_ignore_ascii_case("INBOX")
+                && run.mailbox.eq_ignore_ascii_case("INBOX"))
+    {
+        return Err("邮箱账号或文件夹已改变，请重新检查范围".into());
+    }
+    Ok(config)
+}
+pub async fn load_body(
+    core: &Core,
+    id: String,
+    uid: u32,
+) -> Result<crate::domain::mail_review::ReviewItem, String> {
+    core.require_history_unlocked().await?;
+    let run = core.db.review(&id).await?;
+    let key =
+        crate::domain::mail_review::identity(&run.account, &run.mailbox, run.uid_validity, uid);
+    if !core.db.review_contains(&id, &key).await? {
+        return Err("邮件不在本次回顾范围中".into());
+    }
+    let item = core.db.review_item(&key).await?;
+    if matches!(
+        item.body_state.as_str(),
+        "loaded" | "no_text" | "unreadable"
+    ) && item.message.as_ref().is_some_and(|m|!mail::suspect_encoded_body(&m.body))
+    {
+        core.require_history_unlocked().await?;
+        return Ok(item);
+    }
+    let result = match review_config(core, &run).await {
+        Ok(config) => mail::history_messages(&config, run.uid_validity, vec![uid])
+            .await
+            .map(|mut rows| rows.pop()),
+        Err(error) => Err(error),
+    };
+    if item.message.as_ref().is_some_and(|m|mail::suspect_encoded_body(&m.body)){if let Err(error)=&result{return Err(format!("旧正文编码不可读，重新读取失败：{error}"));}}
+    core.db.set_review_body(&id, &key, result).await?;
+    core.require_history_unlocked().await?;
+    core.db.review_item(&key).await
+}

@@ -1,4 +1,5 @@
 node_modules/
+.release-builds/
 coverage/
 .pnpm-store/
 pnpm-lock.yaml

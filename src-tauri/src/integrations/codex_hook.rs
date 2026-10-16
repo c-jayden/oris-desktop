@@ -4,18 +4,19 @@ use crate::{
     domain::model::{now_ms, Source},
 };
 use serde::Deserialize;
-use tauri::Manager;
 #[derive(Deserialize)]
 struct HookConfig {
     token: String,
 }
 pub async fn bootstrap(core: &Core) -> Result<(), String> {
-    let path = core
-        .app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("codex-hook.json");
+    #[cfg(all(target_os = "macos", feature = "isolated-release"))]
+    let config = match crate::storage::secrets::environment_secret("ORIS_CODEX_HOOK_TOKEN") {
+        Some(token) => HookConfig { token },
+        None => return Ok(()),
+    };
+    #[cfg(not(all(target_os = "macos", feature = "isolated-release")))]
+    let config = {
+    let path = crate::storage::paths::data_dir(&core.app)?.join("codex-hook.json");
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -30,6 +31,8 @@ pub async fn bootstrap(core: &Core) -> Result<(), String> {
             log::warn!("Codex hook configuration is invalid");
             return Ok(());
         }
+    };
+    config
     };
     if config.token.len() < 32
         || config.token.len() > 256
@@ -61,5 +64,10 @@ pub async fn bootstrap(core: &Core) -> Result<(), String> {
             .rev()
             .collect(),
     );
+    #[cfg(all(target_os = "macos", feature = "isolated-release"))]
+    {
+        source.config["token_env"] = serde_json::json!("ORIS_CODEX_HOOK_TOKEN");
+        source.config["token_mode"] = serde_json::json!("reference");
+    }
     core.db.save_source(&source, Some(&config.token)).await
 }

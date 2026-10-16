@@ -240,3 +240,61 @@ it("keeps history rows concise while preserving full detail text", async () => {
     baseJob.text
   )
 })
+
+it("searches original members and exposes archive and confirmed single-record deletion", async () => {
+  currentSnapshot.jobs = [{ ...baseJob, id: "summary", kind: "briefing", status: "completed", title: "合并汇总", event_ids: ["original"] }]
+  currentSnapshot.events = [{ id: "original", source_id: "mail-1", source: "工作邮箱", title: "原始标题", body: "独特成员关键词", conversation_id: "fixture", priority: "normal", sensitivity: "normal", created_at: 1780000000000, handled: false }]
+  render(<WorkspaceProvider><InboxPage history navigate={() => {}} /></WorkspaceProvider>)
+  await screen.findByText("合并汇总", { selector: ".message-row-title" })
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "独特成员关键词" } })
+  expect(screen.getByText(/原始消息命中/)).toBeVisible()
+  expect(screen.getAllByText("合并汇总", { selector: ".message-row-title" })).toHaveLength(1)
+  fireEvent.click(screen.getByRole("button", { name: "删除记录" }))
+  expect(api.job).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole("button", { name: "保留记录" }))
+  expect(api.job).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole("button", { name: "删除记录" }))
+  fireEvent.click(screen.getByRole("button", { name: "删除这条记录" }))
+  await waitFor(() => expect(api.job).toHaveBeenCalledWith("summary", "delete"))
+})
+
+it("separates archived records and restores them through an explicit action", async () => {
+  currentSnapshot.jobs = [{ ...baseJob, archived: true, status: "completed" }]
+  render(<WorkspaceProvider><InboxPage history navigate={() => {}} /></WorkspaceProvider>)
+  await screen.findByText("还没有播报记录")
+  fireEvent.click(screen.getByRole("radio", { name: "已归档" }))
+  fireEvent.click(await screen.findByRole("button", { name: "恢复记录" }))
+  await waitFor(() => expect(api.job).toHaveBeenCalledWith("job-1", "restore"))
+})
+
+it("selects only visible rows and clears selection when the search changes", async () => {
+  currentSnapshot.jobs = [{ ...baseJob, status: "completed" }, { ...baseJob, id: "hidden", status: "completed", title: "另一条记录" }]
+  render(<WorkspaceProvider><InboxPage history navigate={() => {}} /></WorkspaceProvider>)
+  await screen.findByText(baseJob.title, { selector: ".message-row-title" })
+  fireEvent.click(screen.getByRole("button", { name: "批量选择" }))
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: baseJob.title } })
+  fireEvent.click(screen.getByRole("checkbox", { name: "全选当前展示的 1 条记录" }))
+  expect(screen.getByText("已选 1 条")).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "批量删除" }))
+  expect(screen.getByRole("heading", { name: "删除选中的 1 条记录？" })).toBeVisible()
+  expect(api.job).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole("button", { name: "保留记录" }))
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } })
+  expect(screen.getByText("已选 0 条")).toBeVisible()
+  expect(screen.getByRole("button", { name: "批量删除" })).toBeDisabled()
+})
+
+it("retains only failed selections and never reports a partial batch as fully successful", async () => {
+  currentSnapshot.jobs = [{ ...baseJob, status: "completed" }, { ...baseJob, id: "failed", status: "completed", title: "失败记录" }]
+  vi.mocked(api.job).mockImplementation(async id => { if (id === "failed") throw new Error("记录已改变") })
+  render(<WorkspaceProvider><InboxPage history navigate={() => {}} /></WorkspaceProvider>)
+  await screen.findByText(baseJob.title, { selector: ".message-row-title" })
+  fireEvent.click(screen.getByRole("button", { name: "批量选择" }))
+  fireEvent.click(screen.getByRole("checkbox", { name: "全选当前展示的 2 条记录" }))
+  fireEvent.click(screen.getByRole("button", { name: "批量归档" }))
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "选择记录：失败记录" })).toBeChecked())
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: `选择记录：${baseJob.title}` })).not.toBeChecked())
+  expect(screen.getAllByText(/1 条成功，1 条失败/).length).toBeGreaterThan(0)
+  expect(api.job).toHaveBeenCalledWith("job-1", "archive")
+  expect(api.job).toHaveBeenCalledWith("failed", "archive")
+})

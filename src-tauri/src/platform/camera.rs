@@ -7,10 +7,9 @@ static DEFAULT_BINDING: Mutex<()> = Mutex::new(());
 fn binding_path() -> Result<std::path::PathBuf, String> {
     #[cfg(target_os = "windows")]
     let directory = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from)
-        .map(|path| path.join("com.jaydenh.oris"));
+        .map(|path| path.join(crate::instance::IDENTIFIER));
     #[cfg(target_os = "macos")]
-    let directory = std::env::var_os("HOME").map(std::path::PathBuf::from)
-        .map(|path| path.join("Library/Application Support/com.jaydenh.oris"));
+    let directory = Some(crate::storage::paths::mac_data_dir()?);
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let directory: Option<std::path::PathBuf> = None;
     let directory = directory.ok_or("Camera settings directory is unavailable")?;

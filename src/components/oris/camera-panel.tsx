@@ -215,7 +215,7 @@ export function CameraPanel({
             </BusyButton>
           )}
           <BusyButton
-            variant="ghost"
+            variant="outline"
             busy={loading}
             onClick={() => {
               void loadDevices()

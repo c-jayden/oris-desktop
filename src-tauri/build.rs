@@ -59,7 +59,9 @@ fn validate_opencv_headers(prefix: &Path) -> Result<(), String> {
 }
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=ORIS_BUILD_ID");
     println!("cargo:rerun-if-changed=native/Bridge.swift");
+    println!("cargo:rerun-if-changed=native/CodeAlert.swift");
     println!("cargo:rerun-if-changed=native/Camera.swift");
     println!("cargo:rerun-if-changed=native/Applications.swift");
     println!("cargo:rerun-if-changed=native/FaceBridge.cpp");
@@ -209,7 +211,11 @@ fn build_macos() {
 
     let target = format!("{architecture}-apple-macosx{deployment}");
     let swift_archive = out.join("liboris_native.a");
-    run(Command::new(&swift)
+    let mut swift_command = Command::new(&swift);
+    if env::var_os("CARGO_FEATURE_ISOLATED_RELEASE").is_some() {
+        swift_command.args(["-D", "ISOLATED_RELEASE"]);
+    }
+    run(swift_command
         .args([
             "-swift-version",
             "5",
@@ -227,6 +233,7 @@ fn build_macos() {
         .arg(manifest.join("native/Bridge.swift"))
         .arg(manifest.join("native/Camera.swift"))
         .arg(manifest.join("native/Applications.swift"))
+        .arg(manifest.join("native/CodeAlert.swift"))
         .arg("-o")
         .arg(&swift_archive));
     let object = out.join("FaceBridge.o");

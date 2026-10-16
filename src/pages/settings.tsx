@@ -1,5 +1,5 @@
 // Settings forms send small changes to Rust. Secret values are handled separately.
-import { useEffect, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
 import {
   Camera,
   Fingerprint,
@@ -51,7 +51,9 @@ function SecretField({
   name,
   value,
   onChange,
+  compact = false,
 }: {
+  compact?: boolean
   name: "minimax" | "summary"
   value: string
   onChange: (value: string) => void
@@ -65,25 +67,31 @@ function SecretField({
         label="API Key"
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        disabled={origin === "env"}
+        disabled={origin === "env" || origin === "process_env"}
         type="password"
         autoComplete="new-password"
         placeholder={
-          origin === "unavailable"
+          (origin === "unavailable" || origin === "legacy_pending")
             ? "已保存的密钥暂不可读，请恢复访问"
             : configured
               ? "已配置，留空保留现有密钥"
-              : "粘贴 API Key，或稍后在 .env 填写"
+              : compact ? "粘贴 API Key" : "粘贴 API Key，或稍后在 .env 填写"
         }
         description={
-          origin === "env"
+          compact
+            ? (origin === "env" || origin === "process_env" ? "密钥由外部配置管理，无法在此修改。" : configured ? "留空保留已有密钥。" : "密钥仅用于连接此服务。")
+            : origin === "process_env"
+            ? "由启动进程的环境变量提供；请在启动环境中修改，界面不会覆盖它。"
+            : snapshot.configuration?.store === "files"
+              ? "保存到 ~/.oris/.env 并立即用于后续请求；留空保留原值，界面不会显示已保存的密钥。"
+            : origin === "env"
             ? "已从 .env 加载，优先于系统凭据库。请修改 .env 后重启应用；移除环境配置后才可在这里编辑。"
             : origin === "keychain" || origin === "windows_dpapi"
               ? "已安全保存在系统凭据库中，界面不会读取或显示原值。"
               : "密钥仅用于对应服务，不会出现在消息或日志中。"
         }
       />
-      {origin === "unavailable" && (
+      {(origin === "unavailable" || origin === "legacy_pending") && (
         <div className="flex flex-wrap items-center gap-2">
           <span className="form-hint">现有密钥暂不可读，无需重新填写。</span>
           <BusyButton
@@ -95,27 +103,27 @@ function SecretField({
               void perform(
                 `secret:${name}`,
                 () => api.authorizeSecret(name),
-                "系统凭据库访问已恢复"
+                snapshot.configuration ? "旧密钥已迁移" : "系统凭据库访问已恢复"
               )
             }
           >
-            恢复系统凭据库访问
+            {snapshot.configuration ? "迁移旧密钥" : "恢复系统凭据库访问"}
           </BusyButton>
         </div>
       )}
-      {(origin === "keychain" || origin === "windows_dpapi") && (
+      {!compact && (origin === "keychain" || origin === "windows_dpapi" || origin === "env_file") && (
         <Button
           type="button"
           className="self-start"
-          variant="ghost"
+          variant="destructive"
           size="sm"
           onClick={() =>
             confirm({
-              title: "移除系统凭据库中的密钥？",
-              description: "如果 .env 里仍有对应密钥，应用将继续使用它。",
+              title: "移除保存的密钥？",
+              description: snapshot.configuration ? "将清空应用管理的密钥；旧钥匙串条目保留，不会自动恢复。" : "将移除应用保存的密钥。",
               label: "移除密钥",
               destructive: true,
-              onConfirm: () => api.secret(name, ""),
+              onConfirm: () => api.removeSecret(name),
             })
           }
         >
@@ -186,7 +194,7 @@ function VoiceSettings() {
           },
           output_device: output,
         })
-        if (secret.trim()) await api.secret("minimax", secret.trim())
+        if (secret.trim()) await api.secret("minimax", secret)
       },
       "声音设置已保存"
     )
@@ -405,12 +413,10 @@ function SummarySettings() {
   const [settings, setSettings] = useState(snapshot.settings.summary)
   const [secret, setSecret] = useState("")
   return (
-    <>
+    <section id="summary-settings-target" className="connection-settings-target" tabIndex={-1} aria-label="AI摘要设置">
       <h2 className="section-heading">先整理，再告诉你</h2>
       <p className="section-description">
-        连接兼容 OpenAI Chat Completions
-        的服务。在每个消息来源中单独选择是否使用 AI
-        摘要，直接说话请求始终保留原文。
+        连接兼容 OpenAI 的服务，供消息摘要、邮件分类与验证码识别使用。
       </p>
       <form
         onSubmit={(event) => {
@@ -419,7 +425,7 @@ function SummarySettings() {
             "summary-save",
             async () => {
               await api.settings({ summary: settings })
-              if (secret.trim()) await api.secret("summary", secret.trim())
+              if (secret.trim()) await api.secret("summary", secret)
             },
             "摘要设置已保存"
           ).then((ok) => {
@@ -437,7 +443,7 @@ function SummarySettings() {
             type="url"
             required
             spellCheck={false}
-            description="填写以 /v1 结尾的接口前缀"
+            description="填写服务商提供的接口地址，通常以 /v1 结尾。"
           />
           <TextField
             label="模型"
@@ -449,16 +455,17 @@ function SummarySettings() {
             required
             spellCheck={false}
           />
-          <SecretField name="summary" value={secret} onChange={setSecret} />
+          <SecretField compact name="summary" value={secret} onChange={setSecret} />
         </FieldGroup>
         <div className="form-footer">
           <BusyButton type="submit" busy={pending.has("summary-save")}>
-            保存摘要设置
+            保存设置
           </BusyButton>
           <BusyButton
             type="button"
             variant="outline"
             busy={pending.has("test-summary")}
+            tooltip="测试已保存的配置"
             disabled={
               !snapshot.secret_status.summary ||
               !snapshot.settings.summary.model
@@ -467,23 +474,23 @@ function SummarySettings() {
               void perform(
                 "test-summary",
                 () => api.test("summary"),
-                (result) => String(result || "摘要连接测试完成")
+                "配置测试成功"
               )
             }}
           >
-            测试已保存的配置
+            测试配置
           </BusyButton>
         </div>
       </form>
       <Separator className="form-separator" />
       <Alert>
         <LockKeyhole />
-        <AlertTitle>只有启用摘要的来源会发送文本</AlertTitle>
+        <AlertTitle>按来源开启 AI 摘要</AlertTitle>
         <AlertDescription>
-          消息会发送到你填写的服务地址。摘要失败时保留原消息并等待重试，不会自动朗读整封邮件。
+          启用摘要的消息会发送到此服务；新邮件的营销分类与验证码识别也使用此服务。失败时保留邮件，未确认的验证码不会自动复制。
         </AlertDescription>
       </Alert>
-    </>
+    </section>
   )
 }
 
@@ -655,7 +662,7 @@ function PresenceSettings() {
         )}
         {presence.enrolled && (
           <Button
-            variant="ghost"
+            variant="destructive"
             onClick={() =>
               confirm({
                 title: "移除本人身份？",
@@ -701,22 +708,13 @@ function QuietSettings() {
       <p className="section-description">
         暂停或勿扰时继续接收消息，等合适的时候再播放。消息优先级不会绕过锁屏和打扰规则。
       </p>
-      <Preference label="静音" description="立即停止声音并保留未完成消息；取消静音后继续按播报规则运行。" checked={snapshot.settings.muted} onChange={(muted) => { void perform("mute", () => api.setMuted(muted)) }} disabled={pending.has("mute")} />
+      <Preference label="静音" description="立即停止声音并保留未完成消息；恢复播报后继续按现有规则运行。" checked={snapshot.settings.muted} onChange={(muted) => { void perform("mute", () => api.setMuted(muted)) }} disabled={pending.has("mute")} />
       <Preference
-        label="暂停自动播报"
-        description="消息继续入队；不会清空待播内容。"
-        checked={snapshot.settings.paused}
+        label="会议期间暂缓播报"
+        description="根据本机可获得的设备占用信号谨慎判断；可随时手动静音。"
+        checked={snapshot.settings.pause_during_meetings}
         onChange={(value) => {
-          void saveSettings({ paused: value })
-        }}
-        disabled={pending.has("settings")}
-      />
-      <Preference
-        label="勿扰"
-        description="暂缓自动播放，保留当前待处理消息。"
-        checked={snapshot.settings.quiet}
-        onChange={(value) => {
-          void saveSettings({ quiet: value })
+          void saveSettings({ pause_during_meetings: value })
         }}
         disabled={pending.has("settings")}
       />
@@ -726,15 +724,6 @@ function QuietSettings() {
         checked={snapshot.settings.quiet_schedule_enabled}
         onChange={(value) => {
           void saveSettings({ quiet_schedule_enabled: value })
-        }}
-        disabled={pending.has("settings")}
-      />
-      <Preference
-        label="会议期间暂缓播报"
-        description="根据本机可获得的设备占用信号谨慎判断；可随时手动启用勿扰。"
-        checked={snapshot.settings.pause_during_meetings}
-        onChange={(value) => {
-          void saveSettings({ pause_during_meetings: value })
         }}
         disabled={pending.has("settings")}
       />
@@ -791,7 +780,7 @@ function QuietSettings() {
 }
 
 function GeneralSettings() {
-  const { snapshot, pending, saveSettings, perform } = useWorkspace()
+  const { snapshot, pending, saveSettings } = useWorkspace()
   const { theme, setTheme } = useTheme()
   const [salutation, setSalutation] = useState(
     snapshot.settings.salutation ?? "先生"
@@ -808,11 +797,7 @@ function GeneralSettings() {
         className="mb-6"
         onSubmit={(event) => {
           event.preventDefault()
-          void perform(
-            "salutation",
-            () => api.settings({ salutation: salutation.trim() }),
-            "称呼已保存"
-          )
+          void saveSettings({ salutation: salutation.trim() }, "称呼已保存")
         }}
       >
         <TextField
@@ -822,18 +807,18 @@ function GeneralSettings() {
           maxLength={40}
           placeholder="例如：先生"
           description="用于问候语。留空时直接问好，不添加称呼。"
+          action={<BusyButton type="submit" busy={pending.has("settings")}>保存称呼</BusyButton>}
         />
-        <div className="form-footer">
-          <BusyButton type="submit" busy={pending.has("salutation")}>
-            保存称呼
-          </BusyButton>
-        </div>
       </form>
       <FieldGroup>
         <ChoiceField
           label="外观"
           value={theme}
-          onChange={(value) => setTheme(value as "light" | "dark" | "system")}
+          onChange={(value) => {
+            const next = value as "light" | "dark" | "system"
+            if (!snapshot.configuration) setTheme(next)
+            else void saveSettings({ theme: next })
+          }}
           options={[
             { value: "system", label: "跟随系统" },
             { value: "light", label: "浅色" },
@@ -842,13 +827,7 @@ function GeneralSettings() {
         />
       </FieldGroup>
       <div className="mt-4">
-        {(!snapshot.capabilities?.platform || snapshot.capabilities.platform === "macos") && <Preference
-          label="在 Dock 中显示"
-          description="关闭后仍可从菜单栏打开 ORIS。"
-          checked={snapshot.settings.show_in_dock ?? true}
-          onChange={(value) => void saveSettings({ show_in_dock: value })}
-          disabled={pending.has("settings")}
-        />}
+
 
         <Preference
           label="登录时启动"
@@ -861,9 +840,10 @@ function GeneralSettings() {
         />
       </div>
       <Separator className="form-separator" />
-      <h3 className="section-heading">本地接口</h3>
+      <div id="connection-settings-target" className="connection-settings-target" tabIndex={-1} aria-label="连接设置">
+      <h3 className="section-heading">连接设置</h3>
       <Preference
-        label="允许应用与 AI 接入"
+        label="允许外部请求接入"
         description="需要每个来源独立的访问令牌；在“接入”中管理。"
         checked={snapshot.settings.server.enabled}
         onChange={(value) => {
@@ -877,7 +857,7 @@ function GeneralSettings() {
           event.preventDefault()
           void saveSettings(
             { server: { host, port } },
-            "接口设置已保存，请查看连接状态"
+            "监听设置已保存并核验"
           )
         }}
       >
@@ -909,6 +889,7 @@ function GeneralSettings() {
         </div>
       </form>
       <Separator className="form-separator" />
+      </div>
       <ShortcutSettings />
       <Separator className="form-separator" />
       <Button
@@ -928,24 +909,14 @@ function GeneralSettings() {
 
 // Show live permission checks and controls for stored app data.
 function PrivacySettings() {
-  const { snapshot, pending, confirm, saveSettings } = useWorkspace()
-  const { refreshing, preview, error, refresh } = usePermissions()
+  const { snapshot, pending, confirm, saveSettings, perform } = useWorkspace()
+  const { error } = usePermissions()
   const [days, setDays] = useState(snapshot.settings.retention_days)
   return (
     <>
       <div className="flex items-center justify-between gap-3">
         <h2 className="section-heading">访问与数据</h2>
-        <BusyButton
-          variant="outline"
-          size="sm"
-          disabled={preview}
-          busy={refreshing}
-          onClick={() => {
-            void refresh()
-          }}
-        >
-          刷新权限状态
-        </BusyButton>
+
       </div>
       <p className="section-description">
         根据启用的功能申请对应权限。未授权摄像头或通知监听不会阻止进入 ORIS、接收接口消息和使用其他播报模式。
@@ -961,8 +932,7 @@ function PrivacySettings() {
       <Separator className="form-separator" />
       <h3 className="section-heading">凭据配置</h3>
       <p className="section-description">
-        可先在本地 .env
-        填写密钥与邮箱授权码。环境配置优先；移除对应环境配置后，也可以在界面中保存到系统凭据库。
+        {snapshot.configuration ? "普通设置保存在 config.toml，界面填写的密钥和授权码保存在 .env。进程环境优先于 .env，其次为应用配置。手动修改文件后需要重启。" : "可先在本地 .env 填写密钥与邮箱授权码；环境配置优先于系统凭据库。"}
       </p>
       <div className="flex flex-wrap gap-2">
         <Badge variant="outline">
@@ -982,6 +952,29 @@ function PrivacySettings() {
         </p>
       )}
       <Separator className="form-separator" />
+      {snapshot.configuration && <>
+        <h3 className="section-heading">配置与诊断文件</h3>
+        <p className="section-description">日志只记录操作阶段和错误类别，不记录密码、密钥或邮件正文。日志按大小轮换，错误单独保存。</p>
+        <p className="form-hint font-mono break-all">{snapshot.configuration.config_path}</p>
+        <p className="form-hint font-mono break-all">{snapshot.configuration.log_path}</p>
+        <div className="form-footer">
+          <Button variant="outline" onClick={() => void perform("open-config", api.openConfig)}>打开配置目录</Button>
+          <Button variant="outline" onClick={() => void perform("open-logs", api.openLogs)}>打开日志目录</Button>
+        </div>
+        {snapshot.configuration.legacy_migration.pending > 0 && <div className="mt-4">
+          <p className="form-hint">{snapshot.configuration.legacy_migration.pending} 项旧凭据待迁移。点击后可能请求系统授权；拒绝后不会在后台重复弹窗。旧钥匙串条目会保留。</p>
+          <BusyButton variant="outline" busy={pending.has("migrate-credentials")} onClick={() => void perform("migrate-credentials", api.migrateCredentials, "迁移检查已完成，请查看剩余待迁移项")}>迁移旧凭据</BusyButton>
+        </div>}
+        {snapshot.configuration.legacy_migration.error && <p role="alert">{snapshot.configuration.legacy_migration.error}</p>}
+        {snapshot.configuration.overrides.length > 0 && <div className="mt-4">
+          <h4 className="section-heading">环境覆盖</h4>
+          {snapshot.configuration.overrides.map((item) => <div className="mt-3" key={item.variable}>
+            <p className="form-hint break-all">{item.field} · {item.variable} · {item.origin === "process_env" ? "启动环境（只读）" : ".env"}</p>
+            {item.origin === "env_file" && <BusyButton size="sm" variant="outline" busy={pending.has(`override:${item.variable}`)} onClick={() => void perform(`override:${item.variable}`, () => api.clearOverride(item.variable), "已移除环境覆盖，恢复应用配置")}>改用应用配置</BusyButton>}
+          </div>)}
+        </div>}
+        <Separator className="form-separator" />
+      </>}
       <h3 className="section-heading">本地消息保留</h3>
       <form
         className="mt-4"
@@ -1013,7 +1006,7 @@ function PrivacySettings() {
               confirm({
                 title: "清空本地消息与播报记录？",
                 description:
-                  "将删除本地保存的原文、摘要与任务记录。来源配置、凭据和本人身份不会被删除。此操作无法撤销。",
+                  "将删除原文、摘要与任务记录；保留邮件处理标识以避免重复分析和提醒。来源配置、凭据和本人身份保留。此操作无法撤销。",
                 label: "清空消息记录",
                 destructive: true,
                 onConfirm: () => api.clearHistory(),
@@ -1030,13 +1023,35 @@ function PrivacySettings() {
 }
 
 export function SettingsPage({
+  onReturnToReview,
   initialSection = "general",
   onSectionChange,
 }: {
+  onReturnToReview?: ()=>void
   initialSection?: string
   onSectionChange?: () => void
 }) {
-  const [section, setSection] = useState(initialSection)
+  const { pending: settingsPending } = useWorkspace()
+  const [section, setSection] = useState(initialSection === "connection" ? "general" : initialSection === "summary-review" ? "summary" : initialSection)
+  const connectionJumpUsed = useRef(false)
+  useEffect(() => {
+    const targetId=initialSection==="connection" && section==="general" ? "connection-settings-target" : initialSection==="summary-review" && section==="summary" ? "summary-settings-target" : null
+    if (!targetId || connectionJumpUsed.current) return
+    const target = document.getElementById(targetId)
+    const frame = requestAnimationFrame(() => {
+      connectionJumpUsed.current = true
+      const scroller = target?.closest<HTMLElement>(".settings-content")
+      if (target && scroller) {
+        const rect=target.getBoundingClientRect(), viewport=scroller.getBoundingClientRect()
+        scroller.scrollTo({top:scroller.scrollTop+rect.top-viewport.top-Math.max(16,(viewport.height-rect.height)/2),behavior:"auto"})
+      }
+      if (document.activeElement === document.body) target?.focus({preventScroll:true})
+      target?.setAttribute("data-highlight","true")
+    })
+    const timer = setTimeout(() => target?.removeAttribute("data-highlight"),1600)
+    return () => { cancelAnimationFrame(frame);clearTimeout(timer);target?.removeAttribute("data-highlight") }
+  }, [initialSection,section])
+
   const content =
     section === "voice" ? (
       <VoiceSettings />
@@ -1076,6 +1091,7 @@ export function SettingsPage({
         aria-label="设置内容"
         tabIndex={0}
       >
+        {onReturnToReview && initialSection==="summary-review" && <Button variant="outline" className="mb-4" disabled={settingsPending.has("summary-save")} onClick={onReturnToReview}>返回邮件回顾</Button>}
         {content}
       </div>
     </div>

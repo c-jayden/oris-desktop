@@ -126,12 +126,17 @@ async fn ingest(
         Ok(k) => k,
         Err(e) => return failure(StatusCode::BAD_REQUEST, e),
     };
+    let source_id=source.id.clone();
     match state.core.ingest(source, input, kind, key).await {
-        Ok(job) => (
+        Ok(job) => {
+            let _=state.core.db.set_meta(&format!("source_last_received:{source_id}"),&crate::domain::model::now_ms().to_string()).await;
+            state.core.changed();
+            (
             StatusCode::ACCEPTED,
             Json(json!({"job_id":job.id,"status":job.status})),
         )
-            .into_response(),
+            .into_response()
+        },
         Err(e) => {
             let code = if e.starts_with("IDEMPOTENCY_CONFLICT:") {
                 StatusCode::CONFLICT
@@ -205,21 +210,24 @@ fn router(core: Arc<Core>) -> Router {
 }
 
 // Start or stop the listener only when its own server settings change.
+async fn bind_listener(host:&str,port:u16)->std::io::Result<tokio::net::TcpListener>{tokio::net::TcpListener::bind((host,port)).await}
+
 pub async fn supervise(core: Arc<Core>) {
     loop {
         let conf = core.settings.read().await.server.clone();
 
         if !conf.enabled {
-            core.runtime.lock().await.api_running = false;
+            { let mut rt=core.runtime.lock().await;rt.api_running=false;rt.api_bound=None; }
             tokio::time::sleep(Duration::from_secs(1)).await;
             continue;
         }
         let addr = format!("{}:{}", conf.host, conf.port);
-        let listener = match tokio::net::TcpListener::bind(&addr).await {
+        let listener = match bind_listener(&conf.host,conf.port).await {
             Ok(l) => l,
             Err(e) => {
                 let mut rt = core.runtime.lock().await;
                 rt.api_running = false;
+                rt.api_bound = None;
                 rt.api_error = Some(format!("无法监听 {addr}：{e}"));
                 drop(rt);
                 core.changed();
@@ -230,6 +238,7 @@ pub async fn supervise(core: Arc<Core>) {
         {
             let mut rt = core.runtime.lock().await;
             rt.api_running = true;
+            rt.api_bound=Some(conf.clone());
             rt.api_error = None;
         }
         core.changed();
@@ -258,6 +267,7 @@ pub async fn supervise(core: Arc<Core>) {
         .await;
         let mut rt = core.runtime.lock().await;
         rt.api_running = false;
+        rt.api_bound = None;
         if let Err(e) = result {
             rt.api_error = Some(e.to_string());
         }
@@ -269,6 +279,13 @@ pub async fn supervise(core: Arc<Core>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn listener_binding_reports_conflicts_and_rebinds_after_the_old_listener_closes(){
+        let old=bind_listener("127.0.0.1",0).await.unwrap();let address=old.local_addr().unwrap();
+        assert!(bind_listener("127.0.0.1",address.port()).await.is_err());
+        let connection=tokio::net::TcpStream::connect(address).await.unwrap();let (mut accepted,_)=old.accept().await.unwrap();drop(connection);use tokio::io::AsyncReadExt;assert_eq!(accepted.read(&mut [0u8;1]).await.unwrap(),0);drop(accepted);drop(old);
+        let next=bind_listener("127.0.0.1",address.port()).await.unwrap();assert_eq!(next.local_addr().unwrap().port(),address.port());
+    }
     #[test]
     fn idempotency_header_is_bounded() {
         let mut h = HeaderMap::new();

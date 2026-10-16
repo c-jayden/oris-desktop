@@ -1,15 +1,15 @@
-// Read keys from the environment first, then from the macOS Keychain.
-#[cfg(target_os = "macos")]
+// Standalone Mac releases use private files; legacy platform stores are migration-only.
+#[cfg(all(target_os = "macos", not(feature = "isolated-release")))]
 use std::{
     collections::HashMap,
     sync::{Mutex, OnceLock},
 };
 #[cfg(target_os = "macos")]
 type SecretResult = Result<Option<String>, String>;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "isolated-release")))]
 static CACHE: OnceLock<Mutex<HashMap<String, SecretResult>>> = OnceLock::new();
 
-fn environment_name(name: &str) -> Option<String> {
+pub(crate) fn environment_name(name: &str) -> Option<String> {
     match name {
         "minimax" => Some("ORIS_MINIMAX_API_KEY".into()),
         "summary" => Some("ORIS_SUMMARY_API_KEY".into()),
@@ -31,12 +31,23 @@ fn environment_name(name: &str) -> Option<String> {
 }
 
 pub fn environment_secret(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
+    crate::storage::config::environment_value(name)
         .filter(|value| !value.trim().is_empty())
 }
 
 pub fn get_secret_origin(name: &str) -> String {
+    #[cfg(all(target_os = "macos", feature = "isolated-release"))]
+    {
+        let Some(variable) = environment_name(name) else { return "missing".into() };
+        let Ok(env) = super::env_file::global() else { return "unavailable".into() };
+        if env.origin(&variable) == Some("process_env") { return "process_env".into(); }
+        if env.get(&variable).is_some_and(|v| !v.trim().is_empty()) { return "env_file".into(); }
+        if env.origin(&variable).is_some() { return "missing".into(); }
+        return if super::legacy_credentials::pending(name) { "legacy_pending" } else { "missing" }.into();
+    }
+    #[cfg(not(all(target_os = "macos", feature = "isolated-release")))]
+    {
+
     if environment_name(name)
         .and_then(|key| environment_secret(&key))
         .is_some()
@@ -49,6 +60,7 @@ pub fn get_secret_origin(name: &str) -> String {
         Err(_) => "unavailable".into(),
     }
 }
+}
 
 fn validate_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > 200 || name.chars().any(char::is_control) {
@@ -58,7 +70,7 @@ fn validate_name(name: &str) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-fn read_keychain(name: &str, allow_ui: bool) -> SecretResult {
+pub(crate) fn read_legacy_keychain(name: &str, allow_ui: bool) -> SecretResult {
     use crate::platform::native::ffi;
     let name = std::ffi::CString::new(name).map_err(|_| "凭据名称无效")?;
     let mut pointer = std::ptr::null_mut();
@@ -92,7 +104,7 @@ fn read_keychain(name: &str, allow_ui: bool) -> SecretResult {
     }
     result
 }
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "isolated-release")))]
 pub fn get_secret(name: &str) -> SecretResult {
     validate_name(name)?;
     if let Some(value) = environment_name(name).and_then(|key| environment_secret(&key)) {
@@ -104,13 +116,13 @@ pub fn get_secret(name: &str) -> SecretResult {
         .map_err(|_| "凭据缓存暂不可用")?;
     cache
         .entry(name.into())
-        .or_insert_with(|| read_keychain(name, false))
+        .or_insert_with(|| read_legacy_keychain(name, false))
         .clone()
 }
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "isolated-release")))]
 pub fn authorize_secret(name: &str) -> Result<(), String> {
     validate_name(name)?;
-    let result = read_keychain(name, true);
+    let result = read_legacy_keychain(name, true);
     CACHE
         .get_or_init(Default::default)
         .lock()
@@ -118,7 +130,7 @@ pub fn authorize_secret(name: &str) -> Result<(), String> {
         .insert(name.into(), result.clone());
     result.map(|_| ())
 }
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "isolated-release")))]
 pub fn set_secret(name: &str, value: &str) -> Result<(), String> {
     validate_name(name)?;
     if value.is_empty() || value.len() > 32768 {
@@ -142,7 +154,7 @@ pub fn set_secret(name: &str, value: &str) -> Result<(), String> {
         .insert(name.into(), Ok(Some(value.into())));
     Ok(())
 }
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "isolated-release")))]
 pub fn delete_secret(name: &str) -> Result<(), String> {
     validate_name(name)?;
     let account = std::ffi::CString::new(name).map_err(|_| "凭据名称无效")?;
@@ -207,7 +219,7 @@ pub fn delete_secret(name: &str) -> Result<(), String> {
     crate::platform::windows::delete_protected(name)
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, target_os = "macos", not(feature = "isolated-release")))]
 mod tests {
     use super::*;
     #[test]
@@ -223,4 +235,38 @@ mod tests {
         }
         CACHE.get().unwrap().lock().unwrap().remove(name);
     }
+}
+
+
+#[cfg(all(target_os = "macos", feature = "isolated-release"))]
+pub fn get_secret(name: &str) -> SecretResult {
+    validate_name(name)?;
+    let variable = environment_name(name).ok_or("未知凭据类型")?;
+    let env = super::env_file::global()?;
+    if env.origin(&variable).is_some() { return Ok(env.get(&variable).filter(|v| !v.trim().is_empty())); }
+    if super::legacy_credentials::pending(name) { return Err("旧凭据尚未迁移；请显式迁移一次或在界面填写新值".into()); }
+    Ok(None)
+}
+#[cfg(all(target_os = "macos", feature = "isolated-release"))]
+pub fn set_secret(name: &str, value: &str) -> Result<(), String> {
+    validate_name(name)?;
+    if value.trim().is_empty() { return Ok(()); }
+    let variable = environment_name(name).ok_or("未知凭据类型")?;
+    super::env_file::global()?.set(&variable, value)?;
+    super::legacy_credentials::mark_replaced(name);
+    Ok(())
+}
+#[cfg(all(target_os = "macos", feature = "isolated-release"))]
+pub fn delete_secret(name: &str) -> Result<(), String> {
+    validate_name(name)?;
+    let variable = environment_name(name).ok_or("未知凭据类型")?;
+    // An empty assignment is an intentional tombstone, not permission to reimport an old key.
+    super::env_file::global()?.set(&variable, "")?;
+    super::legacy_credentials::mark_replaced(name);
+    Ok(())
+}
+#[cfg(all(target_os = "macos", feature = "isolated-release"))]
+pub fn authorize_secret(name: &str) -> Result<(), String> {
+    validate_name(name)?;
+    super::legacy_credentials::retry_one(name)
 }

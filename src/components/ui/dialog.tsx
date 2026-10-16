@@ -74,6 +74,7 @@ function DialogContent({
               variant="ghost"
               className="absolute top-2 right-2"
               size="icon-sm"
+              aria-label="关闭"
             >
               <XIcon />
               <span className="sr-only">关闭</span>

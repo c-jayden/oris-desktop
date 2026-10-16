@@ -15,6 +15,7 @@ dist-ssr
 .env.*
 !.env.example
 .native-build/
+.release-builds/
 src-tauri/resources/native/*
 !src-tauri/resources/native/.gitkeep
 src-tauri/resources/native-windows/*

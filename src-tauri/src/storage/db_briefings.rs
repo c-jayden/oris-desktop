@@ -136,6 +136,7 @@ impl Database {
             let mut current = Vec::new();
             let mut count = 0;
             for mut original in candidates {
+                if mail_visibility::project(&tx,original.clone())?.is_none() {continue;}
                 if original.expires_at.is_some_and(|at| at <= now_ms()) {
                     original.status = "expired".into();
                     original.wait_reason = None;
@@ -162,6 +163,7 @@ impl Database {
             for (segment, originals) in groups.into_iter().enumerate() {
                 let now = now_ms();
                 let job = Job {
+                summary_event_ids: Vec::new(), summary_mode: None, archived: false, deleted: false,
                     id: uuid::Uuid::new_v4().to_string(), source_id: "local-ui".into(),
                     source_name: "ORIS".into(), kind: "briefing".into(),
                     title: format!("返回简报 · {} 条消息", originals.iter().map(|job| job.event_ids.len()).sum::<usize>()),
@@ -210,7 +212,8 @@ impl Database {
                 return Ok(false);
             }
             if job.kind == "briefing" {
-                let expected: HashSet<_> = expected_events.iter().collect();
+                let visible_events=mail_visibility::visible_event_ids(&tx,&job)?;
+                let expected: HashSet<_> = visible_events.iter().collect();
                 let covered: HashSet<_> = covered_event_ids.iter().collect();
                 if expected != covered || covered_event_ids.len() != expected.len() {
                     return Err("简报未覆盖全部消息，保留原消息等待重试".into());
@@ -220,7 +223,9 @@ impl Database {
                     return Ok(false);
                 }
             }
+            job.summary_event_ids = covered_event_ids;
             job.text = text;
+            job.summary_mode = Some("ai".into());
             job.status = "queued".into();
             job.wait_reason = None;
             job.error = None;
@@ -278,6 +283,56 @@ mod tests {
             text: format!("Message {id}"), conversation_id: "conversation".into(),
             event_id: Some(id.into()), ..Default::default()
         }, kind.into(), None, 0).await.unwrap().0
+    }
+
+    #[tokio::test]
+    async fn history_keeps_only_parent_and_preserves_receipts_on_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("db.sqlite")).unwrap();
+        let source = source("history");
+        db.save_source(&source, None).await.unwrap();
+        let first = add(&db, &source, "first", "event").await;
+        add(&db, &source, "second", "event").await;
+        db.begin_backlog().await.unwrap();
+        let summary = db.prepare_briefings().await.unwrap().remove(0);
+        db.save_summary(&summary.id, summary.event_ids.clone(), "Summary".into(), summary.event_ids.clone()).await.unwrap();
+        db.complete_job(&summary.id).await.unwrap();
+        let visible = db.jobs().await.unwrap();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].id, summary.id);
+        assert_eq!(db.job_events(&summary).await.unwrap().len(), 2);
+        db.set_history_visibility(&summary.id, "archive").await.unwrap();
+        db.prune(0).await.unwrap();
+        assert!(db.jobs().await.unwrap()[0].archived);
+        db.set_history_visibility(&summary.id, "restore").await.unwrap();
+        assert!(!db.jobs().await.unwrap()[0].archived);
+        db.set_history_visibility(&summary.id, "delete").await.unwrap();
+        db.prune(0).await.unwrap();
+        assert!(db.jobs().await.unwrap().is_empty());
+        assert_eq!(add(&db, &source, "first", "event").await.id, first.id);
+        assert!(db.pending_jobs().await.unwrap().is_empty());
+        assert_eq!(db.job_events(&summary).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn handling_playing_summary_is_interrupted_not_cancelled_or_completed() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("db.sqlite")).unwrap();
+        let source = source("handling");
+        db.save_source(&source, None).await.unwrap();
+        add(&db, &source, "first", "event").await;
+        db.begin_backlog().await.unwrap();
+        let summary = db.prepare_briefings().await.unwrap().remove(0);
+        db.edit_job(&summary.id, |j| { j.status = "playing".into(); Ok(()) }).await.unwrap();
+        db.mark_handled(&summary.id, true).await.unwrap();
+        let stopped = db.job(&summary.id).await.unwrap();
+        assert!(stopped.handled);
+        assert_eq!(stopped.status, "interrupted");
+        assert!(!db.complete_job(&summary.id).await.unwrap());
+        assert_eq!(db.jobs().await.unwrap().len(), 1);
+        db.mark_handled(&summary.id, false).await.unwrap();
+        assert_eq!(db.job(&summary.id).await.unwrap().status, "interrupted");
+        assert!(db.validate_briefing(&summary.id).await.unwrap());
     }
 
     #[tokio::test]

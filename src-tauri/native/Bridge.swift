@@ -24,7 +24,12 @@ private var axPID: pid_t = 0
 private var notificationsEnabled = false
 private var banners: [[String: Any]] = []
 private var activeBannerSignatures = Set<String>()
-private let service = "com.jaydenh.oris.owner-embedding.v1"
+#if ISOLATED_RELEASE
+private let credentialService = "com.jaydenh.oris.release"
+#else
+private let credentialService = "com.jaydenh.oris"
+#endif
+private let service = credentialService + ".owner-embedding.v1"
 
 // Protect shared native state because system callbacks may run on different threads.
 private func withState<T>(_ body: () -> T) -> T {
@@ -129,7 +134,7 @@ private func microphoneActivity() -> (busy: Bool, status: String, detail: String
 func orisCameraSessionBlocked() -> Bool {
     withState { locked || sleeping || displaySleeping } || sessionLocked()
 }
-private func signalBlocked() { OrisCamera.shared.stopAll(); blockCallback?() }
+private func signalBlocked() { orisCodeAlertsBlocked(); OrisCamera.shared.stopAll(); blockCallback?() }
 
 @_cdecl("oris_set_block_callback")
 public func orisSetBlockCallback(_ callback: (@convention(c) () -> Void)?) {
@@ -397,17 +402,17 @@ public func orisIdentityForget() -> Int32 {
 }
 @_cdecl("oris_secret_read")
 public func orisSecretRead(_ name: UnsafePointer<CChar>, _ output: UnsafeMutablePointer<UnsafeMutableRawPointer?>, _ size: UnsafeMutablePointer<Int32>, _ allowUI: Int32) -> Int32 {
-    readKeychain("com.jaydenh.oris", String(cString: name), allowUI != 0, output, size)
+    readKeychain(credentialService, String(cString: name), allowUI != 0, output, size)
 }
 @_cdecl("oris_secret_write")
 public func orisSecretWrite(_ name: UnsafePointer<CChar>, _ input: UnsafeRawPointer, _ size: Int32) -> Int32 {
     guard size > 0, size <= 32768 else { return -1 }
-    return writeKeychain("com.jaydenh.oris", String(cString: name), Data(bytes: input, count: Int(size)))
+    return writeKeychain(credentialService, String(cString: name), Data(bytes: input, count: Int(size)))
 }
 @_cdecl("oris_secret_delete")
 public func orisSecretDelete(_ name: UnsafePointer<CChar>) -> Int32 {
     keychainAccess(true) {
-        let status = SecItemDelete(keychainQuery("com.jaydenh.oris", String(cString: name)) as CFDictionary)
+        let status = SecItemDelete(keychainQuery(credentialService, String(cString: name)) as CFDictionary)
         return status == errSecItemNotFound ? 0 : status
     }
 }

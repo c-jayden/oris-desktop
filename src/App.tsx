@@ -1,14 +1,14 @@
 // App entry, workspace access, navigation, and shared player controls.
-import { useState, type FormEvent } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react"
 import {
   AudioLines,
+  ChevronLeft, ChevronRight, UserRound, UserRoundX, CircleHelp,
   CircleAlert,
   History,
   Inbox,
   Info,
   LoaderCircle,
   LockKeyhole,
-  Moon,
   Pause,
   Play,
   Plug,
@@ -22,7 +22,9 @@ import {
   Workflow,
 } from "lucide-react"
 import { useSetupNavigation } from "@/lib/setup-navigation"
+import type { ReviewDraft } from "@/components/oris/mail-review"
 import { api } from "@/lib/api"
+import { useTheme } from "@/components/theme-provider"
 import { WorkspaceProvider, useWorkspace } from "@/lib/workspace"
 import { PermissionsProvider } from "@/lib/permissions"
 import { HistoryLock } from "@/components/oris/history-lock"
@@ -205,9 +207,7 @@ function PlayerBar({ openSettings }: { openSettings: () => void }) {
   return (
     <footer className="player-bar" aria-label="播放控制">
       <div className="player-controls">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
+        <Button
               size="icon"
               variant={hasAudio ? "default" : "secondary"}
               disabled={!hasAudio || busy}
@@ -222,9 +222,6 @@ function PlayerBar({ openSettings }: { openSettings: () => void }) {
                 <Play />
               )}
             </Button>
-          </TooltipTrigger>
-          <TooltipContent>{playing ? "暂停播放" : "继续播放"}</TooltipContent>
-        </Tooltip>
       </div>
       <div className="player-copy">
         <div className="player-title">
@@ -262,9 +259,7 @@ function PlayerBar({ openSettings }: { openSettings: () => void }) {
         )}
       </div>
       <div className="player-controls">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
+        <Button
               size="icon"
               variant="ghost"
               aria-label="停止播放"
@@ -273,12 +268,7 @@ function PlayerBar({ openSettings }: { openSettings: () => void }) {
             >
               <Square />
             </Button>
-          </TooltipTrigger>
-          <TooltipContent>停止播放</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
+        <Button
               size="icon"
               variant="ghost"
               aria-label="跳过当前消息"
@@ -287,9 +277,6 @@ function PlayerBar({ openSettings }: { openSettings: () => void }) {
             >
               <SkipForward />
             </Button>
-          </TooltipTrigger>
-          <TooltipContent>跳过当前消息</TooltipContent>
-        </Tooltip>
       </div>
       <Button
         variant="ghost"
@@ -297,6 +284,7 @@ function PlayerBar({ openSettings }: { openSettings: () => void }) {
         className="player-device"
         onClick={openSettings}
         disabled={snapshot.history_lock.locked}
+        tooltip="设置声音与输出设备"
         aria-label="设置声音与输出设备"
       >
         <Volume2 data-icon="inline-start" />
@@ -316,12 +304,28 @@ function DesktopWorkspace() {
     preview,
     pending,
     actionCompletion,
-    saveSettings,
     perform,
     confirmation,
     closeConfirmation,
     executeConfirmation,
+    setFeedbackContext,
   } = useWorkspace()
+  const { theme, setTheme } = useTheme()
+  const themeAdoption = useRef(false)
+  useEffect(() => {
+    if (!ready || !snapshot.configuration) return
+    if (snapshot.history_lock.locked) { if (theme !== snapshot.settings.theme) setTheme(snapshot.settings.theme); return }
+    if (snapshot.configuration.client_theme_pending) {
+      if (!themeAdoption.current) {
+        themeAdoption.current = true
+        void perform("theme-migration", () => api.adoptTheme(theme))
+      }
+    } else if (theme !== snapshot.settings.theme) setTheme(snapshot.settings.theme)
+  }, [ready, snapshot.configuration, snapshot.history_lock.locked, snapshot.settings.theme, theme, setTheme, perform])
+  const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem("oris-sidebar-collapsed") === "true" } catch { return false } })
+  const toggleSidebar = () => setCollapsed((old) => { const next = !old; try { localStorage.setItem("oris-sidebar-collapsed", String(next)) } catch { /* Keep session preference. */ } return next })
+  const presenceText = preview ? "界面预览" : presenceLabels[snapshot.presence.state] || "等待检测"
+  const [reviewResume,setReviewResume]=useState<ReviewDraft|null>(null)
   const [sourceDialogOpen, setSourceDialogOpen] = useState(false)
   const { route, navigate, startSetup, cancelSetup } = useSetupNavigation(
     snapshot,
@@ -329,6 +333,9 @@ function DesktopWorkspace() {
     actionCompletion,
     sourceDialogOpen || Boolean(confirmation)
   )
+  useLayoutEffect(() => {
+    setFeedbackContext(route.page)
+  }, [route.page, setFeedbackContext])
   const [speakOpen, setSpeakOpen] = useState(false)
   const currentPage = pages.find((page) => page.id === route.page) || pages[0]
   const pendingCount = snapshot.jobs.filter(isUnspoken).length
@@ -341,7 +348,7 @@ function DesktopWorkspace() {
         : "idle"
   return (
     <TooltipProvider delayDuration={300}>
-      <div className="app-shell">
+      <div className="app-shell" data-sidebar-collapsed={collapsed}>
         <a className="sr-skip" href="#main-content">
           跳到主要内容
         </a>
@@ -353,25 +360,19 @@ function DesktopWorkspace() {
               <div className="brand-subtitle">你的桌面声音助理</div>
             </div>
           </div>
+          <Button className="sidebar-collapse" size="icon-sm" variant="ghost" aria-label={collapsed ? "展开侧栏" : "收起侧栏"} aria-expanded={!collapsed} onClick={toggleSidebar}>{collapsed ? <ChevronRight /> : <ChevronLeft />}</Button>
           {!locked && <nav className="sidebar-nav" aria-label="主导航">
-            {pages.map((page) => (
-              <button
-                key={page.id}
-                className="nav-link"
-                onClick={() => navigate(page.id)}
-                aria-current={route.page === page.id ? "page" : undefined}
-                aria-label={page.title}
-                title={page.title}
-              >
-                <page.icon aria-hidden="true" />
-                <span className="nav-label">{page.title}</span>
-                {page.id === "inbox" && pendingCount > 0 && (
-                  <span className="nav-count">{pendingCount}</span>
-                )}
+            {pages.map((page) => {
+              const link = <button className="nav-link" onClick={() => navigate(page.id)} aria-current={route.page === page.id ? "page" : undefined} aria-label={page.title}>
+                <page.icon aria-hidden="true" /><span className="nav-label">{page.title}</span>
+                {page.id === "inbox" && pendingCount > 0 && <span className="nav-count">{pendingCount}</span>}
               </button>
-            ))}
+              return <Tooltip key={page.id}><TooltipTrigger asChild>{link}</TooltipTrigger>{collapsed && <TooltipContent side="right">{page.title}</TooltipContent>}</Tooltip>
+            })}
           </nav>}
           <div className="sidebar-bottom">
+            <div className="sidebar-presence-compact" aria-hidden={!collapsed} inert={!collapsed}><Button variant="ghost" size="icon" aria-label={`在场状态：${presenceText}。${snapshot.presence.reason}。打开在场检测设置`} disabled={locked} onClick={() => navigate("settings", "presence")}>{snapshot.presence.state === "present" ? <UserRound /> : snapshot.presence.state === "away" ? <UserRoundX /> : <CircleHelp />}</Button></div><div className="sidebar-presence-copy" aria-hidden={collapsed} inert={collapsed}>
+
             <div
               className="presence-indicator"
               title={snapshot.presence.reason}
@@ -407,6 +408,7 @@ function DesktopWorkspace() {
               在场检测设置
               <Settings data-icon="inline-end" />
             </Button>
+            </div>
           </div>
         </aside>
         <main id="main-content" className="app-main" tabIndex={-1}>
@@ -419,58 +421,16 @@ function DesktopWorkspace() {
               <BusyButton variant="outline" busy={pending.has("check-and-speak") || snapshot.refresh.running} onClick={() => void perform("check-and-speak", api.checkAndSpeak)}>
                 <RefreshCw data-icon="inline-start" />检查并播报
               </BusyButton>
-              <Button variant={snapshot.settings.muted ? "secondary" : "ghost"} size="icon" aria-label={snapshot.settings.muted ? "取消静音" : "静音"} aria-pressed={snapshot.settings.muted} disabled={pending.has("mute")} onClick={() => void perform("mute", () => api.setMuted(!snapshot.settings.muted))}>
-                {snapshot.settings.muted ? <VolumeX /> : <Volume2 />}
-              </Button>
               {!locked && <>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant={snapshot.settings.quiet ? "secondary" : "ghost"}
-                    size="icon"
-                    aria-label={
-                      snapshot.settings.quiet ? "关闭勿扰" : "开启勿扰"
-                    }
-                    aria-pressed={snapshot.settings.quiet}
-                    disabled={pending.has("settings")}
-                    onClick={() => {
-                      void saveSettings({ quiet: !snapshot.settings.quiet })
-                    }}
-                  >
-                    <Moon />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {snapshot.settings.quiet ? "关闭勿扰" : "开启勿扰"}
-                </TooltipContent>
-              </Tooltip>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant={snapshot.settings.paused ? "secondary" : "ghost"}
-                    size="icon"
-                    aria-label={
-                      snapshot.settings.paused ? "恢复自动播报" : "暂停自动播报"
-                    }
-                    aria-pressed={snapshot.settings.paused}
-                    disabled={pending.has("settings")}
-                    onClick={() => {
-                      void saveSettings({ paused: !snapshot.settings.paused })
-                    }}
-                  >
-                    {snapshot.settings.paused ? <Play /> : <Pause />}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {snapshot.settings.paused ? "恢复自动播报" : "暂停自动播报"}
-                </TooltipContent>
-              </Tooltip>
               <Button variant="outline" onClick={() => setSpeakOpen(true)}>
                 <Plus data-icon="inline-start" />
                 说一句话
               </Button>
               {snapshot.history_lock.enabled && <Button variant="ghost" size="icon" aria-label="锁定客户端" disabled={pending.has("history-lock")} onClick={() => void perform("history-lock", api.lockHistory)}><LockKeyhole /></Button>}
               </>}
+              <Button variant={snapshot.settings.muted ? "secondary" : "ghost"} size="icon" aria-label={snapshot.settings.muted ? "恢复播报" : "静音"} aria-pressed={snapshot.settings.muted} disabled={pending.has("mute")} onClick={() => void perform("mute", () => api.setMuted(!snapshot.settings.muted))}>
+                    {snapshot.settings.muted ? <VolumeX /> : <Volume2 />}
+                  </Button>
             </div>
           </header>
           {preview && (
@@ -521,14 +481,20 @@ function DesktopWorkspace() {
               <HistoryLock />
             ) : route.page === "inbox" ? (
               <InboxPage
-                key="inbox"
+                key={route.key}
+                initialJobId={route.section.startsWith("job:") ? route.section.slice(4) : undefined}
                 navigate={navigate}
                 onSetupStart={startSetup}
               />
             ) : route.page === "history" ? (
-              <InboxPage key="history" history navigate={navigate} />
+              <InboxPage key={route.key} history navigate={navigate} initialJobId={route.section.startsWith("job:") ? route.section.slice(4) : undefined} />
             ) : route.page === "connections" ? (
               <ConnectionsPage
+                onConnectionSettings={() => navigate("settings", "connection")}
+                reviewResume={reviewResume}
+                onConfigureReview={draft=>{setReviewResume(draft);navigate("settings","summary-review")}}
+                onReviewDraftChange={setReviewResume}
+                onViewReviewSummary={id=>{void refresh().then(ok=>{if(ok)navigate("inbox",`job:${id}`)})}}
                 key={route.key}
                 initialSection={route.section}
                 onBlockingChange={setSourceDialogOpen}
@@ -537,6 +503,7 @@ function DesktopWorkspace() {
               <AutomationsPage />
             ) : (
               <SettingsPage
+                onReturnToReview={reviewResume ? ()=>navigate("connections","mail-review") : undefined}
                 key={route.key}
                 initialSection={route.section}
                 onSectionChange={cancelSetup}

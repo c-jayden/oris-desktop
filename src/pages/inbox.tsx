@@ -16,7 +16,10 @@ import {
   Search,
   SkipForward,
   Webhook,
+  Trash2,
 } from "lucide-react"
+import { Checkbox } from "@/components/ui/checkbox"
+import { canBatch, executeBatch, type BatchAction } from "@/lib/batch-jobs"
 import { api, type Job, type JobAction } from "@/lib/api"
 import { useWorkspace } from "@/lib/workspace"
 import {
@@ -57,6 +60,7 @@ import { setupSteps } from "@/lib/onboarding"
 import { cn } from "@/lib/utils"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { PixelCore } from "@/components/oris/pixel-core"
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
 import { BusyButton } from "@/components/oris/form-controls"
 
 const historyStates = new Set([
@@ -147,13 +151,14 @@ function SourceIcon({ sourceId }: { sourceId: string }) {
 }
 
 // Show the selected job and explicit playback controls.
-function Detail({ job }: { job: Job }) {
+function Detail({ job, history = false }: { job: Job; history?: boolean }) {
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const { snapshot, perform, pending } = useWorkspace()
   const [activeAction, setActiveAction] = useState<{
     id: string
     action: JobAction
   } | null>(null)
-  const jobBusy = pending.has(`job:${job.id}`)
+  const jobBusy = pending.has(`job:${job.id}`) || pending.has("job-batch")
   const isBusy = (action: JobAction) =>
     jobBusy && activeAction?.id === job.id && activeAction.action === action
   const doAction = (action: JobAction) => {
@@ -176,6 +181,8 @@ function Detail({ job }: { job: Job }) {
     <article className="message-detail">
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant="secondary">{statusLabel(job.status)}</Badge>
+        {(job.kind === "briefing" || job.event_ids.length > 1) && <Badge variant="outline">已合并 · {job.event_ids.length} 条</Badge>}
+        {job.archived && <Badge variant="outline">已归档</Badge>}
         {job.priority === "urgent" && <Badge variant="destructive">优先</Badge>}
         {job.handled && (
           <Badge variant="outline">
@@ -200,7 +207,7 @@ function Detail({ job }: { job: Job }) {
       )}
       <div>
         <p className="detail-label">
-          {job.kind === "speak" ? "播报文本" : "消息摘要"}
+          {job.kind === "speak" ? "播报文本" : job.summary_mode === "ai" ? "消息摘要 · AI 整理" : job.summary_mode === "original" ? "原文播报 · 未启用 AI 整理" : job.summary_mode === "fallback" ? "原文播报 · 整理未完成，已回退" : job.summary_mode === "filtered" ? "已过滤的播报内容" : "播报内容"}
         </p>
         <p className="detail-content">
           {job.text ||
@@ -294,6 +301,15 @@ function Detail({ job }: { job: Job }) {
           </Button>
         )}
       </div>
+      {history && <div className="detail-actions">
+        <BusyButton variant="outline" busy={isBusy("archive") || isBusy("restore")} disabled={jobBusy} onClick={() => doAction(job.archived ? "restore" : "archive")}><Archive />{job.archived ? "恢复记录" : "归档记录"}</BusyButton>
+        <Button variant="destructive" disabled={jobBusy} onClick={() => setConfirmDelete(true)}><Trash2 />删除记录</Button>
+      </div>}
+      <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+        <DialogContent><DialogHeader><DialogTitle>删除这条播报记录？</DialogTitle><DialogDescription>仅从列表移除“{jobTitle(job.title)}”及其合并消息，无法在界面恢复。其他记录不受影响，这些消息也不会重新触发播报。</DialogDescription></DialogHeader>
+          <DialogFooter><Button variant="outline" onClick={() => setConfirmDelete(false)}>保留记录</Button><Button variant="destructive" onClick={() => { setConfirmDelete(false); doAction("delete") }}>删除这条记录</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
       {job.kind !== "speak" && (
         <div>
           <p className="detail-label">
@@ -329,22 +345,33 @@ function Detail({ job }: { job: Job }) {
   )
 }
 
+function searchSnippet(job: Job, events: {id: string; title: string; body: string}[], query: string) {
+  const term = query.trim().toLowerCase()
+  const member = events.find(event => job.event_ids.includes(event.id) && `${event.title} ${event.body}`.toLowerCase().includes(term))
+  const text = member ? `${member.title} ${member.body}` : `${job.title} ${job.text} ${job.original_text} ${job.source_name}`
+  const index = text.toLowerCase().indexOf(term)
+  return `${member ? "原始消息命中" : "记录命中"}：${index > 30 ? "…" : ""}${text.slice(Math.max(0, index - 30), Math.max(0, index) + term.length + 60)}`
+}
+
 // Reuse the message view for the inbox and playback history with different filters.
 export function InboxPage({
   history = false,
   navigate,
   onSetupStart,
+  initialJobId,
 }: {
+  initialJobId?: string
   history?: boolean
   navigate: (page: string, section?: string) => void
   onSetupStart?: (index: number) => void
 }) {
-  const { snapshot } = useWorkspace()
-  const [filter, setFilter] = useState("pending")
+  const { snapshot, pending, perform, refresh } = useWorkspace()
+  const [filter, setFilter] = useState(initialJobId ? "all" : "pending")
+  const [archiveFilter, setArchiveFilter] = useState("active")
   const [sourceFilter, setSourceFilter] = useState("all")
   const [query, setQuery] = useState("")
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [detailOpen, setDetailOpen] = useState(false)
+  const [selectedId, setSelectedId] = useState<string | null>(initialJobId ?? null)
+  const [detailOpen, setDetailOpen] = useState(Boolean(initialJobId))
   const [narrow, setNarrow] = useState(
     () => window.matchMedia("(max-width: 1000px)").matches
   )
@@ -358,24 +385,54 @@ export function InboxPage({
     () =>
       snapshot.jobs
         .filter((job) => {
-          if (sourceFilter !== "all" && job.source_id !== sourceFilter)
+          if (job.deleted || (history && Boolean(job.archived) !== (archiveFilter === "archived")) || (!history && job.archived)) return false
+          if (sourceFilter !== "all" && job.source_id !== sourceFilter && !snapshot.events.some(event => job.event_ids.includes(event.id) && event.source_id === sourceFilter))
             return false
           if (history && !historyStates.has(job.status)) return false
           if (!history && filter === "pending" && !isUnspoken(job)) return false
           if (!history && filter === "unhandled" && job.handled) return false
-          return `${job.title} ${job.text} ${job.source_name}`
+          return `${job.title} ${job.text} ${job.original_text} ${job.source_name} ${snapshot.events.filter(event => job.event_ids.includes(event.id)).map(event => `${event.title} ${event.body}`).join(" ")}`
             .toLowerCase()
             .includes(query.trim().toLowerCase())
         })
         .sort((a, b) => b.created_at - a.created_at),
-    [snapshot.jobs, history, filter, query, sourceFilter]
+    [snapshot.jobs, snapshot.events, history, filter, query, sourceFilter, archiveFilter]
   )
+  const scope = JSON.stringify([history, filter, archiveFilter, sourceFilter, query])
+  const [selection, setSelection] = useState<{scope: string; ids: string[]}>({ scope, ids: [] })
+  const [selecting, setSelecting] = useState(false)
+  const [deleteIds, setDeleteIds] = useState<string[] | null>(null)
+  const [batchReport, setBatchReport] = useState<{scope: string; message: string; failed: boolean} | null>(null)
+  if (selection.scope !== scope) {
+    setSelection({ scope, ids: [] })
+    setDeleteIds(null)
+  }
+  const chosen = jobs.filter(job => selection.scope === scope && selection.ids.includes(job.id))
+  const batchBusy = pending.has("job-batch")
+  const allChosen = jobs.length > 0 && chosen.length === jobs.length
+  const choose = (id: string, checked: boolean) => setSelection(current => ({ scope, ids: checked ? [...new Set([...current.ids, id])] : current.ids.filter(value => value !== id) }))
+  const runBatch = (action: BatchAction, ids = chosen.map(job => job.id)) => {
+    if (batchBusy || !ids.length) return
+    setDeleteIds(null)
+    void perform("job-batch", async () => {
+      const result = await executeBatch(ids, action, api.job)
+      setSelection({ scope, ids: result.failed.map(item => item.id) })
+      const labels = { handled: "标记已处理", skip: "跳过", archive: "归档", restore: "恢复", delete: "删除" }
+      const message = `${labels[action]}：${result.succeeded.length} 条成功，${result.failed.length} 条失败。${result.failed.length ? "失败记录仍被选中，可检查后重试。" : ""}`
+      setBatchReport({scope, message: result.failed.length ? `${message} ${result.failed.slice(0,3).map(item => `${jobs.find(job => job.id === item.id)?.title || "记录"}：${item.error}`).join("；")}` : message, failed:result.failed.length > 0})
+      if (result.failed.length) {
+        await refresh()
+        throw new Error(message)
+      }
+    })
+  }
+  const batchButton = (action: BatchAction, label: string) => <Button key={action} variant={action === "delete" ? "destructive" : "outline"} size="sm" disabled={batchBusy || !chosen.length || chosen.some(job => !canBatch(job, action) || pending.has(`job:${job.id}`))} onClick={() => action === "delete" ? setDeleteIds(chosen.map(job => job.id)) : runBatch(action)}>{label}</Button>
   const selected =
     jobs.find((job) => job.id === selectedId) ?? (narrow ? undefined : jobs[0])
-  if (!history && !snapshot.settings.onboarding_completed)
+  if (!history && !initialJobId && !snapshot.settings.onboarding_completed)
     return <Welcome navigate={navigate} onSetupStart={onSetupStart} />
   return (
-    <div className="inbox-view">
+    <div className={cn("inbox-view", history && "history-view")}>
       {!history && Object.keys(snapshot.refresh.results).length > 0 && (
         <Alert><AlertDescription>
           <strong>最近检查结果</strong>
@@ -383,16 +440,17 @@ export function InboxPage({
         </AlertDescription></Alert>
       )}
       <div className="inbox-tools">
+        <Button variant="outline" size="sm" disabled={batchBusy} onClick={() => { setSelecting(!selecting); setSelection({scope,ids:[]}); setBatchReport(null) }}>{selecting ? "退出选择" : "批量选择"}</Button>
         {history ? (
-          <span className="text-xs text-muted-foreground">
-            保留最近 {snapshot.settings.retention_days} 天的播报记录
-          </span>
+          <ToggleGroup type="single" value={archiveFilter} onValueChange={value => { if (value && !batchBusy) setArchiveFilter(value) }} variant="outline" size="sm" aria-label="记录范围">
+            <ToggleGroupItem value="active">播报记录</ToggleGroupItem><ToggleGroupItem value="archived">已归档</ToggleGroupItem>
+          </ToggleGroup>
         ) : (
           <ToggleGroup
             type="single"
             value={filter}
             onValueChange={(value) => {
-              if (value) setFilter(value)
+              if (value && !batchBusy) setFilter(value)
             }}
             variant="outline"
             size="sm"
@@ -403,7 +461,7 @@ export function InboxPage({
             <ToggleGroupItem value="all">全部</ToggleGroupItem>
           </ToggleGroup>
         )}
-        <Select value={sourceFilter} onValueChange={setSourceFilter}>
+        <Select value={sourceFilter} onValueChange={setSourceFilter} disabled={batchBusy}>
           <SelectTrigger aria-label="按来源筛选" className="max-w-40">
             <SelectValue />
           </SelectTrigger>
@@ -428,12 +486,24 @@ export function InboxPage({
           <Input
             id={`search-${history ? "history" : "inbox"}`}
             value={query}
+            disabled={batchBusy}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="搜索消息或来源…"
             type="search"
           />
         </div>
       </div>
+      {selecting && <div className="batch-tools" aria-label="批量操作">
+        <label className="inline-flex items-center gap-2 text-sm"><Checkbox aria-label={`全选当前展示的 ${jobs.length} 条记录`} checked={allChosen} disabled={batchBusy || jobs.length === 0} onCheckedChange={value => setSelection({scope,ids:value === true ? jobs.map(job => job.id) : []})} />全选当前展示结果（{jobs.length} 条）</label>
+        <span className="text-sm" aria-live="polite">已选 {chosen.length} 条</span>
+        <Button variant="ghost" size="sm" disabled={batchBusy || !chosen.length} onClick={() => setSelection({scope,ids:[]})}>取消选择</Button>
+        {history ? <>{archiveFilter === "archived" ? batchButton("restore","批量恢复") : batchButton("archive","批量归档")}{batchButton("delete","批量删除")}</> : <>{batchButton("handled","批量标记已处理")}{batchButton("skip","批量跳过")}</>}
+        {batchBusy && <span role="status" className="text-sm">正在逐条处理…</span>}
+      </div>}
+      {batchReport?.scope === scope && <Alert variant={batchReport.failed ? "destructive" : "default"}><AlertDescription>{batchReport.message}</AlertDescription></Alert>}
+      <Dialog open={deleteIds !== null} onOpenChange={open => { if (!open) setDeleteIds(null) }}>
+        <DialogContent><DialogHeader><DialogTitle>删除选中的 {deleteIds?.length ?? 0} 条记录？</DialogTitle><DialogDescription>仅从列表移除本次选中的记录及其合并消息，不包含筛选外记录。无法在界面恢复，也不会重新触发播报。</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" onClick={() => setDeleteIds(null)}>保留记录</Button><Button variant="destructive" disabled={batchBusy} onClick={() => runBatch("delete", deleteIds ?? [])}>删除选中的 {deleteIds?.length ?? 0} 条记录</Button></DialogFooter></DialogContent>
+      </Dialog>
       {jobs.length === 0 ? (
         <Empty className="empty-panel">
           <EmptyHeader>
@@ -476,8 +546,9 @@ export function InboxPage({
               <span>{jobs.length} 条</span>
             </div>
             {jobs.map((job) => (
+              <div key={job.id} className="message-row-wrapper">
+              {selecting && <div className="message-row-select"><Checkbox aria-label={`选择记录：${jobTitle(job.title)}`} checked={chosen.some(item => item.id === job.id)} disabled={batchBusy} onCheckedChange={value => choose(job.id,value === true)} /></div>}
               <button
-                key={job.id}
                 className={cn("message-row", history && "message-row-history")}
                 aria-pressed={selected?.id === job.id}
                 onClick={() => {
@@ -502,6 +573,9 @@ export function InboxPage({
                   </time>
                 </span>
                 <span className="message-row-title">{jobTitle(job.title)}</span>
+                {(job.kind === "briefing" || job.event_ids.length > 1) && <span className="text-xs text-muted-foreground">已合并 · {job.event_ids.length} 条原始消息</span>}
+                {query.trim() && <span className="message-row-preview">{searchSnippet(job, snapshot.events, query)}</span>}
+                {history && job.handled && <span className="connection-state"><CheckCheck />已处理</span>}
                 {!history && (
                   <>
                     <span className="message-row-preview">
@@ -532,10 +606,11 @@ export function InboxPage({
                   </>
                 )}
               </button>
+              </div>
             ))}
           </div>
           <div className="desktop-detail">
-            {selected && <Detail job={selected} />}
+            {selected && <Detail key={selected.id} job={selected} history={history} />}
           </div>
         </div>
       )}
@@ -549,7 +624,7 @@ export function InboxPage({
               <SheetTitle>消息详情</SheetTitle>
               <SheetDescription>查看原文、播放或标记处理。</SheetDescription>
             </SheetHeader>
-            {selected && <Detail job={selected} />}
+            {selected && <Detail key={selected.id} job={selected} history={history} />}
           </SheetContent>
         </Sheet>
       )}

@@ -127,33 +127,41 @@ fn recent_sample(last: Option<usize>, captured: usize) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn load_owner(allow_ui: bool) -> Result<Option<OwnerProfile>, String> {
+pub(crate) fn read_legacy_owner_bytes(allow_ui: bool) -> Result<Option<Vec<u8>>, String> {
     use crate::platform::native::ffi;
-    let mut pointer = std::ptr::null_mut();
-    let mut size = 0;
+    let mut pointer = std::ptr::null_mut(); let mut size = 0;
     let status = unsafe { ffi::oris_identity_read(&mut pointer, &mut size, i32::from(allow_ui)) };
-    if status == -25300 {
-        return Ok(None);
+    if status == -25300 { return Ok(None); }
+    if status != 0 { return Err(format!("旧身份档案尚未获系统授权（状态码 {status}）")); }
+    if pointer.is_null() { return Err("旧身份档案为空".into()); }
+    if !(0..=8192).contains(&size) { unsafe { ffi::oris_native_free(pointer); } return Err("旧身份档案大小异常".into()); }
+    let bytes = unsafe { std::slice::from_raw_parts(pointer.cast::<u8>(), size as usize) }.to_vec();
+    unsafe { std::ptr::write_bytes(pointer.cast::<u8>(), 0, size as usize); ffi::oris_native_free(pointer); }
+    Ok(Some(bytes))
+}
+
+#[cfg(all(target_os = "macos", not(feature = "isolated-release")))]
+fn load_owner(allow_ui: bool) -> Result<Option<OwnerProfile>, String> {
+    read_legacy_owner_bytes(allow_ui)?.map(|mut bytes| {
+        let result = decode_profile(&bytes); bytes.fill(0); result
+    }).transpose()
+}
+
+#[cfg(all(target_os = "macos", feature = "isolated-release"))]
+pub(crate) fn validate_profile_bytes(bytes: &[u8]) -> Result<(), String> { decode_profile(bytes).map(|_| ()) }
+
+#[cfg(all(target_os = "macos", feature = "isolated-release"))]
+fn load_owner(allow_ui: bool) -> Result<Option<OwnerProfile>, String> {
+    use crate::storage::{paths, private_files, legacy_credentials};
+    let path = paths::mac_data_dir()?.join("identity/owner.bin");
+    if private_files::read(&path, 8192)?.is_none() && legacy_credentials::pending("identity:owner") {
+        if !allow_ui { return Err("旧身份档案尚未迁移；请显式迁移一次或重新录入".into()); }
+        legacy_credentials::retry_one("identity:owner")?;
     }
-    if status != 0 {
-        return Err(format!("无法从钥匙串读取身份档案（状态码 {status}）"));
-    }
-    if pointer.is_null() {
-        return Err("钥匙串中的身份档案为空，请重新录入".into());
-    }
-    let decoded = if (0..=8192).contains(&size) {
-        decode_profile(unsafe { std::slice::from_raw_parts(pointer.cast::<u8>(), size as usize) })
-    } else {
-        Err("身份档案大小异常，请重新录入".into())
-    };
-    // Clear the temporary native copy before releasing it.
-    unsafe {
-        if (0..=8192).contains(&size) {
-            std::ptr::write_bytes(pointer.cast::<u8>(), 0, size as usize);
-        }
-        ffi::oris_native_free(pointer);
-    }
-    decoded.map(Some)
+    private_files::read(&path, 8192)?.map(|mut bytes| {
+        let result = if bytes.is_empty() { Ok(None) } else { decode_profile(&bytes).map(Some) };
+        bytes.fill(0); result
+    }).transpose().map(Option::flatten)
 }
 
 #[cfg(target_os = "windows")]
@@ -206,7 +214,15 @@ pub fn forget_identity() -> Result<(), String> {
         *OWNER_CACHE.lock().map_err(|_| "Identity cache is unavailable")? = Some(Ok(None));
         return Ok(());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "isolated-release"))]
+    {
+        let path = crate::storage::paths::mac_data_dir()?.join("identity/owner.bin");
+        crate::storage::private_files::put(&path, &[])?;
+        crate::storage::legacy_credentials::mark_replaced("identity:owner");
+        *OWNER_CACHE.lock().map_err(|_| "身份档案暂不可读")? = Some(Ok(None));
+        return Ok(());
+    }
+    #[cfg(all(target_os = "macos", not(feature = "isolated-release")))]
     {
         let status = unsafe { crate::platform::native::ffi::oris_identity_forget() };
         if status != 0 {
@@ -347,10 +363,7 @@ fn verify_native(action: &str, resources: &Path, device_id: &str) -> Result<Face
                 .into();
             }
             _ => {
-                log::warn!(
-                    "Local face model error: {}",
-                    unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy()
-                );
+                log::warn!("FACE_MODEL_FAILED details=redacted");
                 return Ok(result(
                     "unavailable",
                     "人脸模型处理失败，请检查模型文件后重试",
@@ -464,10 +477,18 @@ fn capture_frames(device_id: &str) -> Result<CapturedFrames, String> {
 #[cfg(target_os = "windows")]
 fn save_owner(bytes: &[u8]) -> Result<(), String> { super::windows::write_protected("identity:owner", bytes) }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "isolated-release")))]
 fn save_owner(bytes: &[u8]) -> Result<(), String> {
     let status = unsafe { crate::platform::native::ffi::oris_identity_write(bytes.as_ptr().cast(), bytes.len() as i32) };
     if status != 0 { return Err(format!("Could not save identity profile (code {status})")); }
+    Ok(())
+}
+
+#[cfg(all(target_os = "macos", feature = "isolated-release"))]
+fn save_owner(bytes: &[u8]) -> Result<(), String> {
+    validate_profile_bytes(bytes)?;
+    crate::storage::private_files::put(&crate::storage::paths::mac_data_dir()?.join("identity/owner.bin"), bytes)?;
+    crate::storage::legacy_credentials::mark_replaced("identity:owner");
     Ok(())
 }
 
@@ -535,4 +556,11 @@ mod tests {
         assert!(similarity(&a, &b) < OWNER_THRESHOLD);
         assert!(similarity(&a, &a) >= OWNER_THRESHOLD);
     }
+}
+
+#[cfg(all(target_os = "macos", feature = "isolated-release"))]
+pub fn refresh_file_identity() -> Result<(), String> {
+    let _guard = IDENTITY_OPERATION.lock().map_err(|_| "身份操作正在进行")?;
+    *OWNER_CACHE.lock().map_err(|_| "身份档案暂不可读")? = None;
+    Ok(())
 }

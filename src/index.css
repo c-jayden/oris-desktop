@@ -159,10 +159,12 @@
 
 /* Main desktop layout: navigation, content, and bottom player. */
 .app-shell {
+  position: fixed;
+  inset: 0;
   display: grid;
   grid-template-columns: 190px minmax(0, 1fr);
   height: 100dvh;
-  overflow: hidden;
+  overflow: clip;
 }
 .app-sidebar {
   display: flex;
@@ -361,7 +363,7 @@
 }
 .feedback-toast > svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--status-success); }
 .feedback-toast[data-error="true"] > svg { color: var(--destructive); }
-.feedback-toast-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; max-height: 180px; overflow-y: auto; }
+.feedback-toast-copy { user-select: text; -webkit-user-select: text; cursor: text; flex: 1; min-width: 0; overflow-wrap: anywhere; max-height: 180px; overflow-y: auto; }
 /* Message list, search controls, and selected-message details. */
 .inbox-view {
   display: flex;
@@ -1262,16 +1264,39 @@
 /* Keep button geometry stable while an action is in flight. */
 .busy-button { position: relative; }
 .busy-button-content { display: inline-flex; align-items: center; justify-content: center; gap: inherit; }
-.busy-button-content[data-busy="true"] { opacity: 0; }
+.busy-button-content[data-busy="true"] { opacity: 1; }
 .busy-button-spinner { position: absolute; left: calc(50% - 8px); top: calc(50% - 8px); }
 
-/* Larger step controls replace the tiny native spinners; keyboard arrows still work. */
-.number-stepper { height: 36px; }
+/* Match InputGroup/Input height; retain native number input and keyboard stepping. */
+.number-stepper > input { height: 100%; }
 .number-stepper input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
 .number-stepper input::-webkit-inner-spin-button,
 .number-stepper input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-.number-stepper-actions { gap: 0; padding: 1px; margin: 0; border-left: 1px solid var(--border); }
-.number-stepper-actions > button { width: 32px; height: 32px; border-radius: 5px; }
+.number-stepper-actions {
+  display: grid;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  align-self: stretch;
+  width: 28px;
+  gap: 0;
+  padding: 0;
+  margin: 0;
+  border-left: 1px solid var(--border);
+}
+.number-stepper-actions > button,
+.number-stepper-actions > [data-tooltip-disabled],
+.number-stepper-actions > [data-tooltip-disabled] > button {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+.number-stepper-actions > :first-child,
+.number-stepper-actions > [data-tooltip-disabled]:first-child > button { border-top-right-radius: var(--radius-lg); }
+.number-stepper-actions > :last-child,
+.number-stepper-actions > [data-tooltip-disabled]:last-child > button { border-bottom-right-radius: var(--radius-lg); }
+.number-stepper-actions button > svg { width: 12px; height: 12px; }
 
 .app-picker-list > .app-picker-option { height: 38px; gap: 10px; padding-inline: 8px; }
 .app-picker-option > .app-picker-icon { width: 24px; height: 24px; flex-shrink: 0; object-fit: contain; }
@@ -1297,3 +1322,161 @@
 .settings-content .camera-panel-controls [data-slot="field"] { max-width: 360px; }
 
 .settings-content [data-slot="field"]:has(.number-stepper) { max-width: 260px; }
+
+/* Keep the mail editor actions visible while advanced fields scroll. */
+.mail-source-dialog { display: flex; flex-direction: column; max-height: calc(100dvh - 32px); }
+.mail-source-dialog > form { display: flex; flex-direction: column; min-height: 0; }
+.mail-source-dialog .dialog-form { min-height: 0; max-height: none; overflow-y: auto; }
+.mail-source-dialog [data-slot="dialog-header"],
+.mail-source-dialog [data-slot="dialog-footer"] { flex-shrink: 0; }
+
+/* Only disclosure controls are nonselectable; their content remains copyable. */
+summary, [role="tab"], button[aria-expanded], [role="button"][aria-expanded],
+[data-slot="accordion-trigger"], [data-slot="collapsible-trigger"] {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+[data-form-section][hidden] { display: none; }
+.notification-access-alert { grid-template-columns: auto minmax(0, 1fr) auto; }
+.notification-access-alert [data-slot="alert-description"] { grid-column: 2; }
+.notification-permission-action { grid-column: 3; grid-row: 1 / span 2; align-self: start; }
+@media (max-width: 760px) {
+  .notification-access-alert { grid-template-columns: auto minmax(0, 1fr); }
+  .notification-permission-action { grid-column: 2; grid-row: auto; justify-self: start; }
+}
+
+.sidebar-collapse { align-self: flex-end; margin-top: -12px; margin-bottom: -14px; }
+.nav-link { width: 100%; }
+.app-shell[data-sidebar-collapsed="true"] { grid-template-columns: 68px minmax(0, 1fr); }
+.app-shell[data-sidebar-collapsed="true"] .app-sidebar { padding-inline: 10px; }
+.app-shell[data-sidebar-collapsed="true"] .brand { padding-inline: 5px; gap: 0; }
+.app-shell[data-sidebar-collapsed="true"] .brand-wordmark,
+.app-shell[data-sidebar-collapsed="true"] .nav-label,
+.app-shell[data-sidebar-collapsed="true"] .nav-count { max-width: 0; opacity: 0; pointer-events: none; }
+.app-shell[data-sidebar-collapsed="true"] .nav-link { padding-inline: 15px; gap: 0; }
+.app-shell[data-sidebar-collapsed="true"] .sidebar-bottom { display: block; }
+.app-shell[data-sidebar-collapsed="true"] .sidebar-collapse { align-self: center; }
+@media (max-width: 700px) {
+  .app-shell:not([data-sidebar-collapsed="true"]) { grid-template-columns: 150px minmax(0, 1fr); }
+  .app-shell:not([data-sidebar-collapsed="true"]) .brand-wordmark,
+  .app-shell:not([data-sidebar-collapsed="true"]) .nav-label,
+  .app-shell:not([data-sidebar-collapsed="true"]) .sidebar-bottom { display: block; }
+  .app-shell:not([data-sidebar-collapsed="true"]) .nav-link { justify-content: flex-start; }
+}
+
+/* The chevron straddles the sidebar edge without taking a navigation row. */
+.app-sidebar { position: relative; overflow: visible; z-index: 10; }
+.sidebar-collapse { position: absolute; right: -19px; top: 50%; transform: translateY(-50%); width: 36px; height: 36px; margin: 0; padding: 8px; border: 1px solid var(--border); border-radius: 50%; background: var(--sidebar); z-index: 20; }
+.connection-settings-target { border: 2px solid transparent; border-radius: 12px; padding: 14px; margin-inline: -16px; }
+.connection-settings-target[data-highlight="true"] { animation: connection-highlight 650ms ease-in-out 2; }
+@keyframes connection-highlight { 0%,100% { border-color: transparent; } 50% { border-color: var(--primary); } }
+@media (prefers-reduced-motion: reduce) { .connection-settings-target[data-highlight="true"] { animation: none; border-color: var(--primary); } }
+
+/* Only the content panes scroll; focus must not shift the desktop shell. */
+html { overflow: clip; }
+
+.mail-setup-result[data-error="true"] { color: var(--destructive); }
+
+.mail-review-progress { appearance: none; height: 6px; border: 0; border-radius: 999px; overflow: hidden; background: var(--muted); accent-color: var(--primary); }
+.mail-review-progress::-webkit-progress-bar { background: var(--muted); border-radius: 999px; }
+.mail-review-progress::-webkit-progress-value { background: var(--primary); border-radius: 999px; }
+.mail-review-progress::-moz-progress-bar { background: var(--primary); border-radius: 999px; }
+
+.analysis-config-popover { z-index: 70; width: min(300px, calc(100vw - 32px)); padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--popover); color: var(--popover-foreground); box-shadow: 0 8px 24px #0003; }
+.review-action-error { color: var(--destructive); border: 1px solid var(--destructive); border-radius: 8px; padding: 10px 12px; }
+
+/* Compact visual control with a 36px pointer/keyboard target. */
+.sidebar-collapse { padding: 5px; }
+.sidebar-collapse::before { content: ""; position: absolute; inset: -2px; border-radius: 50%; }
+
+.sidebar-collapse { width:32px; height:32px; right:-17px; padding:4px; }
+.sidebar-collapse::before { inset:-3px; }
+
+.shortcut-setting-row { display:grid; grid-template-columns:minmax(100px,1fr) minmax(220px,1fr); gap:16px; align-items:center; }
+.shortcut-box { position:relative; border:1px solid var(--border); border-radius:9px; background:color-mix(in srgb,var(--background) 94%,black 6%); min-width:0; }
+.dark .shortcut-box { background:color-mix(in srgb,var(--background) 82%,black 18%); }
+.shortcut-box:focus-within,.shortcut-box[data-recording="true"] { border-color:var(--ring); outline:2px solid color-mix(in srgb,var(--ring) 30%,transparent); }
+.shortcut-capture { display:block; width:100%; min-height:38px; padding:8px 42px 8px 12px; text-align:left; font-size:13px; cursor:pointer; border-radius:inherit; outline:none; }
+.shortcut-clear { position:absolute; right:5px; top:50%; transform:translateY(-50%); opacity:0; pointer-events:none; }
+.shortcut-box:hover .shortcut-clear,.shortcut-box:focus-within .shortcut-clear { opacity:1; pointer-events:auto; }
+.shortcut-empty-hint { display:none; color:var(--foreground); }
+.shortcut-empty-idle { color:var(--muted-foreground); }
+.shortcut-box:hover .shortcut-empty-hint,.shortcut-box:focus-within .shortcut-empty-hint { display:inline; }
+.shortcut-box:hover .shortcut-empty-idle,.shortcut-box:focus-within .shortcut-empty-idle { display:none; }
+@media(max-width:700px){.shortcut-setting-row{grid-template-columns:1fr;gap:8px;}}
+.busy-button { position:relative; }
+.busy-button-content { display:inline-flex; align-items:center; justify-content:center; gap:inherit; }
+.busy-button-content[data-busy="true"] { animation:busy-label-hide 0s 180ms forwards; }
+.busy-button-spinner { position:absolute; inset:0; margin:auto; width:16px; height:16px; opacity:0; animation:spin 1s linear infinite,busy-reveal 0s 180ms forwards; }
+.busy-button[aria-busy="true"]:disabled { opacity:1; }
+@keyframes busy-label-hide { to{opacity:0;} }
+@keyframes busy-reveal { to{opacity:1;} }
+@media(prefers-reduced-motion:reduce){.busy-button-spinner{animation:busy-reveal 0s 180ms forwards;}}
+
+/* Keep the same navigation nodes mounted while the rail and content resize together. */
+.app-shell { transition: grid-template-columns 200ms cubic-bezier(.2,.7,.2,1); }
+.app-sidebar { transition: padding-inline 200ms cubic-bezier(.2,.7,.2,1); }
+.brand { overflow: clip; min-height: 38px; flex-shrink: 0; transition: padding 200ms, gap 200ms; }
+.brand-wordmark, .nav-label, .nav-count { overflow: clip; white-space: nowrap; max-width: 140px; opacity: 1; transition: max-width 200ms cubic-bezier(.2,.7,.2,1), opacity 120ms 70ms; }
+.nav-label { flex-shrink: 0; }
+.nav-count { max-width: 30px; }
+.nav-link { overflow: clip; transition: background 160ms, color 160ms, padding 200ms cubic-bezier(.2,.7,.2,1), gap 200ms; }
+.app-shell[data-sidebar-collapsed="true"] :is(.brand-wordmark,.nav-label,.nav-count) { transition-delay: 0ms; }
+.app-shell[data-sidebar-collapsed="true"] .nav-count { margin-left: 0; }
+.sidebar-bottom { position: relative; min-height: 32px; }
+.sidebar-presence-copy { max-height: 140px; opacity: 1; overflow: clip; transition: max-height 200ms, opacity 120ms 70ms; }
+.sidebar-presence-compact { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); opacity: 0; visibility: hidden; transition: opacity 120ms; }
+.app-shell[data-sidebar-collapsed="true"] .sidebar-presence-copy { max-height: 32px; opacity: 0; transition-delay: 0ms; }
+.app-shell[data-sidebar-collapsed="true"] .sidebar-presence-compact { opacity: 1; visibility: visible; transition-delay: 70ms; }
+@media (prefers-reduced-motion: reduce) { .app-shell, .app-sidebar, .brand, .brand-wordmark, .nav-label, .nav-count, .nav-link, .sidebar-presence-copy, .sidebar-presence-compact { transition: none; } }
+
+/* Editor navigation belongs to the form, with a stable selected section. */
+.editor-tabs { gap: 20px; }
+.editor-tabs > [data-slot="tabs-list"] { width: 100%; justify-content: flex-start; border-bottom: 1px solid var(--border); padding: 0; height: auto; gap: 16px; }
+.editor-tabs > [data-slot="tabs-list"] > [data-slot="tabs-trigger"] { flex: 0 1 auto; min-height: 40px; padding: 8px 2px; border-radius: 0; }
+.editor-tabs > [data-slot="tabs-list"] > [data-state="active"] { color: var(--primary); }
+.editor-tabs > [data-slot="tabs-list"] > [data-slot="tabs-trigger"]::after { bottom: -1px; background: var(--primary); }
+.field-input-action { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.field-input-action > input { flex: 1 1 180px; min-width: 0; }
+.field-input-action > button { flex-shrink: 0; }
+
+/* History reserves two thirds of its content area for the selected record. */
+@media (min-width: 1001px) {
+  .history-view .inbox-split { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+}
+.history-view .message-list, .history-view .desktop-detail { min-width: 0; }
+.history-view .message-row-title, .history-view .detail-content, .history-view .detail-original { overflow-wrap: anywhere; }
+
+.batch-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 24px; border-bottom: 1px solid var(--border); }
+.message-row-wrapper { display: flex; align-items: stretch; min-width: 0; }
+.message-row-wrapper > .message-row { flex: 1; min-width: 0; }
+.message-row-select { display: flex; align-items: flex-start; padding: 24px 0 0 12px; border-bottom: 1px solid var(--border); }
+
+/* Secondary actions are visible at rest without competing with primary commits. */
+.source-options > summary { color: var(--primary); padding: 6px 0; width: fit-content; }
+.source-options > summary:hover { text-decoration: underline; text-underline-offset: 4px; }
+.source-options > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; border-radius: 4px; }
+.source-options[open] > summary { margin-bottom: 8px; }
+.mail-results { margin-top: 20px; min-width: 0; }
+.mail-results-toolbar { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.mail-results-toolbar > [data-slot="field"] { flex: 1 1 200px; min-width: 0; }
+.mail-result { display: flex; flex-direction: column; align-items: stretch; gap: 10px; padding: 20px 0; border-bottom: 1px solid var(--border); min-width: 0; }
+.mail-result-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; min-width: 0; }
+.mail-result-heading h3 { font-size: 14px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.mail-result-heading [data-slot="badge"] { flex-shrink: 0; margin-top: 2px; }
+.mail-result-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.mail-result-analysis { display: flex; flex-direction: column; gap: 8px; }
+.mail-result-summary { font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.mail-result-deadline { font-size: 13px; font-weight: 500; }
+.mail-result > [data-slot="button"] { align-self: flex-start; }
+.review-evidence-content { display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.review-evidence-content blockquote { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; }
+.mail-original { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+
+.wrapped-choice { min-width: 0; }
+.wrapped-choice [data-slot="select-trigger"] { min-width: 0; max-width: 100%; }
+.wrapped-choice [data-slot="select-value"] { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wrapped-choice-options { width: var(--radix-select-trigger-width); max-width: calc(100vw - 32px); }
+.wrapped-choice-options [data-slot="select-item"] { align-items: flex-start; line-height: 1.5; }
+.wrapped-choice-options [data-slot="select-item"] > span:last-child { display: block; min-width: 0; overflow-wrap: anywhere; white-space: normal; }

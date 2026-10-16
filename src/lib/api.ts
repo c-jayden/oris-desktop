@@ -203,7 +203,7 @@ export interface Presence {
   identity_storage_error?: string | null
   identity_samples?: number
 }
-export interface Voice { id: string; name: string; description: string[]; kind: "system" | "cloning" | "generation" }
+export interface Voice { id: string; name: string; description: string[]; kind: "system" | "cloning" | "generation"; language: "zh" | "en" }
 
 export interface OutputDevice {
   id: string

@@ -12,7 +12,12 @@ pub struct Voice {
     pub name: String,
     pub description: Vec<String>,
     pub kind: String,
+    pub language: String,
 }
+
+#[path = "voice_language.rs"]
+mod language_policy;
+use language_policy::supported_language;
 
 fn voice_endpoint(base: &str) -> Result<Url, String> {
     // Keep the configured region, proxy prefix and query; replace only the synthesis operation.
@@ -50,14 +55,16 @@ fn parse_voices(response: &Value) -> Result<Vec<Voice>, String> {
         let rows = value.as_array().ok_or("音色列表格式无效")?;
         for row in rows {
             let id = row["voice_id"].as_str().filter(|s| !s.trim().is_empty()).ok_or("音色缺少有效标识")?;
-            if !seen.insert(id.to_owned()) { continue; }
             let name = row["voice_name"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("");
             let description = match &row["description"] {
                 Value::Array(parts) => parts.iter().filter_map(Value::as_str).filter(|text| !text.trim().is_empty()).map(str::to_owned).collect::<Vec<_>>(),
                 Value::String(text) if !text.trim().is_empty() => vec![text.clone()],
                 _ => Vec::new(),
             };
-            voices.push(Voice { id:id.into(), name:name.chars().take(120).collect(), description, kind:kind.into() });
+            if description.is_empty() { continue; }
+            let Some(language) = supported_language(id, &description) else { continue };
+            if !seen.insert(id.to_owned()) { continue; }
+            voices.push(Voice { id:id.into(), name:name.chars().take(120).collect(), description, kind:kind.into(), language:language.into() });
         }
     }
     if !present { return Err("音色服务未返回列表".into()); }
@@ -94,10 +101,48 @@ mod tests {
     }
     #[test]
     fn system_voices_preserve_exact_ids_and_ignore_other_categories() {
-        let data=json!({"base_resp":{"status_code":0},"system_voice":[{"voice_id":"Chinese (Mandarin)_Fixture","voice_name":"测试音色","description":["清晰","自然"]}],"voice_cloning":[{"voice_id":"clone-fixture","description":[]}],"voice_generation":[{"voice_id":"generated-fixture","voice_name":"生成测试"},{"voice_id":"clone-fixture"}]});
+        let data=json!({"base_resp":{"status_code":0},"system_voice":[{"voice_id":"Chinese (Mandarin)_Gentleman","voice_name":"测试音色","description":["清晰","自然"]}],"voice_cloning":[{"voice_id":"clone-fixture","description":[]}],"voice_generation":[{"voice_id":"generated-fixture","voice_name":"生成测试"},{"voice_id":"clone-fixture"}]});
         let voices=parse_voices(&data).unwrap();assert_eq!(voices.len(),1);
-        assert_eq!(voices[0].id,"Chinese (Mandarin)_Fixture");assert_eq!(voices[0].name,"测试音色");assert_eq!(voices[0].description,vec!["清晰","自然"]);
+        assert_eq!(voices[0].id,"Chinese (Mandarin)_Gentleman");assert_eq!(voices[0].name,"测试音色");assert_eq!(voices[0].description,vec!["清晰","自然"]);
         assert_eq!(voices[0].kind,"system");
+    }
+    #[test]
+    fn language_and_description_filters_keep_chinese_dialects_and_every_english_accent() {
+        let ids = [
+            ("Chinese (Mandarin)_Gentleman", "标准普通话", true),
+            ("Chinese (Mandarin)_HK_Flight_Attendant", "港式普通话口音", true),
+            ("Chinese (Mandarin)_Humorous_Elder", "北方口音的中文", true),
+            ("Chinese (Mandarin)_Soft_Girl", "南方口音的中文", true),
+            ("Cantonese_GentleLady", "粤语声音", true),
+            ("English_Diligent_Man", "印度口音", true),
+            ("English_Aussie_Bloke", "澳大利亚口音", true),
+            ("English_Graceful_Lady", "英式口音", true),
+            ("English_Trustworthy_Man", "美式口音", true),
+            ("Hindi_Trustworthy_Man", "印地语", false),
+            ("Indonesian_ReservedYoungMan", "印尼语", false),
+            ("French_Fixture", "法国人物，用英语介绍的法语音色", false),
+            ("Chinese (Sichuan)_NewVoice", "四川话声音", true),
+            ("English_NewVoice", "新口音", true),
+        ];
+        let rows=ids.iter().map(|(id,description,_)|json!({"voice_id":id,"voice_name":"测试音色","description":[description]})).collect::<Vec<_>>();
+        let result=parse_voices(&json!({"base_resp":{"status_code":0},"system_voice":rows})).unwrap();
+        for (id,_,allowed) in ids { assert_eq!(result.iter().any(|v|v.id==id),allowed,"{id}"); }
+        for id in ["male-qn-qingse", "Chinese (Mandarin)_Gentleman", "English_NewVoice"] {
+            for description in [json!([]),json!(["", "  ", "\n"]),Value::Null] {
+                assert!(parse_voices(&json!({"base_resp":{"status_code":0},"system_voice":[{"voice_id":id,"description":description}]})).unwrap().is_empty());
+            }
+        }
+        let described=parse_voices(&json!({"base_resp":{"status_code":0},"system_voice":[{"voice_id":"male-qn-qingse","description":[" ","明确中文音色"]}]})).unwrap();
+        assert_eq!(described[0].language,"zh");assert_eq!(described[0].description,vec!["明确中文音色"]);
+        assert!(supported_language("arbitrary-old-number-123", &["一位中国人物的声音".into()]).is_none());
+        assert!(supported_language("Unknown_English_Teacher", &["以英语教师为角色的法语音色".into()]).is_none());
+        assert_eq!(supported_language("Robot_Armor", &["标准普通话".into()]),Some("zh"));
+        assert!(supported_language("ChineseFoodSpeaker", &["声音介绍".into()]).is_none());
+        assert_eq!(supported_language("New_Unlabelled_ID", &["A natural English voice with an Indian accent.".into()]),Some("en"));
+        assert_eq!(supported_language("New_Dialect_ID", &["一位自然的四川话声音".into()]),Some("zh"));
+        assert!(supported_language("New_Unknown_ID", &["A non-English voice".into()]).is_none());
+        let duplicate=parse_voices(&json!({"base_resp":{"status_code":0},"system_voice":[{"voice_id":"English_NewVoice","description":[]},{"voice_id":"English_NewVoice","description":["English voice"]}]})).unwrap();
+        assert_eq!(duplicate.len(),1);
     }
     #[test]
     fn empty_lists_differ_from_failed_or_malformed_responses() {

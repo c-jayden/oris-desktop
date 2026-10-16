@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeAll, beforeEach, afterEach, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, afterEach, afterAll, expect, it, vi } from "vitest"
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import "@testing-library/jest-dom/vitest"
 import { api, previewSnapshot, type Snapshot, type SettingsPatch } from "@/lib/api"
@@ -13,11 +13,12 @@ vi.mock("./form-controls",async original=>{
  const actual=await original<typeof import("./form-controls")>()
  return {...actual,ChoiceField:({label,value,options,onChange,disabled}:{label:string;value:string;options:{value:string;label:string}[];onChange:(value:string)=>void;disabled?:boolean})=><label>{label}<select aria-label={label} value={value} disabled={disabled} onChange={event=>onChange(event.target.value)}>{options.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>}
 })
-beforeAll(()=>{Element.prototype.scrollIntoView=vi.fn()})
+beforeAll(()=>{Element.prototype.scrollIntoView=vi.fn();vi.stubGlobal("ResizeObserver",class{observe(){}unobserve(){}disconnect(){}})})
+afterAll(()=>vi.unstubAllGlobals())
 beforeEach(()=>{
  vi.clearAllMocks();vi.mocked(api.settings).mockReset();vi.mocked(api.secret).mockReset()
  snapshot=structuredClone(previewSnapshot);snapshot.secret_status.minimax=true;snapshot.secret_origins={minimax:"env_file",summary:"missing"}
- vi.mocked(api.voices).mockResolvedValue([{id:"system-fixture",name:"清晰声音",kind:"system",description:["测试音色"]}])
+ vi.mocked(api.voices).mockResolvedValue([{id:"system-fixture",name:"清晰声音",kind:"system",language:"zh",description:["测试音色"]}])
  vi.mocked(api.outputDevices).mockResolvedValue([{id:"usb",name:"USB 耳机",is_default:false}])
  vi.mocked(api.secret).mockResolvedValue(undefined)
  vi.mocked(api.settings).mockImplementation(async(patch:SettingsPatch)=>{snapshot.settings={...snapshot.settings,...patch,speech:{...snapshot.settings.speech,...patch.speech},summary:{...snapshot.settings.summary,...patch.summary},server:{...snapshot.settings.server,...patch.server},shortcuts:{...snapshot.settings.shortcuts,...patch.shortcuts}};return snapshot.settings})

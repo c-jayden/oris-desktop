@@ -23,7 +23,7 @@ export function VoicePicker({ value, onChange, configured, addressChanged, disab
     if (!configured) return
     let active = true
     void api.voices().then(result => {
-      if (active) { setVoices(result.filter(voice => voice.kind === "system")); setError("") }
+      if (active) { setVoices(result.filter(voice => voice.kind === "system" && (voice.language === "zh" || voice.language === "en") && voice.description.some(text => text.trim()))); setError("") }
     }).catch(reason => {
       if (active) { setVoices([]); setError(errorText(reason)) }
     }).finally(() => { if (active) setLoading(false) })
@@ -31,16 +31,15 @@ export function VoicePicker({ value, onChange, configured, addressChanged, disab
   }, [configured, revision])
   const selected = voices.find(voice => voice.id === value)
   const options = voices.map((voice, index) => ({ value: voice.id, label: voice.name.trim() || `未命名音色 ${index + 1}`, description: voice.description.filter(text => text.trim()) }))
-  if (value && !selected) {
-    const name = value === "Chinese (Mandarin)_Gentleman" ? "温润男声" : "已保存的音色"
-    options.unshift({ value, label: `${name}（${loading || error || !configured ? "待核验" : "未在系统列表中"}）`, description: [] })
-  }
+  const storedName = value === "Chinese (Mandarin)_Gentleman" ? "温润男声" : "已保存的音色"
+  const selectionLabel = options.find(option => option.value === value)?.label
+    ?? (value ? (loading || error || !configured ? `${storedName}（待核验）` : "当前音色不符合筛选条件") : "请选择音色")
   return <div className="voice-picker">
     <Field className="wrapped-choice">
       <FieldLabel htmlFor={id}>音色</FieldLabel>
       <div className="field-choice-action">
         <Select value={value} onValueChange={onChange} disabled={disabled || loading || addressChanged || !voices.length}>
-          <SelectTrigger id={id} className="w-full"><SelectValue>{options.find(option => option.value === value)?.label}</SelectValue></SelectTrigger>
+          <SelectTrigger id={id} className="w-full"><SelectValue>{selectionLabel}</SelectValue></SelectTrigger>
           <SelectContent position="popper" className="wrapped-choice-options voice-options">
             <TooltipProvider delayDuration={250}>
               <SelectGroup>{options.map(option => option.description.length ? <Tooltip key={option.value} disableHoverableContent>
@@ -57,7 +56,7 @@ export function VoicePicker({ value, onChange, configured, addressChanged, disab
     </Field>
     <div className="voice-picker-status">
       <p className="form-hint" role={error ? "alert" : "status"}>
-        {addressChanged ? "请先保存服务地址，再刷新音色。" : !configured ? "保存 API Key 后加载可用音色。" : loading ? "正在加载音色…" : error ? `音色加载失败：${error}。当前选择已保留。` : !voices.length ? "未查询到系统音色，当前选择已保留。" : !selected && value ? "当前音色未出现在系统列表中，可保留或重新选择。" : ""}
+        {addressChanged ? "请先保存服务地址，再刷新音色。" : !configured ? "保存 API Key 后加载可用音色。" : loading ? "正在加载音色…" : error ? `音色加载失败：${error}。当前选择已保留。` : !voices.length ? "没有符合条件且有描述的中文或英语音色，原设置未改动。" : !selected && value ? "当前音色不符合“有描述的中文或英语”条件，请重新选择；原设置未改动。" : ""}
       </p>
     </div>
   </div>

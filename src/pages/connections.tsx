@@ -408,7 +408,7 @@ function SourceEditor({
 }
 
 export function ConnectionsPage({
-  onConnectionSettings,
+  onConnectionSettings, onConfigureSms,
   reviewResume, onConfigureReview, onReviewDraftChange, onViewReviewSummary,
   initialSection = "",
   onBlockingChange,
@@ -417,6 +417,7 @@ export function ConnectionsPage({
   reviewResume?: ReviewDraft | null
   onConfigureReview?: (draft:ReviewDraft)=>void
   onReviewDraftChange?: (draft:ReviewDraft)=>void
+  onConfigureSms?: () => void
   onConnectionSettings?: () => void
   initialSection?: string
   onBlockingChange?: (blocked: boolean) => void
@@ -750,7 +751,7 @@ export function ConnectionsPage({
               )}
             </>
           )}
-          {tab === "sms" ? <SmsSettings /> : sourceRows}
+          {tab === "sms" ? <SmsSettings onConfigureAI={onConfigureSms} /> : sourceRows}
           {tab === "mail" && (
             <p className="form-hint mt-5">
               如果同一邮箱也开启了系统通知，可能收到两份提醒。建议只启用一种来源；无法准确关联时，ORIS

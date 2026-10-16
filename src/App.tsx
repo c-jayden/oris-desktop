@@ -490,6 +490,7 @@ function DesktopWorkspace() {
               <InboxPage key={route.key} history navigate={navigate} initialJobId={route.section.startsWith("job:") ? route.section.slice(4) : undefined} />
             ) : route.page === "connections" ? (
               <ConnectionsPage
+                onConfigureSms={()=>navigate("settings","summary")}
                 onConnectionSettings={() => navigate("settings", "connection")}
                 reviewResume={reviewResume}
                 onConfigureReview={draft=>{setReviewResume(draft);navigate("settings","summary-review")}}

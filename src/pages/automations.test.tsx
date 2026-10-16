@@ -41,3 +41,16 @@ it("preserves automation fields across tabs and reveals invalid advanced fields"
   await waitFor(() => expect(path).toBeVisible())
   expect(screen.getByRole("button", { name: "保存自动化" })).toBeVisible()
 })
+it("navigates an execution inside one drawer and restores focus on return", async () => {
+  snapshot = { ...snapshot, automation_runs: [run("latest", 5)] }
+  vi.mocked(api.automationRuns).mockResolvedValue({ items: [run("latest", 5)], next_cursor: null })
+  render(<AutomationsPage />)
+  fireEvent.click(screen.getByRole("button", { name: "查看全部" }))
+  const drawer = await screen.findByRole("dialog", { name: "全部执行历史" })
+  fireEvent.click(await within(drawer).findByRole("button", { name: "详情" }))
+  const back = await screen.findByRole("button", { name: "返回执行历史" })
+  await waitFor(() => expect(back).toHaveFocus())
+  expect(screen.getAllByRole("dialog")).toHaveLength(1)
+  fireEvent.click(back)
+  await waitFor(() => expect(within(drawer).getByRole("button", { name: "详情" })).toHaveFocus())
+})

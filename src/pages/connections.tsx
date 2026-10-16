@@ -622,9 +622,9 @@ export function ConnectionsPage({
 
           {tab === "webhook" && <Sheet open={helpOpen} onOpenChange={(open) => { setHelpOpen(open); setExampleCopy("") }}>
             <SheetTrigger asChild><Button variant="ghost" size="sm">接入方式与调用示例</Button></SheetTrigger>
-            <SheetContent className="!w-full !max-w-xl">
+            <SheetContent className="info-sheet">
               <SheetHeader className="pr-12"><SheetTitle>接入方式与调用示例</SheetTitle><SheetDescription>使用对应来源的访问令牌接入；示例使用本机地址，不包含已保存的秘密。{!snapshot.diagnostics.api_running && " 接口尚未监听，当前仅显示配置示例。"}</SheetDescription></SheetHeader>
-              <div className="min-h-0 overflow-y-auto px-5 pb-6">              <div className="endpoint-list">
+              <div className="info-sheet-body">              <div className="endpoint-list">
                 <div className="endpoint-row">
                   <code>POST /v1/speak</code>
                   <span>原文进入播报队列</span>

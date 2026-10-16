@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { addDays, differenceInCalendarDays, parseISO } from "date-fns"
-import { History, X, ChevronDown, ArrowRight, RotateCw } from "lucide-react"
+import { History, X, ArrowLeft, ArrowRight, RotateCw } from "lucide-react"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { ReviewDateField } from "./review-date-field"
@@ -11,6 +11,8 @@ import { errorText, fullTime } from "@/lib/presentation"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogClose } from "@/components/ui/dialog"
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet"
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { AnalysisConfigPopover } from "./analysis-config-popover"
 import { mailLocalTime, visibleDeadline } from "@/lib/mail-presentation"
 import { mailBodyDisplay } from "@/lib/mail-body-display"
@@ -22,12 +24,16 @@ const startDate = (days: number) => { const date=new Date();date.setDate(date.ge
 const categories:Record<string,string>={action:"需处理",important:"重要状态",low:"其他信息"}
 
 function ReviewResults({ run }: {run:MailReviewRun}) {
+  const panelRef=useRef<HTMLElement>(null), backRef=useRef<HTMLButtonElement>(null), listScroll=useRef(0), entryKey=useRef("")
+  const inspect=(item:MailReviewItem,section:string)=>{listScroll.current=panelRef.current?.closest(".info-sheet-body")?.scrollTop??0;entryKey.current=`${item.key}:${section}`;setOpened(item.key);setSection(section);if(section==="original"&&(!item.message||["expired","failed","not_loaded"].includes(item.body_state||"not_loaded")))void readBody(item);requestAnimationFrame(()=>{backRef.current?.focus();const body=panelRef.current?.closest(".info-sheet-body");if(body)body.scrollTop=0})}
+  const back=()=>{setOpened(null);requestAnimationFrame(()=>{const body=panelRef.current?.closest(".info-sheet-body");if(body)body.scrollTop=listScroll.current;Array.from(panelRef.current?.querySelectorAll<HTMLButtonElement>("[data-mail-inspect]")??[]).find(button=>button.dataset.mailInspect===entryKey.current)?.focus({preventScroll:true})})}
   const [category,setCategory]=useState("all")
   const [items,setItems]=useState<MailReviewItem[]>([])
   const [next,setNext]=useState<number|null>(null)
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState("")
   const [opened,setOpened]=useState<string|null>(null)
+  const [section,setSection]=useState("evidence")
   const [bodyBusy,setBodyBusy]=useState<string|null>(null)
   const [bodyError,setBodyError]=useState<Record<string,string>>({})
   const alive=useRef(true)
@@ -47,7 +53,27 @@ function ReviewResults({ run }: {run:MailReviewRun}) {
     finally{if(sequence===request.current)setBusy(false)}
   }
   useEffect(()=>{let active=true;queueMicrotask(()=>{if(active)void load(null)});return()=>{active=false;request.current++}},[run.id,category,run.completed,run.failed,run.state]) // eslint-disable-line react-hooks/exhaustive-deps
-  return <section className="mail-results">
+  const item=items.find(row=>row.key===opened)
+  if(item) return <section ref={panelRef} className="mail-inspection">
+    <Button ref={backRef} variant="outline" size="sm" onClick={back}><ArrowLeft data-icon="inline-start"/>返回结果列表</Button>
+    <h3 className="mt-5 text-base font-medium break-words">{(item.header||item.message)?.subject||"无主题"}</h3>
+    <p className="form-hint mt-2">{(item.header||item.message)?.from} · {mailLocalTime((item.header||item.message)?.date)}</p>
+    <Tabs className="mt-5" value={section} onValueChange={value=>{setSection(value);if(value==="original"&&(!item.message||["expired","failed","not_loaded"].includes(item.body_state||"not_loaded")))void readBody(item)}}>
+      <TabsList aria-label="邮件详情内容"><TabsTrigger value="evidence">判断依据</TabsTrigger><TabsTrigger value="original">邮件原文</TabsTrigger><TabsTrigger value="reference">来源信息</TabsTrigger></TabsList>
+      <TabsContent value="evidence"><div className="review-evidence-content">{item.analysis?<><p>{item.analysis.reason}</p><blockquote>{item.analysis.evidence}</blockquote></>:<p>暂无分析依据。</p>}</div></TabsContent>
+      <TabsContent value="original">        {bodyBusy===item.key ? <p role="status">{item.body_state==="expired"?"本地正文已清理，正在从邮箱重新读取…":"正在只读加载正文…"}</p>
+          : bodyError[item.key] || item.body_state==="failed" ? <div><p role="alert" className="text-destructive">原文加载失败：{bodyError[item.key] || item.body_error}</p><Button size="sm" variant="outline" onClick={()=>void readBody(item)}>重试加载正文</Button></div>
+          : item.body_state==="missing" ? <p role="status">邮件已从服务器移除，无法加载正文。</p>
+          : item.body_state==="no_text" ? <p>此邮件没有可读取的文本正文，可能仅包含附件；未读取附件。</p>
+          : item.body_state==="unreadable" ? <p>正文编码暂不受支持，请在邮箱客户端查看原邮件。</p>
+          : item.message ? <pre className="code-block mail-original">{mailBodyDisplay(item.message.body) || "此邮件正文为空。"}</pre>
+          : <p>正文尚未加载。<Button size="sm" variant="outline" onClick={()=>void readBody(item)}>加载正文</Button></p>}
+        <p className="form-hint mt-2">只读显示受限文本片段，不加载附件或远程图片；此操作不调用 AI。</p>
+</TabsContent>
+      <TabsContent value="reference"><p className="form-hint break-all">{run.account_label || run.source_name} · {run.mailbox} · UIDVALIDITY {run.uid_validity} · UID {item.uid}<br/>原始时间：{(item.header || item.message)?.date || "未提供"}</p></TabsContent>
+    </Tabs>
+  </section>
+  return <section ref={panelRef} className="mail-results">
     <div className="mail-results-toolbar"><ChoiceField label="分类" value={category} onChange={setCategory} options={[{value:"all",label:"全部"},...Object.entries(categories).map(([value,label])=>({value,label}))]} /><BusyButton size="sm" variant="outline" busy={busy} onClick={()=>void load(null)}><RotateCw data-icon="inline-start"/>刷新结果</BusyButton></div>
     {error && <p role="alert" className="review-action-error mt-3">{error}</p>}
     {!busy && !error && !items.length && <p className="form-hint mt-4">{run.total === 0 ? "这个范围内没有邮件。" : "暂无可展示的该分类结果。营销邮件已隐藏；未分析邮件会在分析后显示。"}</p>}
@@ -58,22 +84,11 @@ function ReviewResults({ run }: {run:MailReviewRun}) {
         {item.analysis.basis==="headers" && <p className="form-hint">正文不可用 · 仅标题与发件人分析</p>}
         <p className="mail-result-summary">{item.analysis.summary}</p>
         {item.analysis.basis!=="headers" && visibleDeadline(item.analysis.deadline) && <p className="mail-result-deadline">截止：{visibleDeadline(item.analysis.deadline)}</p>}
-        <details className="source-options review-evidence"><summary>判断依据</summary><div className="review-evidence-content"><p>{item.analysis.reason}</p><blockquote>{item.analysis.evidence}</blockquote></div></details>
+
       </div>}
       {item.error && <p role="alert" className="review-action-error">{item.error}</p>}
       {(item.reminded_at || item.notification_job) && <p className="form-hint">{item.reminded_at ? `已播报：${fullTime(item.reminded_at)}` : "已有实时提醒记录"}</p>}
-      <Button size="sm" variant="ghost" aria-expanded={opened===item.key} onClick={()=>{if(opened===item.key){setOpened(null);return}setOpened(item.key);if(!item.message || ["expired","failed","not_loaded"].includes(item.body_state || "not_loaded"))void readBody(item)}}><ChevronDown data-icon="inline-start" className={opened===item.key?"rotate-180":undefined}/>{opened===item.key?"收起原文":"查看原文"}</Button>
-      {opened===item.key && <div className="mt-2">
-        {bodyBusy===item.key ? <p role="status">{item.body_state==="expired"?"本地正文已清理，正在从邮箱重新读取…":"正在只读加载正文…"}</p>
-          : bodyError[item.key] || item.body_state==="failed" ? <div><p role="alert" className="text-destructive">原文加载失败：{bodyError[item.key] || item.body_error}</p><Button size="sm" variant="outline" onClick={()=>void readBody(item)}>重试加载正文</Button></div>
-          : item.body_state==="missing" ? <p role="status">邮件已从服务器移除，无法加载正文。</p>
-          : item.body_state==="no_text" ? <p>此邮件没有可读取的文本正文，可能仅包含附件；未读取附件。</p>
-          : item.body_state==="unreadable" ? <p>正文编码暂不受支持，请在邮箱客户端查看原邮件。</p>
-          : item.message ? <pre className="code-block mail-original">{mailBodyDisplay(item.message.body) || "此邮件正文为空。"}</pre>
-          : <p>正文尚未加载。<Button size="sm" variant="outline" onClick={()=>void readBody(item)}>加载正文</Button></p>}
-        <p className="form-hint mt-2">只读显示受限文本片段，不加载附件或远程图片；此操作不调用 AI。</p>
-        <details className="source-options mt-2"><summary>原邮件技术引用</summary><p className="form-hint break-all">{run.account_label || run.source_name} · {run.mailbox} · UIDVALIDITY {run.uid_validity} · UID {item.uid}<br/>原始时间：{(item.header || item.message)?.date || "未提供"}</p></details>
-      </div>}
+      <div className="flex flex-wrap gap-2">{item.analysis && <Button size="sm" variant="ghost" data-mail-inspect={`${item.key}:evidence`} onClick={()=>inspect(item,"evidence")}>判断依据</Button>}<Button size="sm" variant="ghost" data-mail-inspect={`${item.key}:original`} onClick={()=>inspect(item,"original")}>查看原文<ArrowRight data-icon="inline-end"/></Button></div>
 
     </article>)}
     {next!==null && <BusyButton className="mt-4" variant="outline" busy={busy} onClick={()=>void load(next)}>加载更多</BusyButton>}
@@ -135,15 +150,15 @@ function ReviewContent({sources,resume,runs,onConfigure,onDraftChange,onStarted,
   </DialogContent>
 }
 
-function ReviewDetails({initial,runs,onViewSummary,onRefresh}:{initial:MailReviewRun;runs:MailReviewRun[];onViewSummary?:(id:string)=>void;onRefresh:()=>Promise<void>}) {
+function ReviewDetails({initial,runs,onViewSummary,onRefresh,onCloseAutoFocus}:{onCloseAutoFocus:(event:Event)=>void;initial:MailReviewRun;runs:MailReviewRun[];onViewSummary?:(id:string)=>void;onRefresh:()=>Promise<void>}) {
   const [selected,setSelected]=useState(initial.id),[busy,setBusy]=useState(false),[error,setError]=useState("")
   const request=useRef<string|null>(null),sending=useRef(false)
   const visible=runs.filter(hasStartedReview)
   const choices=visible.some(run=>run.id===initial.id || Boolean(run.scope_id && run.scope_id===initial.scope_id))?visible:hasStartedReview(initial)?[initial,...visible]:visible
   const active=choices.find(run=>run.id===selected)??choices[0]??initial
-  return <DialogContent className="sm:max-w-3xl flex max-h-[calc(100dvh-32px)] flex-col">
-    <DialogHeader><DialogTitle>历史邮件</DialogTitle><DialogDescription>查看已保存的回顾结果，不会重新分析。</DialogDescription></DialogHeader>
-    <div className="min-h-0 overflow-y-auto px-1">
+  return <SheetContent className="info-sheet info-sheet-wide" onCloseAutoFocus={onCloseAutoFocus}>
+    <SheetHeader><SheetTitle>历史邮件</SheetTitle><SheetDescription>查看已保存的回顾结果，不会重新分析。</SheetDescription></SheetHeader>
+    <div className="info-sheet-body">
       <ChoiceField wrapOptions label="回顾记录" value={active.id} onChange={value=>{setSelected(value);setError("");request.current=null}} options={choices.map(run=>({value:run.id,label:`${run.source_name} · ${run.from}—${run.through} · ${run.total} 封 · ${fullTime(run.created_at)}`}))}/>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2"><p className="text-sm">{reviewTaskLabel(active)} · 已处理 {active.completed}/{active.total} 封{active.failed?` · ${active.failed} 封失败`:""}</p>
         <div className="flex gap-2">{active.summary_job&&!["cleared","filtered"].includes(active.summary_status??"")&&onViewSummary&&<Button size="sm" variant="outline" onClick={()=>onViewSummary(active.summary_job!)}>查看汇总消息</Button>}
@@ -156,11 +171,11 @@ function ReviewDetails({initial,runs,onViewSummary,onRefresh}:{initial:MailRevie
       {(error||active.error)&&<p role="alert" className="review-action-error mt-3">{error||active.error}</p>}
       <ReviewResults key={active.id} run={active}/>
     </div>
-    <DialogFooter className="shrink-0"><DialogClose asChild><Button variant="outline">关闭</Button></DialogClose></DialogFooter>
-  </DialogContent>
+  </SheetContent>
 }
 
 export function MailReview({sources,onOpenChange,resume,openOnMount=false,onConfigure,onDraftChange,onViewSummary}:{sources:Source[];onOpenChange?:(open:boolean)=>void;resume?:ReviewDraft|null;openOnMount?:boolean;onConfigure?:(draft:ReviewDraft)=>void;onDraftChange?:(draft:ReviewDraft)=>void;onViewSummary?:(id:string)=>void}){
+  const historyTrigger=useRef<HTMLButtonElement>(null), detailOrigin=useRef<HTMLElement|null>(null)
   const [open,setOpen]=useState(openOnMount),[detailsOpen,setDetailsOpen]=useState(false)
   const [detailRun,setDetailRun]=useState<MailReviewRun|null>(null)
   const [draft,setDraft]=useState<ReviewDraft|undefined>(resume??undefined)
@@ -174,7 +189,7 @@ export function MailReview({sources,onOpenChange,resume,openOnMount=false,onConf
   const pending=useRef<{configure?:ReviewDraft;details?:MailReviewRun}|null>(null)
   const current=visibleReviewTask(runs)
   const active=current&&["running","queued"].includes(current.state)
-  const showDetails=(run:MailReviewRun)=>{if(hasStartedReview(run)){setDetailRun(run);setDetailsOpen(true)}}
+  const showDetails=(run:MailReviewRun)=>{if(hasStartedReview(run)){detailOrigin.current=document.activeElement instanceof HTMLButtonElement?document.activeElement:historyTrigger.current;setDetailRun(run);setDetailsOpen(true)}}
   return <>
     {current&&<div role="status" aria-label="分析状态" className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
       <span>{reviewTaskLabel(current)}</span><Button variant="ghost" size="sm" aria-label="查看详情" tooltip={`${current.source_name} · ${current.from}—${current.through}`} onClick={()=>showDetails(current)}>详情</Button>
@@ -182,8 +197,8 @@ export function MailReview({sources,onOpenChange,resume,openOnMount=false,onConf
     </div>}
     {error&&<span role="alert" className="text-xs text-destructive" title={error}>状态暂不可用</span>}
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild><Button variant="ghost" size="sm"><History data-icon="inline-start"/>历史邮件</Button></DialogTrigger>
+      <DialogTrigger asChild><Button ref={historyTrigger} variant="ghost" size="sm"><History data-icon="inline-start"/>历史邮件</Button></DialogTrigger>
       {open&&<ReviewContent sources={sources} resume={draft} runs={runs} onDraftChange={capture} onChecked={run=>{if(hasStartedReview(run))setRuns(old=>[run,...old.filter(row=>row.id!==run.id)]);void refresh()}} onStarted={()=>{setOpen(false);void refresh()}} onConfigure={value=>{pending.current={configure:value};setOpen(false)}} onDetails={run=>{pending.current={details:run};setOpen(false)}} onCloseAutoFocus={event=>{const next=pending.current;if(next){event.preventDefault();pending.current=null;if(next.configure)onConfigure?.(next.configure);if(next.details)showDetails(next.details)}}}/>}</Dialog>
-    <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>{detailsOpen&&detailRun&&<ReviewDetails key={detailRun.id} initial={detailRun} runs={runs} onViewSummary={onViewSummary} onRefresh={refresh}/>}</Dialog>
+    <Sheet open={detailsOpen} onOpenChange={setDetailsOpen}>{detailsOpen&&detailRun&&<ReviewDetails key={detailRun.id} initial={detailRun} runs={runs} onViewSummary={onViewSummary} onRefresh={refresh} onCloseAutoFocus={event=>{event.preventDefault();(detailOrigin.current?.isConnected?detailOrigin.current:historyTrigger.current)?.focus()}}/>}</Sheet>
   </>
 }

@@ -74,6 +74,7 @@ function SheetContent({
               className="absolute top-3 right-3"
               size="icon-sm"
               aria-label="关闭"
+              tooltip=""
             >
               <XIcon />
               <span className="sr-only">关闭</span>

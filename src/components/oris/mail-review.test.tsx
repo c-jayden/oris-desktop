@@ -93,10 +93,16 @@ it("keeps evidence collapsed and removes repetitive deadline and playback boiler
  render(<MailReview sources={[source]}/>);fireEvent.click(await screen.findByRole("button",{name:"查看详情"}))
  expect(await screen.findByRole("heading",{name:"需要确认的账户状态"})).toBeVisible()
  expect(screen.getByText("账户申请已通过。")).toBeVisible()
- expect(screen.getByText("原邮件说明审核通过。")).not.toBeVisible()
- expect(document.querySelector(".review-evidence")).not.toHaveAttribute("open")
+ expect(screen.queryByText("原邮件说明审核通过。")).toBeNull()
+ expect(document.querySelector('[data-slot="sheet-content"]')).toHaveAttribute("data-side","right")
  expect(screen.queryByText("原文未提供明确截止时间")).toBeNull()
  expect(screen.queryByText("历史回顾按整批汇总，不逐封播报。")).toBeNull()
  expect(document.querySelector(".mail-result-meta time")?.textContent).not.toContain("Thu,")
  expect(screen.getByRole("button",{name:"查看原文"})).toHaveAttribute("data-variant","text")
+})
+
+it("opens evidence in the existing sheet without fetching original text or running AI",async()=>{
+ runs=[{...run,state:"completed",completed:1,analysis_started:true}]
+ const item={key:"drawer",summary_owner:null,uid:1,state:"done",header:{uid:1,subject:"抽屉测试",from:"fixture",date:"2026-10-01T00:00:00Z",body:""},body_state:"not_loaded",message:null,analysis:{category:"important" as const,basis:"body",summary:"状态更新",reason:"原文依据",evidence:"已通过",deadline:null},error:null,reminded_at:null,notification_job:null}
+ vi.mocked(api.mailReviewItems).mockResolvedValue({items:[item],next:null});render(<MailReview sources={[source]}/>);fireEvent.click(await screen.findByRole("button",{name:"查看详情"}));fireEvent.click(await screen.findByRole("button",{name:"判断依据"}));expect(await screen.findByText("原文依据")).toBeVisible();expect(screen.getAllByRole("dialog")).toHaveLength(1);expect(api.mailReviewBody).not.toHaveBeenCalled();expect(api.startMailReview).not.toHaveBeenCalled();fireEvent.click(screen.getByRole("button",{name:"返回结果列表"}));expect(await screen.findByRole("button",{name:"查看原文"})).toBeVisible()
 })

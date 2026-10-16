@@ -1482,3 +1482,11 @@ html { overflow: clip; }
 .wrapped-choice-options { width: var(--radix-select-trigger-width); max-width: calc(100vw - 32px); }
 .wrapped-choice-options [data-slot="select-item"] { align-items: flex-start; line-height: 1.5; }
 .wrapped-choice-options [data-slot="select-item"] > span:last-child { display: block; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+
+.info-sheet { width: min(100vw, 560px) !important; max-width: 560px !important; gap: 0; }
+.info-sheet > [data-slot="sheet-header"] { flex-shrink: 0; padding: 24px 56px 20px 24px; border-bottom: 1px solid var(--border); }
+.info-sheet-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 24px; overflow-wrap: anywhere; }
+.info-sheet-body > * + * { margin-top: 20px; }
+.info-sheet [data-slot="sheet-footer"] { border-top: 1px solid var(--border); }
+
+.info-sheet-wide { width: min(100vw, 720px) !important; max-width: 720px !important; }

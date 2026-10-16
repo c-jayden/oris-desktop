@@ -34,7 +34,8 @@
     ],
     "resources": {
       "resources/models/": "models/",
-      "resources/MODEL_LICENSES.md": "MODEL_LICENSES.md"
+      "resources/MODEL_LICENSES.md": "MODEL_LICENSES.md",
+      "icons/tray-pending/72x72.png": "code-alert-mark.png"
     },
     "macOS": {
       "minimumSystemVersion": "26.0",

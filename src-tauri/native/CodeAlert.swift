@@ -24,15 +24,15 @@ final class OrisCodeCopyState {
     init(code: String, clipboard: OrisCodeClipboard) { self.code = code; self.clipboard = clipboard }
     @discardableResult func copy(automatic: Bool) -> Bool {
         copied = !code.isEmpty && clipboard.write(code)
-        status = copied ? (automatic ? "已自动复制到剪贴板" : "已复制到剪贴板") : "未能写入剪贴板，请点击重试复制"
+        status = copied ? "已复制到剪贴板" : "复制失败，请重试"
         return copied
     }
     func clear() { code = ""; status = ""; copied = false }
 }
 enum OrisCodeAlertLayout {
-    static func frame(in workArea: NSRect, preferredHeight: CGFloat = 218) -> NSRect {
+    static func frame(in workArea: NSRect, preferredHeight: CGFloat = 192) -> NSRect {
         let margin: CGFloat = 16
-        let width = min(360, max(0, workArea.width - margin * 2))
+        let width = min(384, max(0, workArea.width - margin * 2))
         let height = min(preferredHeight, max(0, workArea.height - margin * 2))
         return NSRect(x: workArea.maxX - width - margin, y: workArea.maxY - height - margin, width: width, height: height)
     }
@@ -41,91 +41,171 @@ final class OrisCodePanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
+enum OrisCodeAlertAssets {
+    // This is the existing ORIS pixel ring, packaged without a replacement mark.
+    static var logo: NSImage? {
+        Bundle.main.url(forResource: "code-alert-mark", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
+    }
+}
+private enum OrisCodeColors {
+    static let background = NSColor(srgbRed: 0.14, green: 0.135, blue: 0.16, alpha: 1)
+    static let border = NSColor(srgbRed: 0.35, green: 0.32, blue: 0.40, alpha: 1)
+    static let foreground = NSColor(srgbRed: 0.94, green: 0.92, blue: 0.97, alpha: 1)
+    static let secondary = NSColor(srgbRed: 0.73, green: 0.70, blue: 0.79, alpha: 1)
+    static let purple = NSColor(srgbRed: 0.82, green: 0.68, blue: 0.97, alpha: 1)
+    static let ink = NSColor(srgbRed: 0.13, green: 0.08, blue: 0.19, alpha: 1)
+    static let success = NSColor(srgbRed: 0.49, green: 0.89, blue: 0.64, alpha: 1)
+    static let failure = NSColor(srgbRed: 1.0, green: 0.61, blue: 0.63, alpha: 1)
+}
+final class OrisCodeCopyButton: NSButton {
+    private var hovered = false
+    private var hoverArea: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area); hoverArea = area
+    }
+    override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
+    override func draw(_ dirtyRect: NSRect) {
+        let base = OrisCodeColors.purple
+        let fill = isHighlighted ? base.blended(withFraction: 0.16, of: OrisCodeColors.ink)! : hovered ? base.blended(withFraction: 0.08, of: .white)! : base
+        fill.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: OrisCodeColors.ink]
+        let size = (title as NSString).size(withAttributes: attributes)
+        let start = (bounds.width - 15 - 7 - size.width) / 2
+        let icon = NSBezierPath(roundedRect: NSRect(x: start + 4, y: bounds.midY - 3, width: 10, height: 11), xRadius: 2, yRadius: 2)
+        icon.lineWidth = 1.5; OrisCodeColors.ink.setStroke(); icon.stroke()
+        let rear = NSBezierPath()
+        rear.move(to: NSPoint(x: start + 1, y: bounds.midY + 5))
+        rear.line(to: NSPoint(x: start + 1, y: bounds.midY - 6))
+        rear.curve(to: NSPoint(x: start + 3, y: bounds.midY - 8), controlPoint1: NSPoint(x: start + 1, y: bounds.midY - 8), controlPoint2: NSPoint(x: start + 2, y: bounds.midY - 8))
+        rear.line(to: NSPoint(x: start + 10, y: bounds.midY - 8))
+        rear.lineWidth = 1.5; rear.lineCapStyle = .round; rear.stroke()
+        (title as NSString).draw(at: NSPoint(x: start + 22, y: bounds.midY - size.height / 2), withAttributes: attributes)
+    }
+}
 final class OrisCodeAlertView: NSView {
     let model: OrisCodeCopyState
     let codeLabel: NSTextField
-    let statusLabel = NSTextField(wrappingLabelWithString: "")
+    let statusLabel = NSTextField(labelWithString: "")
     let countLabel = NSTextField(labelWithString: "")
-    let copyButton = NSButton(title: "复制验证码", target: nil, action: nil)
+    let copyButton = OrisCodeCopyButton(title: "复制", target: nil, action: nil)
+    let sourceLabel: NSTextField
+    let purposeLabel: NSTextField
+    let logoView = NSImageView()
+    let statusIcon = NSImageView()
+    let closeButton = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "关闭")!, target: nil, action: nil)
     var onClose: (() -> Void)?
     var mayCopy: (() -> Bool)?
-    init(alert: OrisCodeAlert, clipboard: OrisCodeClipboard) {
+    override var isFlipped: Bool { true }
+    init(alert: OrisCodeAlert, clipboard: OrisCodeClipboard, logo: NSImage? = OrisCodeAlertAssets.logo) {
         model = OrisCodeCopyState(code: alert.code, clipboard: clipboard)
         codeLabel = NSTextField(labelWithString: alert.code)
-        super.init(frame: NSRect(x: 0, y: 0, width: 360, height: 218))
+        sourceLabel = NSTextField(labelWithString: "来自 \(alert.source.isEmpty ? "邮件" : alert.source) · 验证码")
+        purposeLabel = NSTextField(wrappingLabelWithString: alert.subject.isEmpty ? "身份验证" : alert.subject)
+        super.init(frame: NSRect(x: 0, y: 0, width: 384, height: 192))
         wantsLayer = true
-        layer?.backgroundColor = NSColor(srgbRed: 0.15, green: 0.14, blue: 0.17, alpha: 1).cgColor
-        layer?.cornerRadius = 14
+        layer?.backgroundColor = OrisCodeColors.background.cgColor
+        layer?.cornerRadius = 12
         layer?.borderWidth = 1
-        layer?.borderColor = NSColor(srgbRed: 0.30, green: 0.27, blue: 0.34, alpha: 1).cgColor
+        layer?.borderColor = OrisCodeColors.border.cgColor
         appearance = NSAppearance(named: .darkAqua)
-        let source = NSTextField(wrappingLabelWithString: alert.source.isEmpty ? "新邮件验证码" : "\(alert.source) · 验证码")
-        source.font = .systemFont(ofSize: 13, weight: .semibold)
-        source.maximumNumberOfLines = 2
-        source.textColor = .labelColor
-        let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "关闭")!, target: self, action: #selector(closeClicked))
-        close.isBordered = false
-        close.toolTip = "关闭"
-        close.setAccessibilityLabel("关闭验证码提醒")
-        close.widthAnchor.constraint(equalToConstant: 24).isActive = true
-        close.heightAnchor.constraint(equalToConstant: 24).isActive = true
-        let header = NSStackView(views: [source, close])
-        header.orientation = .horizontal; header.alignment = .top; header.spacing = 8
-        source.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -32).isActive = true
-        source.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let subject = NSTextField(labelWithString: alert.subject)
-        subject.font = .systemFont(ofSize: 12)
-        subject.textColor = .secondaryLabelColor
-        subject.lineBreakMode = .byTruncatingTail
-        codeLabel.font = .monospacedSystemFont(ofSize: 32, weight: .semibold)
-        codeLabel.textColor = NSColor(srgbRed: 0.79, green: 0.71, blue: 0.94, alpha: 1)
+        logoView.image = logo; logoView.imageScaling = .scaleProportionallyUpOrDown
+        logoView.setAccessibilityElement(false)
+        sourceLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        sourceLabel.textColor = OrisCodeColors.foreground
+        sourceLabel.maximumNumberOfLines = 1; sourceLabel.lineBreakMode = .byTruncatingMiddle
+        sourceLabel.toolTip = sourceLabel.stringValue
+        closeButton.isBordered = false; closeButton.contentTintColor = OrisCodeColors.secondary
+        closeButton.target = self; closeButton.action = #selector(closeClicked)
+        closeButton.toolTip = "关闭"; closeButton.setAccessibilityLabel("关闭验证码提醒")
+        purposeLabel.font = .systemFont(ofSize: 14, weight: .medium)
+        purposeLabel.textColor = OrisCodeColors.secondary; purposeLabel.alignment = .center
+        purposeLabel.maximumNumberOfLines = 2; purposeLabel.lineBreakMode = .byWordWrapping
+        purposeLabel.toolTip = purposeLabel.stringValue
         codeLabel.setAccessibilityLabel("验证码")
-        copyButton.bezelStyle = .rounded
-        copyButton.bezelColor = NSColor(srgbRed: 0.43, green: 0.32, blue: 0.63, alpha: 1)
+        copyButton.isBordered = false; copyButton.focusRingType = .exterior
         copyButton.target = self; copyButton.action = #selector(copyClicked)
         copyButton.setAccessibilityLabel("复制验证码")
-        countLabel.font = .systemFont(ofSize: 11)
-        countLabel.textColor = .secondaryLabelColor
-        let actions = NSStackView(views: [copyButton, countLabel])
-        actions.orientation = .horizontal; actions.spacing = 12; actions.alignment = .centerY
-        statusLabel.font = .systemFont(ofSize: 12)
-        statusLabel.maximumNumberOfLines = 2
-        statusLabel.textColor = .secondaryLabelColor
-        let stack = NSStackView(views: [header, subject, codeLabel, actions, statusLabel])
-        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 14),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -14),
-            header.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            subject.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            statusLabel.widthAnchor.constraint(equalTo: stack.widthAnchor)
-        ])
+        statusLabel.font = .systemFont(ofSize: 13)
+        statusLabel.textColor = OrisCodeColors.secondary
+        statusIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 18, weight: .regular)
+        statusIcon.imageScaling = .scaleProportionallyUpOrDown
+        statusIcon.setAccessibilityElement(false)
+        countLabel.font = .systemFont(ofSize: 11); countLabel.textColor = OrisCodeColors.secondary
+        countLabel.alignment = .center; countLabel.isHidden = true
+        for child in [logoView, sourceLabel, closeButton, purposeLabel, codeLabel, copyButton, statusIcon, statusLabel, countLabel] { addSubview(child) }
     }
-    var fittedHeight: CGFloat {
-        layoutSubtreeIfNeeded()
-        return min(218, max(176, ceil(subviews.first?.fittingSize.height ?? 190) + 28))
+    private func textHeight(_ label: NSTextField, width: CGFloat, minimum: CGFloat, maximum: CGFloat) -> CGFloat {
+        let rect = (label.stringValue as NSString).boundingRect(with: NSSize(width: max(1, width - 4), height: 100), options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: label.font!])
+        return min(maximum, max(minimum, ceil(rect.height) + 2))
+    }
+    private var contentWidth: CGFloat { max(1, bounds.width - 36) }
+    private var headerHeight: CGFloat { 28 }
+    private var purposeHeight: CGFloat { textHeight(purposeLabel, width: contentWidth, minimum: 20, maximum: 40) }
+    var fittedHeight: CGFloat { 16 + headerHeight + 18 + purposeHeight + 10 + 48 + 14 + 20 + 18 + (countLabel.isHidden ? 0 : 22) }
+    override func layout() {
+        super.layout()
+        let width = contentWidth
+        logoView.frame = NSRect(x: 18, y: 18, width: 24, height: 24)
+        sourceLabel.frame = NSRect(x: 52, y: 22, width: width - 66, height: 18)
+        closeButton.frame = NSRect(x: bounds.width - 42, y: 18, width: 24, height: 24)
+        let purposeY = 16 + headerHeight + 18
+        purposeLabel.frame = NSRect(x: 18, y: purposeY, width: width, height: purposeHeight)
+        let rowY = purposeY + purposeHeight + 10
+        let buttonWidth: CGFloat = copyButton.title == "复制" ? 76 : 90
+        let available = max(1, width - buttonWidth - 16)
+        var fontSize: CGFloat = 40
+        var attributes: [NSAttributedString.Key: Any] = [:]
+        var codeSize = NSSize.zero
+        repeat {
+            attributes = [.font: NSFont.monospacedSystemFont(ofSize: fontSize, weight: .medium), .foregroundColor: OrisCodeColors.purple, .kern: 2]
+            codeSize = (codeLabel.stringValue as NSString).size(withAttributes: attributes)
+            if codeSize.width + 4 <= available { break }
+            fontSize -= 1
+        } while fontSize > 18
+        codeLabel.attributedStringValue = NSAttributedString(string: codeLabel.stringValue, attributes: attributes)
+        let codeWidth = ceil(codeSize.width) + 4
+        let groupWidth = codeWidth + 16 + buttonWidth
+        let groupX = (bounds.width - groupWidth) / 2
+        codeLabel.frame = NSRect(x: groupX, y: rowY + (48 - ceil(codeSize.height)) / 2, width: codeWidth, height: ceil(codeSize.height))
+        copyButton.frame = NSRect(x: groupX + codeWidth + 16, y: rowY + 8, width: buttonWidth, height: 32)
+        let statusY = rowY + 48 + 14
+        let statusSize = (statusLabel.stringValue as NSString).size(withAttributes: [.font: statusLabel.font!])
+        let statusWidth = ceil(statusSize.width) + 4
+        let statusX = (bounds.width - statusWidth - 26) / 2
+        statusIcon.frame = NSRect(x: statusX, y: statusY + 1, width: 18, height: 18)
+        statusLabel.frame = NSRect(x: statusX + 26, y: statusY + (20 - ceil(statusSize.height)) / 2, width: statusWidth, height: ceil(statusSize.height))
+        countLabel.frame = NSRect(x: 18, y: statusY + 26, width: width, height: 16)
     }
     required init?(coder: NSCoder) { nil }
+    func setPendingCount(_ count: Int) {
+        countLabel.stringValue = count == 0 ? "" : "还有 \(count) 条新提醒"
+        countLabel.isHidden = count == 0; needsLayout = true
+    }
     @discardableResult func copyCode(automatic: Bool) -> Bool {
         guard mayCopy?() != false else { return false }
         let result = model.copy(automatic: automatic)
         statusLabel.stringValue = model.status
-        statusLabel.textColor = result ? .secondaryLabelColor : .systemRed
+        statusLabel.textColor = result ? OrisCodeColors.secondary : OrisCodeColors.failure
+        statusIcon.image = NSImage(systemSymbolName: result ? "checkmark.circle" : "exclamationmark.circle", accessibilityDescription: nil)
+        statusIcon.contentTintColor = result ? OrisCodeColors.success : OrisCodeColors.failure
         statusLabel.setAccessibilityValue(model.status)
-        copyButton.title = result ? "复制验证码" : "重试复制"
+        copyButton.title = result ? "复制" : "重试复制"
+        copyButton.needsDisplay = true; needsLayout = true
         return result
     }
     @objc private func copyClicked() { _ = copyCode(automatic: false) }
     @objc private func closeClicked() { onClose?() }
-    func clear() { model.clear(); codeLabel.stringValue = ""; statusLabel.stringValue = "" }
+    func clear() { model.clear(); codeLabel.stringValue = ""; statusLabel.stringValue = ""; statusIcon.image = nil }
 }
 final class OrisCodeAlerts {
     static let shared = OrisCodeAlerts()
     private let clipboard: OrisCodeClipboard
+    private let logo: NSImage?
     private let blocked: () -> Bool
     private let now: () -> Int64
     private let showWindows: Bool
@@ -138,8 +218,8 @@ final class OrisCodeAlerts {
     private(set) var view: OrisCodeAlertView?
     var pendingCount: Int { pending.count }
     var currentID: String? { current?.id }
-    init(clipboard: OrisCodeClipboard = OrisSystemCodeClipboard(), blocked: @escaping () -> Bool = { orisCameraSessionBlocked() }, now: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }, showWindows: Bool = true, automaticallyTick: Bool = true) {
-        self.clipboard = clipboard; self.blocked = blocked; self.now = now; self.showWindows = showWindows
+    init(clipboard: OrisCodeClipboard = OrisSystemCodeClipboard(), blocked: @escaping () -> Bool = { orisCameraSessionBlocked() }, now: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }, showWindows: Bool = true, automaticallyTick: Bool = true, logo: NSImage? = OrisCodeAlertAssets.logo) {
+        self.clipboard = clipboard; self.logo = logo; self.blocked = blocked; self.now = now; self.showWindows = showWindows
         screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.reposition() }
         if automaticallyTick {
             timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.pulse() }
@@ -155,22 +235,31 @@ final class OrisCodeAlerts {
     private func reposition() {
         guard let panel else { return }
         let screen = NSScreen.screens.first(where: { $0.visibleFrame.contains(NSPoint(x: panel.frame.midX, y: panel.frame.midY)) }) ?? NSScreen.main
-        if let screen { panel.setFrame(OrisCodeAlertLayout.frame(in: screen.visibleFrame, preferredHeight: view?.fittedHeight ?? 218), display: true) }
+        if let screen {
+            let width = OrisCodeAlertLayout.frame(in: screen.visibleFrame).width
+            view?.setFrameSize(NSSize(width: width, height: view?.bounds.height ?? 192))
+            panel.setFrame(OrisCodeAlertLayout.frame(in: screen.visibleFrame, preferredHeight: view?.fittedHeight ?? 192), display: true)
+        }
     }
     deinit { timer?.invalidate(); if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) } }
-    private func updateCount() { view?.countLabel.stringValue = pending.isEmpty ? "" : "还有 \(pending.count) 条新提醒" }
+    private func updateCount() {
+        view?.setPendingCount(pending.count)
+        if let panel, let view, panel.frame.height != view.fittedHeight { reposition() }
+    }
     private func showNext() {
         guard !blocked() else { block(); return }
         while !pending.isEmpty {
             let next = pending.removeFirst()
             guard next.expires_at > now() else { continue }
             current = next
-            let nextView = OrisCodeAlertView(alert: next, clipboard: clipboard)
+            let nextView = OrisCodeAlertView(alert: next, clipboard: clipboard, logo: logo)
             nextView.onClose = { [weak self] in self?.dismiss() }
             nextView.mayCopy = { [weak self] in guard let self else { return false }; return !self.blocked() && (self.current?.expires_at ?? 0) > self.now() }
             view = nextView
             let screen = NSScreen.screens.first(where: { $0.visibleFrame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
-            let frame = OrisCodeAlertLayout.frame(in: screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 720), preferredHeight: nextView.fittedHeight)
+            let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 720)
+            nextView.setFrameSize(NSSize(width: OrisCodeAlertLayout.frame(in: area).width, height: nextView.bounds.height))
+            let frame = OrisCodeAlertLayout.frame(in: area, preferredHeight: nextView.fittedHeight)
             let window = OrisCodePanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false; window.hidesOnDeactivate = false
             window.level = .floating; window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]

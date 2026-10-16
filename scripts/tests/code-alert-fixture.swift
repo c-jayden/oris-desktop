@@ -14,7 +14,8 @@ final class FakeClipboard: OrisCodeClipboard {
         var now: Int64 = 1_800_000_000_000
         var locked = false
         let clipboard = FakeClipboard()
-        let alerts = OrisCodeAlerts(clipboard: clipboard, blocked: { locked }, now: { now }, showWindows: false, automaticallyTick: false)
+        let logo = NSImage(contentsOfFile: "src-tauri/icons/tray-pending/72x72.png")!
+        let alerts = OrisCodeAlerts(clipboard: clipboard, blocked: { locked }, now: { now }, showWindows: false, automaticallyTick: false, logo: logo)
         func capture(_ name: String) throws {
             guard let directory = ProcessInfo.processInfo.environment["ORIS_FIXTURE_OUTPUT"], let view = alerts.view else { return }
             view.layoutSubtreeIfNeeded()
@@ -22,6 +23,13 @@ final class FakeClipboard: OrisCodeClipboard {
             let close = descendants(view).compactMap { $0 as? NSButton }.first { $0.toolTip == "关闭" }!
             let closeRect = view.convert(close.bounds, from: close)
             assert(closeRect.maxX >= view.bounds.maxX - 20 && closeRect.maxX <= view.bounds.maxX - 12)
+            assert(view.logoView.image != nil)
+            for child in [view.logoView, view.sourceLabel, view.purposeLabel, view.codeLabel, view.copyButton, view.statusIcon, view.statusLabel] {
+                assert(view.bounds.contains(child.frame), "Clipped alert content")
+            }
+            assert(view.codeLabel.frame.maxX + 15 <= view.copyButton.frame.minX)
+            assert(abs((view.codeLabel.frame.minX + view.copyButton.frame.maxX) / 2 - view.bounds.midX) < 1)
+            assert(view.closeButton.frame.minX >= view.sourceLabel.frame.maxX + 7)
             if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                 view.cacheDisplay(in: view.bounds, to: bitmap)
                 if let png = bitmap.representation(using: .png, properties: [:]) {
@@ -40,12 +48,13 @@ final class FakeClipboard: OrisCodeClipboard {
         clipboard.succeeds = false
         assert(alerts.enqueue(first))
         assert(alerts.view?.model.copied == false)
-        assert(alerts.view?.statusLabel.stringValue == "未能写入剪贴板，请点击重试复制")
+        assert(alerts.view?.statusLabel.stringValue == "复制失败，请重试")
         try capture("native-code-alert-copy-failure.png")
         assert(alerts.panel?.canBecomeKey == false && alerts.panel?.canBecomeMain == false)
         assert(alerts.panel?.sharingType == NSWindow.SharingType.none)
         clipboard.succeeds = true
-        assert(alerts.view?.copyCode(automatic: false) == true)
+        alerts.view?.copyButton.performClick(nil)
+        assert(alerts.view?.model.copied == true)
         assert(alerts.view?.statusLabel.stringValue == "已复制到剪贴板")
         try capture("native-code-alert-verified-retry.png")
         assert(!alerts.enqueue(first))
@@ -59,21 +68,52 @@ final class FakeClipboard: OrisCodeClipboard {
         let second = OrisCodeAlert(id: "synthetic-two", source: "另一个示例来源", subject: "确认操作 · 合成样本", code: "739104", expires_at: now + 50_000)
         assert(alerts.enqueue(second) && alerts.pendingCount == 1)
         assert(clipboard.writes.count == writesBeforeQueue)
-        alerts.dismiss()
+        try capture("native-code-alert-pending.png")
+        assert(alerts.panel!.frame.height > 192)
+        alerts.view?.closeButton.performClick(nil)
         assert(alerts.currentID == "synthetic-two")
-        assert(alerts.view?.statusLabel.stringValue == "已自动复制到剪贴板")
+        assert(alerts.view?.statusLabel.stringValue == "已复制到剪贴板")
         assert(clipboard.writes.last == "739104")
         try capture("native-code-alert.png")
         alerts.dismiss()
         assert(alerts.currentID == nil && !alerts.enqueue(second))
+        let approved = OrisCodeAlert(id: "approved-design", source: "亚马逊", subject: "亚马逊账号登录", code: "671823", expires_at: now + 60_000)
+        assert(alerts.enqueue(approved))
+        assert(alerts.view!.fittedHeight == 192 && alerts.panel!.frame.width == 384)
+        try capture("native-code-alert-approved.png")
+        alerts.dismiss()
+        for code in ["1429", "A7B8C9D0", "A1B2C3D4E5"] {
+            let sample = OrisCodeAlert(id: "length-\(code.count)", source: "账户服务", subject: "登录验证", code: code, expires_at: now + 60_000)
+            assert(alerts.enqueue(sample))
+            try capture("native-code-alert-length-\(code.count).png")
+            alerts.dismiss()
+        }
+        let empty = OrisCodeAlert(id: "empty-metadata", source: "", subject: "", code: "482916", expires_at: now + 60_000)
+        assert(alerts.enqueue(empty))
+        try capture("native-code-alert-empty-metadata.png")
+        alerts.dismiss()
         let long = OrisCodeAlert(id: "long-source", source: "很长的账户服务来源名称与安全验证中心 <security@long-domain.example.test>", subject: "登录验证与业务操作确认的较长邮件标题 · 合成样本", code: "548291", expires_at: now + 60_000)
         assert(alerts.enqueue(long))
         try capture("native-code-alert-long-source.png")
+        alerts.panel!.setContentSize(NSSize(width: 320, height: 240))
+        alerts.panel!.setContentSize(NSSize(width: 320, height: alerts.view!.fittedHeight))
+        try capture("native-code-alert-narrow.png")
         alerts.dismiss()
         let third = OrisCodeAlert(id: "synthetic-three", source: "示例", subject: "过期测试", code: "231485", expires_at: now + 1000)
         assert(alerts.enqueue(third)); now += 1001; alerts.pulse()
         assert(alerts.currentID == nil)
+        let active = OrisCodeAlert(id: "active-before-lock", source: "示例", subject: "锁屏清理测试", code: "329146", expires_at: now + 10_000)
+        let queued = OrisCodeAlert(id: "queued-before-lock", source: "示例", subject: "锁屏队列测试", code: "639182", expires_at: now + 10_000)
+        assert(alerts.enqueue(active) && alerts.enqueue(queued))
+        let previousView = alerts.view!
         let prior = clipboard.writes.count
+        locked = true
+        assert(!previousView.copyCode(automatic: false))
+        alerts.pulse()
+        assert(alerts.currentID == nil && alerts.pendingCount == 0)
+        assert(previousView.codeLabel.stringValue.isEmpty && previousView.statusLabel.stringValue.isEmpty)
+        locked = false; alerts.pulse()
+        assert(alerts.currentID == nil && clipboard.writes.count == prior)
         locked = true
         assert(!alerts.enqueue(OrisCodeAlert(id: "locked", source: "示例", subject: "锁屏测试", code: "548219", expires_at: now + 1000)))
         assert(clipboard.writes.count == prior)

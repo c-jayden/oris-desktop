@@ -1423,7 +1423,8 @@ html { overflow: clip; }
 .app-shell[data-sidebar-collapsed="true"] :is(.brand-wordmark,.nav-label,.nav-count) { transition-delay: 0ms; }
 .app-shell[data-sidebar-collapsed="true"] .nav-count { margin-left: 0; }
 .sidebar-bottom { position: relative; min-height: 32px; }
-.sidebar-presence-copy { max-height: 140px; opacity: 1; overflow: clip; transition: max-height 200ms, opacity 120ms 70ms; }
+.sidebar-presence-copy { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-height: 140px; opacity: 1; overflow: clip; transition: max-height 200ms, opacity 120ms 70ms; }
+.sidebar-presence-copy > [data-slot="button"] { margin-top: 4px; }
 .sidebar-presence-compact { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); opacity: 0; visibility: hidden; transition: opacity 120ms; }
 .app-shell[data-sidebar-collapsed="true"] .sidebar-presence-copy { max-height: 32px; opacity: 0; transition-delay: 0ms; }
 .app-shell[data-sidebar-collapsed="true"] .sidebar-presence-compact { opacity: 1; visibility: visible; transition-delay: 70ms; }

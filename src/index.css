@@ -1391,10 +1391,10 @@ html { overflow: clip; }
 .sidebar-collapse::before { inset:-3px; }
 
 .shortcut-setting-row { display:grid; grid-template-columns:minmax(100px,1fr) minmax(220px,1fr); gap:16px; align-items:center; }
-.shortcut-box { position:relative; border:1px solid var(--border); border-radius:9px; background:color-mix(in srgb,var(--background) 94%,black 6%); min-width:0; }
+.shortcut-box { position:relative; border:0; border-radius:7px; background:color-mix(in srgb,var(--background) 94%,black 6%); min-width:0; }
 .dark .shortcut-box { background:color-mix(in srgb,var(--background) 82%,black 18%); }
 .shortcut-box:focus-within,.shortcut-box[data-recording="true"] { border-color:var(--ring); outline:2px solid color-mix(in srgb,var(--ring) 30%,transparent); }
-.shortcut-capture { display:block; width:100%; min-height:38px; padding:8px 42px 8px 12px; text-align:left; font-size:13px; cursor:pointer; border-radius:inherit; outline:none; }
+.shortcut-capture { display:block; width:100%; min-height:32px; padding:5px 34px 5px 9px; text-align:left; font-size:13px; cursor:pointer; border-radius:inherit; outline:none; }
 .shortcut-clear { position:absolute; right:5px; top:50%; transform:translateY(-50%); opacity:0; pointer-events:none; }
 .shortcut-box:hover .shortcut-clear,.shortcut-box:focus-within .shortcut-clear { opacity:1; pointer-events:auto; }
 .shortcut-empty-hint { display:none; color:var(--foreground); }

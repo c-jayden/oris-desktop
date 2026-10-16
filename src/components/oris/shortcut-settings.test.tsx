@@ -18,3 +18,35 @@ it("keeps the committed binding on cancel and registration failure; clear does n
  fireEvent.click(record);fireEvent.keyDown(record,{key:"k",code:"KeyK",ctrlKey:true});expect(await screen.findByText("已被占用")).toBeVisible();expect(record).toHaveTextContent("Control+O")
  fireEvent.click(screen.getByRole("button",{name:"清除检查并播报快捷键"}));await waitFor(()=>expect(api.settings).toHaveBeenLastCalledWith({shortcuts:{check_and_speak:null}}));expect(record).not.toHaveTextContent("请按组合键")
 })
+it("focuses capture on click and records from the actual focused element",async()=>{
+ render(<ShortcutSettings />)
+ const record=screen.getByRole("button",{name:"录入检查并播报快捷键"})
+ fireEvent.click(record)
+ expect(document.activeElement).toBe(record)
+ fireEvent.keyDown(document.activeElement!,{key:"k",code:"KeyK",ctrlKey:true,shiftKey:true})
+ await waitFor(()=>expect(api.settings).toHaveBeenCalledWith({shortcuts:{check_and_speak:"Control+Shift+K"}}))
+})
+it("cancels before a parent Escape handler and stops capture on blur",()=>{
+ previewSnapshot.settings.shortcuts.check_and_speak="Control+O"
+ const parent=vi.fn();document.addEventListener("keydown",parent,true)
+ render(<ShortcutSettings />)
+ const record=screen.getByRole("button",{name:"录入检查并播报快捷键"})
+ fireEvent.click(record);fireEvent.keyDown(document.activeElement!,{key:"Escape",code:"Escape"})
+ expect(parent).not.toHaveBeenCalled();expect(record).toHaveTextContent("Control+O");expect(api.settings).not.toHaveBeenCalled()
+ fireEvent.click(record);fireEvent.blur(record);fireEvent.keyDown(record,{key:"k",code:"KeyK",ctrlKey:true})
+ expect(api.settings).not.toHaveBeenCalled()
+ document.removeEventListener("keydown",parent,true)
+})
+it.each([['MacIntel','Control、Command 或 Option'],['Win32','Ctrl 或 Alt']])("uses platform-specific guidance for %s",(platform,hint)=>{
+ const original=Object.getOwnPropertyDescriptor(navigator,'platform')
+ Object.defineProperty(navigator,'platform',{configurable:true,value:platform})
+ render(<ShortcutSettings />);expect(screen.getByText(new RegExp(hint))).toBeVisible()
+ if(original)Object.defineProperty(navigator,'platform',original);else Reflect.deleteProperty(navigator,'platform')
+})
+it("rejects a duplicate binding without replacing either saved action",()=>{
+ previewSnapshot.settings.shortcuts={check_and_speak:"Control+O",toggle_mute:"Alt+M"}
+ render(<ShortcutSettings />);const record=screen.getByRole("button",{name:"录入检查并播报快捷键"})
+ fireEvent.click(record);fireEvent.keyDown(document.activeElement!,{key:"m",code:"KeyM",altKey:true})
+ expect(screen.getByText("两个操作不能使用相同的快捷键。")).toBeVisible()
+ expect(record).toHaveTextContent("Control+O");expect(api.settings).not.toHaveBeenCalled()
+})

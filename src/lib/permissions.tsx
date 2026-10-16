@@ -65,8 +65,7 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
     if (mounted.current) setChecking(true)
     const task = (async () => {
       try {
-        const next = await api.permissions()
-        await api.recheckNotifications().catch(() => {})
+        const [next] = await Promise.all([api.permissions(), Promise.allSettled([api.recheckNotifications(), api.recheckSms()])])
         if (!mounted.current) return false
         const granted = allPermissionsGranted(next)
         lastGranted.current=granted

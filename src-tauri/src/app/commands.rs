@@ -545,8 +545,11 @@ pub async fn reuse_mail_review_results(core:App<'_>,id:String)->Result<Value,Str
 
 #[tauri::command]
 pub async fn recheck_sms(core: App<'_>) -> Result<(), String> {
-    core.require_history_unlocked().await?;
-    let status=tokio::task::spawn_blocking(crate::platform::sms::access_status).await.map_err(|_|"短信权限检查失败")?;
-    core.runtime.lock().await.sms_access=status;
-    core.refresh_changed.notify_waiters();core.changed();Ok(())
+    // Metadata-only capability checks must also work before unlocking history.
+    let status=tokio::task::spawn_blocking(crate::platform::sms::cached_access_status).await.map_err(|_|"短信权限检查失败")?;
+    let mut rt=core.runtime.lock().await;
+    let status=crate::platform::sms::merge_probe_status(&rt.sms_access,status);
+    if status["available"]!=true {native::set_sms_codes_allowed(false);}
+    rt.sms_access=status;drop(rt);
+    core.changed();Ok(())
 }

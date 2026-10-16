@@ -3,7 +3,7 @@ import {afterEach,expect,it,vi} from "vitest"
 import {act,cleanup,render} from "@testing-library/react"
 import {api} from "./api"
 import {PermissionsProvider} from "./permissions"
-vi.mock("./api",async original=>{const actual=await original<typeof import("./api")>();return {...actual,desktopAvailable:()=>true,api:{...actual.api,permissions:vi.fn().mockResolvedValue({camera:"denied",accessibility:false,input_monitoring:false,full_disk_access:"denied",full_disk_detail:"fixture"}),recheckNotifications:vi.fn().mockResolvedValue(undefined),presence:vi.fn()}}})
+vi.mock("./api",async original=>{const actual=await original<typeof import("./api")>();return {...actual,desktopAvailable:()=>true,api:{...actual.api,permissions:vi.fn().mockResolvedValue({camera:"denied",accessibility:false,input_monitoring:false,full_disk_access:"denied",full_disk_detail:"fixture"}),recheckNotifications:vi.fn().mockResolvedValue(undefined),recheckSms:vi.fn().mockResolvedValue(undefined),presence:vi.fn()}}})
 afterEach(()=>{cleanup();vi.useRealTimers();vi.clearAllMocks()})
 it("refreshes on startup and foreground with deduplication and no permission requests",async()=>{
  vi.useFakeTimers();render(<PermissionsProvider><span>fixture</span></PermissionsProvider>)
@@ -14,6 +14,7 @@ it("refreshes on startup and foreground with deduplication and no permission req
  await act(async()=>{await vi.advanceTimersByTimeAsync(2000)})
  expect(api.permissions).toHaveBeenCalledTimes(2)
  expect(api.recheckNotifications).toHaveBeenCalledTimes(2)
+ expect(api.recheckSms).toHaveBeenCalledTimes(2)
  expect(api.presence).not.toHaveBeenCalled()
  cleanup();await act(async()=>{await vi.advanceTimersByTimeAsync(60000)})
  expect(api.permissions).toHaveBeenCalledTimes(2)

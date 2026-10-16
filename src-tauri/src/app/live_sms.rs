@@ -33,7 +33,7 @@ pub async fn run(core:Arc<Core>){
                 native::set_sms_codes_allowed(false);
                 let previous=core.runtime.lock().await.sms_access.clone();
                 if matches!(previous["status"].as_str(),Some("watching"|"needs_ai")) {
-                    status(&core,Some(&source),json!({"available":false,"status":"disabled","message":"短信来源已停用；再次开启后，只接收之后的新短信。"})).await;
+                    status(&core,Some(&source),json!({"available":previous["available"],"status":"disabled","message":"短信接收已关闭。"})).await;
                 }
             }
             core.finish_refresh(&source.id,"短信状态已检查".into(),observed).await;
@@ -43,7 +43,7 @@ pub async fn run(core:Arc<Core>){
 }
 async fn tick(core:&Arc<Core>,source:&Source)->Result<(),String>{
     let Some(path)=sms::database_path() else{status(core,Some(source),sms::access_status()).await;return Ok(());};
-    let check=tokio::task::spawn_blocking(sms::access_status).await.map_err(|_|"短信权限检查失败")?;
+    let check=tokio::task::spawn_blocking(sms::cached_access_status).await.map_err(|_|"短信权限检查失败")?;
     if check["available"]!=true{native::set_sms_codes_allowed(false);status(core,Some(source),check).await;return Ok(());}
     let previous=core.db.sms_watermark(&source.id,epoch(source)).await?;
     let settings=core.settings.read().await.clone();

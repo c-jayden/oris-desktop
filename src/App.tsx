@@ -373,9 +373,9 @@ function DesktopWorkspace() {
           <div className="sidebar-bottom">
             <div className="sidebar-presence-compact" aria-hidden={!collapsed} inert={!collapsed}><Button variant="ghost" size="icon" aria-label={`在场状态：${presenceText}。${snapshot.presence.reason}。打开在场检测设置`} disabled={locked} onClick={() => navigate("settings", "presence")}>{snapshot.presence.state === "present" ? <UserRound /> : snapshot.presence.state === "away" ? <UserRoundX /> : <CircleHelp />}</Button></div><div className="sidebar-presence-copy" aria-hidden={collapsed} inert={collapsed}>
 
-            <div
+            <Tooltip><TooltipTrigger asChild><div
               className="presence-indicator"
-              title={snapshot.presence.reason}
+              tabIndex={snapshot.presence.reason ? 0 : undefined}
             >
               <span
                 className="status-dot"
@@ -386,7 +386,7 @@ function DesktopWorkspace() {
                   ? "界面预览"
                   : presenceLabels[snapshot.presence.state] || "等待检测"}
               </span>
-            </div>
+            </div></TooltipTrigger>{snapshot.presence.reason && <TooltipContent side="right">{snapshot.presence.reason}</TooltipContent>}</Tooltip>
             <p className="form-hint">
               {preview
                 ? "本机功能尚未连接"

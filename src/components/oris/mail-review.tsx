@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogClose } from "@/components/ui/dialog"
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet"
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { AnalysisConfigPopover } from "./analysis-config-popover"
 import { mailLocalTime, visibleDeadline } from "@/lib/mail-presentation"
@@ -198,7 +199,7 @@ export function MailReview({sources,onOpenChange,resume,openOnMount=false,onConf
       <span>{reviewTaskLabel(current)}</span><Button variant="ghost" size="sm" aria-label="查看详情" tooltip={`${current.source_name} · ${current.from}—${current.through}`} onClick={()=>showDetails(current)}>详情</Button>
       {active&&<Button variant="ghost" size="icon-xs" aria-label="取消分析" disabled={cancelling} onClick={async()=>{setCancelling(true);try{await api.cancelMailReview(current.id);await refresh()}catch(e){setError(errorText(e))}finally{setCancelling(false)}}}><X/></Button>}
     </div>}
-    {error&&<span role="alert" className="text-xs text-destructive" title={error}>状态暂不可用</span>}
+    {error&&<TooltipProvider><Tooltip><TooltipTrigger asChild><span role="alert" className="text-xs text-destructive" tabIndex={0}>状态暂不可用</span></TooltipTrigger><TooltipContent>{error}</TooltipContent></Tooltip></TooltipProvider>}
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild><Button ref={historyTrigger} variant="ghost" size="sm"><History data-icon="inline-start"/>历史邮件</Button></DialogTrigger>
       {mounted&&<ReviewContent sources={sources} resume={draft} runs={runs} onDraftChange={capture} onChecked={run=>{if(hasStartedReview(run))setRuns(old=>[run,...old.filter(row=>row.id!==run.id)]);void refresh()}} onStarted={()=>{setOpen(false);void refresh()}} onConfigure={value=>{pending.current={configure:value};setOpen(false)}} onDetails={run=>{pending.current={details:run};setOpen(false)}} onCloseAutoFocus={event=>{if(openRef.current){event.preventDefault();return}setMounted(false);const next=pending.current;if(next){event.preventDefault();pending.current=null;if(next.configure)onConfigure?.(next.configure);if(next.details)showDetails(next.details)}}}/>}</Dialog>

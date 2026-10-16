@@ -1,32 +1,27 @@
 // Settings forms send small changes to Rust. Secret values are handled separately.
-import { useEffect, useRef, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
   Camera,
   Fingerprint,
   KeyRound,
   LockKeyhole,
-  Speaker,
   Trash2,
 } from "lucide-react"
-import { api, type OutputDevice, type PresenceAction } from "@/lib/api"
+import { api, type PresenceAction } from "@/lib/api"
 import { useWorkspace } from "@/lib/workspace"
 import { usePermissions } from "@/lib/permissions"
-import { SampleStatus } from "@/components/oris/sample-status"
 import { CameraPanel } from "@/components/oris/camera-panel"
 import { PermissionList } from "@/components/oris/permission-gate"
-import { presenceLabels, sampleGreeting } from "@/lib/presentation"
+import { presenceLabels } from "@/lib/presentation"
+import { VoiceSettings } from "@/components/oris/voice-settings"
 import { ShortcutSettings } from "@/components/oris/shortcut-settings"
 import { HistoryLockSettings } from "@/components/oris/history-lock-settings"
 import { useTheme } from "@/components/theme-provider"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
-  Field,
-  FieldDescription,
   FieldGroup,
-  FieldLabel,
 } from "@/components/ui/field"
-import { Textarea } from "@/components/ui/textarea"
 import { Separator } from "@/components/ui/separator"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
@@ -113,279 +108,6 @@ function SecretField({
       )}
 
     </div>
-  )
-}
-
-// Edit MiniMax voice options and the local output device.
-function VoiceSettings() {
-  const { snapshot, perform, pending } = useWorkspace()
-  const [speech, setSpeech] = useState(snapshot.settings.speech)
-  const [pronunciation, setPronunciation] = useState(
-    (snapshot.settings.speech.pronunciation_dict?.tone ?? ["ORIS/Oris"]).join(
-      "\n"
-    )
-  )
-  const [secret, setSecret] = useState("")
-  const [output, setOutput] = useState(snapshot.settings.output_device)
-  const [devices, setDevices] = useState<OutputDevice[]>([])
-  const [deviceError, setDeviceError] = useState("")
-  const sampleJob = snapshot.jobs.find(
-    (job) => job.id === snapshot.onboarding?.sample_job_id
-  )
-  const sampleActive =
-    sampleJob &&
-    ![
-      "completed",
-      "failed",
-      "cancelled",
-      "skipped",
-      "expired",
-      "interrupted",
-    ].includes(sampleJob.status)
-  const [sample, setSample] = useState(
-    sampleGreeting(snapshot.settings.salutation ?? "先生")
-  )
-  useEffect(() => {
-    let active = true
-    void api
-      .outputDevices()
-      .then((result) => {
-        if (active) setDevices(result)
-      })
-      .catch((error) => {
-        if (active) setDeviceError(String(error))
-      })
-    return () => {
-      active = false
-    }
-  }, [])
-  const save = async (event: FormEvent) => {
-    event.preventDefault()
-    const ok = await perform(
-      "voice-save",
-      async () => {
-        await api.settings({
-          speech: {
-            ...speech,
-            pronunciation_dict: {
-              tone: pronunciation
-                .split(/\r?\n/)
-                .map((line) => line.trim())
-                .filter(Boolean),
-            },
-          },
-          output_device: output,
-        })
-        if (secret.trim()) await api.secret("minimax", secret)
-      },
-      "声音设置已保存"
-    )
-    if (ok) setSecret("")
-  }
-  const outputOptions = [
-    { value: "default", label: "跟随系统默认设备" },
-    ...devices
-      .filter((device) => device.id !== "default")
-      .map((device) => ({ value: device.id, label: device.name })),
-  ]
-  if (!outputOptions.some((option) => option.value === output))
-    outputOptions.push({ value: output, label: "已选设备（当前未连接）" })
-  return (
-    <>
-      <h2 className="section-heading">让 ORIS 用熟悉的声音说话</h2>
-      <p className="section-description">
-        首版使用 MiniMax。先保留温润男声，语速 1.2、声调 −1，再按听感微调。
-      </p>
-      <form
-        onSubmit={(event) => {
-          void save(event)
-        }}
-      >
-        <FieldGroup>
-          <SecretField name="minimax" value={secret} onChange={setSecret} />
-          <ChoiceField
-            label="音色"
-            value={
-              speech.voice_id === "Chinese (Mandarin)_Gentleman"
-                ? speech.voice_id
-                : "custom"
-            }
-            onChange={(value) =>
-              setSpeech({
-                ...speech,
-                voice_id: value === "custom" ? "" : value,
-              })
-            }
-            options={[
-              { value: "Chinese (Mandarin)_Gentleman", label: "温润男声" },
-              { value: "custom", label: "自定义音色" },
-            ]}
-          />
-          {speech.voice_id !== "Chinese (Mandarin)_Gentleman" && (
-            <TextField
-              label="音色 ID"
-              value={speech.voice_id}
-              onChange={(event) =>
-                setSpeech({ ...speech, voice_id: event.target.value })
-              }
-              required
-              spellCheck={false}
-              description="温润男声：Chinese (Mandarin)_Gentleman"
-            />
-          )}
-          <details className="source-options">
-            <summary>服务与模型（高级）</summary>
-            <FieldGroup>
-              <TextField
-                label="服务地址"
-                value={speech.base_url}
-                onChange={(event) =>
-                  setSpeech({ ...speech, base_url: event.target.value })
-                }
-                required
-                type="url"
-                spellCheck={false}
-              />
-              <TextField
-                label="模型"
-                value={speech.model}
-                onChange={(event) =>
-                  setSpeech({ ...speech, model: event.target.value })
-                }
-                required
-                spellCheck={false}
-              />
-            </FieldGroup>
-          </details>
-          <div className="form-columns">
-            <NumberField
-              label="语速"
-              value={speech.speed}
-              onValueChange={(value) => setSpeech({ ...speech, speed: value })}
-              min={0.5}
-              max={2}
-              step={0.05}
-              precision={2}
-              required
-              description="0.5 至 2.0，1.0 为正常语速"
-            />
-            <NumberField
-              label="声调"
-              value={speech.pitch}
-              onValueChange={(value) => setSpeech({ ...speech, pitch: value })}
-              min={-12}
-              max={12}
-              step={1}
-              required
-              description="−12 至 12，负数更低沉"
-            />
-          </div>
-          <div className="form-columns">
-            <ChoiceField
-              label="输出设备"
-              value={output}
-              onChange={setOutput}
-              options={outputOptions}
-            />
-            <NumberField
-              label="播放音量"
-              value={speech.volume}
-              onValueChange={(value) => setSpeech({ ...speech, volume: value })}
-              min={0}
-              max={1}
-              step={0.1}
-              precision={1}
-              required
-              description="0 为静音，1 为完整音量；也可通过系统音量调整"
-            />
-          </div>
-          <Field>
-            <FieldLabel htmlFor="pronunciation-dictionary">发音词典</FieldLabel>
-            <Textarea
-              id="pronunciation-dictionary"
-              rows={3}
-              value={pronunciation}
-              onChange={(event) => setPronunciation(event.target.value)}
-              spellCheck={false}
-              placeholder="ORIS/Oris"
-            />
-            <FieldDescription>
-              每行一条「原词/读法」，例如
-              ORIS/Oris。保存后对所有播报生效，清空可关闭。
-            </FieldDescription>
-          </Field>
-          {deviceError && (
-            <p className="text-xs text-destructive">
-              设备列表未能读取：{deviceError}
-            </p>
-          )}
-        </FieldGroup>
-        <div className="form-footer">
-          <BusyButton type="submit" busy={pending.has("voice-save")}>
-            保存声音设置
-          </BusyButton>
-          <BusyButton
-            type="button"
-            variant="outline"
-            busy={pending.has("test-minimax")}
-            disabled={!snapshot.secret_status.minimax}
-            onClick={() => {
-              void perform(
-                "test-minimax",
-                () => api.test("minimax"),
-                (result) => String(result || "MiniMax 连接测试完成")
-              )
-            }}
-          >
-            测试已保存的配置
-          </BusyButton>
-        </div>
-      </form>
-      <p className="form-hint mt-3">
-        {snapshot.onboarding?.voice_tested
-          ? "当前声音配置已通过连接测试。"
-          : "保存后请测试连接，测试通过后即可完成声音配置。"}
-      </p>
-      <Separator className="form-separator" />
-      <h3 className="section-heading">听一段问候</h3>
-      <FieldGroup>
-        <Field>
-          <FieldLabel htmlFor="voice-sample">试听文本</FieldLabel>
-          <Textarea
-            id="voice-sample"
-            value={sample}
-            onChange={(event) => setSample(event.target.value)}
-            rows={3}
-            maxLength={2000}
-          />
-          <FieldDescription>
-            使用已保存的配置，进入同一播报队列；自动播放仍遵守在场和勿扰规则。
-          </FieldDescription>
-        </Field>
-      </FieldGroup>
-      <div className="form-footer">
-        <BusyButton
-          variant="outline"
-          disabled={
-            !sample.trim() ||
-            !snapshot.secret_status.minimax ||
-            Boolean(sampleActive)
-          }
-          busy={pending.has("sample")}
-          onClick={() => {
-            void perform(
-              "sample",
-              () => api.sample(sample.trim()),
-              "试听文本已加入播报队列"
-            )
-          }}
-        >
-          <Speaker data-icon="inline-start" />
-          {sampleActive ? "试听已在队列中" : "加入试听队列"}
-        </BusyButton>
-      </div>
-      <SampleStatus />
-    </>
   )
 }
 

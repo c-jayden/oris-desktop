@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+import { beforeAll, beforeEach, afterEach, expect, it, vi } from "vitest"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import "@testing-library/jest-dom/vitest"
+import { api, previewSnapshot, type Snapshot, type SettingsPatch } from "@/lib/api"
+import { VoiceSettings } from "./voice-settings"
+let snapshot: Snapshot
+const perform=vi.fn(async(_key:string,task:()=>Promise<unknown>)=>{try{await task();return true}catch{return false}})
+vi.mock("@/lib/workspace",()=>({useWorkspace:()=>({snapshot,perform,pending:new Set()})}))
+vi.mock("@/lib/api",async original=>{const actual=await original<typeof import("@/lib/api")>();return {...actual,api:{...actual.api,voices:vi.fn(),outputDevices:vi.fn(),settings:vi.fn(),secret:vi.fn(),test:vi.fn(),sample:vi.fn()}}})
+// Test save ordering independently of Radix portal timing; browser acceptance covers native dropdown interaction.
+vi.mock("./form-controls",async original=>{
+ const actual=await original<typeof import("./form-controls")>()
+ return {...actual,ChoiceField:({label,value,options,onChange,disabled}:{label:string;value:string;options:{value:string;label:string}[];onChange:(value:string)=>void;disabled?:boolean})=><label>{label}<select aria-label={label} value={value} disabled={disabled} onChange={event=>onChange(event.target.value)}>{options.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>}
+})
+beforeAll(()=>{Element.prototype.scrollIntoView=vi.fn()})
+beforeEach(()=>{
+ vi.clearAllMocks();vi.mocked(api.settings).mockReset();vi.mocked(api.secret).mockReset()
+ snapshot=structuredClone(previewSnapshot);snapshot.secret_status.minimax=true;snapshot.secret_origins={minimax:"env_file",summary:"missing"}
+ vi.mocked(api.voices).mockResolvedValue([{id:"clone-fixture",name:"我的声音",kind:"cloning",description:"测试音色"}])
+ vi.mocked(api.outputDevices).mockResolvedValue([{id:"usb",name:"USB 耳机",is_default:false}])
+ vi.mocked(api.secret).mockResolvedValue(undefined)
+ vi.mocked(api.settings).mockImplementation(async(patch:SettingsPatch)=>{snapshot.settings={...snapshot.settings,...patch,speech:{...snapshot.settings.speech,...patch.speech},summary:{...snapshot.settings.summary,...patch.summary},server:{...snapshot.settings.server,...patch.server},shortcuts:{...snapshot.settings.shortcuts,...patch.shortcuts}};return snapshot.settings})
+})
+afterEach(async()=>{cleanup();await new Promise(resolve=>setTimeout(resolve,0))})
+async function choose(label:string,option:string){await act(async()=>{});const control=screen.getByRole("combobox",{name:label});await waitFor(()=>expect(control).toBeEnabled());const item=await screen.findByRole("option",{name:option});fireEvent.change(control,{target:{value:(item as HTMLOptionElement).value}})}
+
+it("keeps common controls on the page and autosaves narrow selection patches",async()=>{
+ render(<VoiceSettings />)
+ expect(screen.queryByRole("button",{name:"保存声音设置"})).toBeNull();expect(screen.queryByLabelText("请求地址")).toBeNull();expect(screen.queryByLabelText("音色 ID")).toBeNull()
+ expect(api.settings).not.toHaveBeenCalled()
+ await choose("输出设备","USB 耳机");await waitFor(()=>expect(api.settings).toHaveBeenCalledWith({output_device:"usb"}))
+ await choose("音色","我的声音 · 克隆");await waitFor(()=>expect(api.settings).toHaveBeenCalledWith({speech:{voice_id:"clone-fixture"}}))
+ expect(snapshot.settings.speech.voice_id).toBe("clone-fixture");expect(api.test).not.toHaveBeenCalled()
+})
+it("serializes rapid choices and prevents tests from using an in-flight old value",async()=>{
+ let finish!:()=>void
+ vi.mocked(api.settings).mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve(snapshot.settings)}))
+ render(<VoiceSettings />);await choose("输出设备","USB 耳机")
+ await waitFor(()=>expect(api.settings).toHaveBeenCalledTimes(1))
+ await choose("输出设备","跟随系统默认设备")
+ expect(api.settings).toHaveBeenCalledTimes(1);expect(screen.getByRole("button",{name:"测试声音配置"})).toBeDisabled()
+ finish();await waitFor(()=>expect(api.settings).toHaveBeenCalledTimes(2))
+ expect(api.settings).toHaveBeenLastCalledWith({output_device:"default"})
+ await waitFor(()=>expect(screen.getByRole("button",{name:"测试声音配置"})).toBeEnabled())
+ expect(screen.getByRole("combobox",{name:"输出设备"})).toHaveTextContent("跟随系统默认设备")
+})
+it("commits keys on blur, retains failed drafts, and never treats blank input as deletion",async()=>{
+ vi.mocked(api.secret).mockRejectedValueOnce(new Error("保存失败"))
+ render(<VoiceSettings />);const input=screen.getByLabelText("API Key")
+ fireEvent.change(input,{target:{value:" fixture ' $key "}});expect(api.secret).not.toHaveBeenCalled()
+ expect(screen.getByRole("button",{name:"测试声音配置"})).toBeDisabled()
+ fireEvent.blur(input);expect(await screen.findByText(/密钥未保存/)).toBeVisible();expect(input).toHaveValue(" fixture ' $key ")
+ expect(api.secret).toHaveBeenCalledWith("minimax"," fixture ' $key ")
+ fireEvent.click(screen.getByRole("button",{name:"重试"}));await waitFor(()=>expect(input).toHaveValue(""))
+ fireEvent.blur(input);expect(api.secret).toHaveBeenCalledTimes(2);expect(api.test).not.toHaveBeenCalled()
+})
+it("cancels parameter drafts and validates dictionary pairs before an explicit save",async()=>{
+ render(<VoiceSettings />);fireEvent.click(screen.getByRole("button",{name:"声音参数"}))
+ fireEvent.change(await screen.findByLabelText("模型"),{target:{value:"unsaved-model"}})
+ fireEvent.click(screen.getByRole("button",{name:"取消"}));await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());expect(api.settings).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole("button",{name:"声音参数"}));expect(await screen.findByLabelText("模型")).toHaveValue(snapshot.settings.speech.model)
+ fireEvent.click(screen.getByRole("button",{name:"添加词语"}));fireEvent.click(screen.getByRole("button",{name:"保存声音参数"}))
+ expect(await screen.findByRole("alert")).toHaveTextContent("请填写词语和发音");expect(api.settings).not.toHaveBeenCalled()
+ fireEvent.change(screen.getByLabelText("词语 2"),{target:{value:"品牌"}});fireEvent.change(screen.getByLabelText("发音 2"),{target:{value:"pin2/pai2"}})
+ fireEvent.change(screen.getByLabelText("请求地址"),{target:{value:"https://proxy.example.test/v1/t2a_v2"}})
+ fireEvent.click(screen.getByRole("button",{name:"保存声音参数"}))
+ await waitFor(()=>expect(api.settings).toHaveBeenCalledTimes(1))
+ expect(api.settings).toHaveBeenCalledWith({speech:{base_url:"https://proxy.example.test/v1/t2a_v2",model:snapshot.settings.speech.model,speed:1.2,pitch:-1,volume:1,pronunciation_dict:{tone:["ORIS/Oris","品牌/pin2/pai2"]}}})
+ await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());expect(api.test).not.toHaveBeenCalled()
+})
+it("retains a failed parameter draft and discards it only through explicit cancellation",async()=>{
+ vi.mocked(api.settings).mockRejectedValueOnce(new Error("保存失败"))
+ render(<VoiceSettings />);fireEvent.click(screen.getByRole("button",{name:"声音参数"}))
+ fireEvent.change(await screen.findByLabelText("模型"),{target:{value:"pending-fixture"}})
+ fireEvent.click(screen.getByRole("button",{name:"保存声音参数"}))
+ expect(await screen.findByRole("alert")).toHaveTextContent("保存未完成")
+ expect(screen.getByLabelText("模型")).toHaveValue("pending-fixture")
+ expect(snapshot.settings.speech.model).not.toBe("pending-fixture")
+ fireEvent.click(screen.getByRole("button",{name:"取消"}));await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull())
+ expect(screen.getByRole("button",{name:"测试声音配置"})).toBeEnabled();expect(api.test).not.toHaveBeenCalled()
+})
+it("reloads account voices after abandoning an unconfirmed key change",async()=>{
+ vi.mocked(api.secret).mockRejectedValueOnce(new Error("无法确认保存结果"))
+ render(<VoiceSettings />);await waitFor(()=>expect(api.voices).toHaveBeenCalledTimes(1))
+ const input=screen.getByLabelText("API Key");fireEvent.change(input,{target:{value:"fixture-key"}});fireEvent.blur(input)
+ await screen.findByText(/密钥未保存/)
+ fireEvent.click(screen.getByRole("button",{name:"放弃未保存的更改"}))
+ await waitFor(()=>expect(api.voices).toHaveBeenCalledTimes(2));expect(input).toHaveValue("");expect(api.secret).toHaveBeenCalledTimes(1)
+})

@@ -113,7 +113,9 @@ it("keeps default voice identifiers out of the main form", async () => {
   )
   expect(await screen.findByLabelText("音色")).toHaveTextContent("温润男声")
   expect(screen.queryByLabelText("音色 ID")).not.toBeInTheDocument()
-  expect(screen.getByLabelText("服务地址")).not.toBeVisible()
+  expect(screen.queryByLabelText("请求地址")).toBeNull()
+  fireEvent.click(screen.getByRole("button",{name:"声音参数"}))
+  expect(await screen.findByLabelText("请求地址")).toBeVisible()
 })
 
 it("starts with general settings and saves an empty salutation", async () => {

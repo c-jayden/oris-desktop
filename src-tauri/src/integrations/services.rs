@@ -1,3 +1,6 @@
+#[path = "voices.rs"]
+mod voices;
+pub use voices::{available_voices, Voice};
 // Call MiniMax for audio and the configured AI service for message summaries.
 use crate::domain::model::{EventRecord, SpeechSettings, SummarySettings};
 use crate::storage::secrets::get_secret;

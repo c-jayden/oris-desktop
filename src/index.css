@@ -1534,3 +1534,30 @@ html { overflow: clip; }
 }
 
 .detail-record-actions { display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--border); padding-top: 16px; }
+
+.voice-picker { display: flex; flex-direction: column; gap: 6px; max-width: 480px; min-width: 0; }
+.voice-picker-status { display: flex; align-items: flex-start; gap: 8px; }
+.voice-picker-status > p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.voice-picker-status > button { flex-shrink: 0; }
+
+.voice-settings { max-width: 560px; }
+.voice-settings-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.voice-settings-heading .section-heading { margin: 0; }
+.voice-settings .voice-save-status:empty { display: none; }
+.voice-save-error { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.voice-audition { margin-top: 24px; }
+.voice-parameters-form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.voice-parameters-form > .info-sheet-body { flex: 1; }
+.voice-parameters-form > [data-slot="sheet-footer"] { flex-direction: row; justify-content: flex-end; flex-shrink: 0; }
+.pronunciation-editor { display: flex; flex-direction: column; gap: 12px; }
+.pronunciation-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; gap: 10px; align-items: end; }
+[data-slot="sheet-overlay"][data-state="open"] { animation: oris-overlay-in 180ms ease-out; }
+[data-slot="sheet-overlay"][data-state="closed"] { animation: oris-overlay-out 140ms ease-in; }
+[data-slot="sheet-content"][data-side="right"][data-state="open"] { animation: oris-sheet-in 220ms cubic-bezier(.16,1,.3,1); }
+[data-slot="sheet-content"][data-side="right"][data-state="closed"] { animation: oris-sheet-out 160ms ease-in; }
+@keyframes oris-sheet-in { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+@keyframes oris-sheet-out { from { transform: translateX(0); opacity: 1; } to { transform: translateX(100%); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="sheet-content"][data-state="open"], [data-slot="sheet-overlay"][data-state="open"] { animation: oris-overlay-in 1ms linear !important; }
+  [data-slot="sheet-content"][data-state="closed"], [data-slot="sheet-overlay"][data-state="closed"] { animation: oris-overlay-out 1ms linear !important; }
+}

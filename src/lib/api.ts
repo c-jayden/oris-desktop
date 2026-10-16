@@ -203,6 +203,8 @@ export interface Presence {
   identity_storage_error?: string | null
   identity_samples?: number
 }
+export interface Voice { id: string; name: string; description: string; kind: "system" | "cloning" | "generation" }
+
 export interface OutputDevice {
   id: string
   name: string
@@ -415,6 +417,7 @@ export const api = {
     command<AutomationRule>("save_automation", { rule }),
   deleteAutomation: (id: string) => command<void>("delete_automation", { id }),
   clearHistory: () => command<void>("clear_history"),
+  voices: () => command<Voice[]>("get_available_voices"),
   outputDevices: () =>
     desktopAvailable()
       ? command<OutputDevice[]>("get_output_devices")

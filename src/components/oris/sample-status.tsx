@@ -10,7 +10,7 @@ export function SampleStatus() {
   const job = snapshot.jobs.find((item) => item.id === id)
   if (!job)
     return snapshot.onboarding?.sample_completed ? (
-      <p className="form-hint mt-4">已完成过试听，清理记录不会重置首次引导。</p>
+      <p className="form-hint mt-4">已完成试听。</p>
     ) : null
   const busy = pending.has(`sample:${job.id}`)
   const play = () => {
@@ -31,9 +31,7 @@ export function SampleStatus() {
         {job.error ||
           (job.wait_reason
             ? reasonLabel(job.wait_reason)
-            : job.status === "completed"
-              ? "播放已结束，首次引导已记录完成。"
-              : "已加入队列，等待播放。")}
+            : ({completed:"试听已结束。",skipped:"试听已跳过。",cancelled:"试听已取消。",expired:"试听已过期。",playing:"正在播放试听。",synthesizing:"正在准备试听。",interrupted:"试听已中断。"} as Record<string,string>)[job.status] || "已加入队列，等待播放。")}
       </p>
       {!ended && (
         <div className="flex flex-wrap gap-2">

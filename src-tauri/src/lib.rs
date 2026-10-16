@@ -123,7 +123,8 @@ pub fn run() {
             commands::choose_script,
             commands::delete_automation,
             commands::clear_history,
-            commands::get_output_devices
+            commands::get_output_devices,
+            commands::get_available_voices
         ])
         .setup(move |app| {
             #[cfg(all(target_os = "macos", feature = "isolated-release"))]

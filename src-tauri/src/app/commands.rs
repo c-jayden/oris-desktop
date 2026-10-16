@@ -275,6 +275,19 @@ pub async fn get_output_devices() -> Result<Vec<speech::AudioDevice>, String> {
         .map_err(|e| e.to_string())?
 }
 
+// Only saved provider settings and backend-held credentials are used for discovery.
+#[tauri::command]
+pub async fn get_available_voices(core: App<'_>) -> Result<Vec<crate::integrations::services::Voice>, String> {
+    core.require_history_unlocked().await?;
+    let config = core.settings.read().await.speech.clone();
+    let voices = crate::integrations::services::available_voices(&config).await?;
+    core.require_history_unlocked().await?;
+    if core.settings.read().await.speech.base_url != config.base_url {
+        return Err("服务地址已更改，请刷新音色列表".into());
+    }
+    Ok(voices)
+}
+
 // Preview frames are requested only by the visible settings panel.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn get_camera_devices() -> Result<Value, String> {

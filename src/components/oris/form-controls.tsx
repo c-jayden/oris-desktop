@@ -167,7 +167,7 @@ export function ChoiceField({
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <Select value={value} onValueChange={onChange} disabled={disabled}>
         <SelectTrigger id={id} className="w-full">
-          <SelectValue />
+          <SelectValue>{options.find(option => option.value === value)?.label}</SelectValue>
         </SelectTrigger>
         <SelectContent position={wrapOptions ? "popper" : undefined} className={cn(wrapOptions && "wrapped-choice-options")}>
           <SelectGroup>
@@ -192,7 +192,7 @@ export function Preference({
   disabled,
 }: {
   label: string
-  description: string
+  description?: string
   checked: boolean
   onChange: (value: boolean) => void
   disabled?: boolean
@@ -202,7 +202,7 @@ export function Preference({
     <div className="preference-row">
       <div className="preference-copy">
         <label htmlFor={id}>{label}</label>
-        <p>{description}</p>
+        {description && <p>{description}</p>}
       </div>
       <Switch
         id={id}

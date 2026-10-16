@@ -55,3 +55,9 @@ describe("desktop boundary", () => {
     })
   })
 })
+
+it("queries available voices without passing credentials or draft URLs from the UI",async()=>{
+ tauri.isTauri.mockReturnValue(true);tauri.invoke.mockResolvedValue([])
+ expect(await api.voices()).toEqual([])
+ expect(tauri.invoke).toHaveBeenCalledWith("get_available_voices",undefined)
+})

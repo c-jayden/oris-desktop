@@ -224,8 +224,9 @@ async fn summary_tick(core: &Arc<Core>) -> Result<(), String> {
             _ => continue,
         };
         if job.kind != "briefing" && !source.summary_enabled {
-            core.db.edit_job(&job.id, |j| {
-                if j.status == "pending_summary" { j.text = j.original_text.clone(); j.summary_mode = Some("original".into()); j.status = "queued".into(); }
+            let text = crate::domain::spoken::original_events(&core.db.job_events(&job).await?);
+            core.db.edit_job(&job.id, move |j| {
+                if j.status == "pending_summary" { j.text = text; j.summary_mode = Some("original".into()); j.status = "queued".into(); }
                 Ok(())
             }).await?;
             continue;
@@ -505,7 +506,7 @@ async fn notification_loop(core: Arc<Core>) {
                             let input = Incoming {
                                 title: item.title,
                                 body,
-                                conversation_id: item.source.clone(),
+                                conversation_id: String::new(),
                                 event_id: Some(item.id),
                                 ..Default::default()
                             };

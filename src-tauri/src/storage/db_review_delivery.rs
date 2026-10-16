@@ -33,7 +33,7 @@ pub(super) fn summary(run:&ReviewRun,items:&[(u32,MailMessage,Analysis)],failed:
     if actions>0 { spoken.push_str("以下请求来自历史邮件，不代表现在仍待处理。"); }
     for (_,mail,analysis) in useful.into_iter().filter(|(_,_,a)|a.category!="low").take(5) {
         spoken.push('\n');
-        spoken.push_str(&crate::domain::spoken::review_line(&excerpt(&mail.from,80),&excerpt(&mail.subject,100),&analysis.summary,analysis.basis=="headers",analysis.deadline.as_deref()));
+        spoken.push_str(&crate::domain::spoken::historical_review_line(&excerpt(&mail.from,80),&excerpt(&mail.subject,100),&analysis.summary,analysis.basis=="headers",analysis.deadline.as_deref(),&mail.date));
     }
     if details.len()>5{spoken.push_str("\n其余事项请查看本次回顾结果。");}
     if items.len()>20{spoken.push_str("\n完整邮件分类保留在回顾详情中。");}

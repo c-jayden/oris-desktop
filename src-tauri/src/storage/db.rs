@@ -456,7 +456,11 @@ impl Database {
             if filtered { j.status="skipped".into(); j.text=j.original_text.clone(); j.wait_reason=Some("已按来源关键词规则过滤，原文保留".into()); }
             else if let Some(notice)=&input.mail_notice {j.status="queued".into();j.text=notice.clone();j.summary_mode=Some("notice".into());}
             else if source.summary_enabled && kind == "event" { j.summary_mode=None; j.status="pending_summary".into(); j.text.clear(); }
-            else { j.status="queued".into(); j.text=j.original_text.clone(); j.summary_mode=if kind=="event" {Some("original".into())} else {None}; }
+            else { j.status="queued".into(); j.text=if kind=="event" {
+                let mut events=Vec::new();
+                for id in &j.event_ids { let raw:String=tx.query_row("SELECT data FROM events WHERE id=?1",[id],|r|r.get(0)).map_err(error)?; events.push(decode::<EventRecord>(raw)?); }
+                events.push(ev.clone()); crate::domain::spoken::original_events(&events)
+            } else {j.original_text.clone()}; j.summary_mode=if kind=="event" {Some("original".into())} else {None}; }
             j.event_ids.push(ev.id.clone()); j.updated_at=now;
             tx.execute("INSERT INTO events(id,source_id,created_at,data) VALUES(?1,?2,?3,?4)",params![ev.id,source.id,now,encode(&ev)?]).map_err(error)?;
             write_job(&tx,&j)?;

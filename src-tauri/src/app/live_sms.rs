@@ -131,7 +131,7 @@ async fn tick(core:&Arc<Core>,source:&Source)->Result<(),String>{
         let analysis=match prepare(&db,&source,&message,||async{sms_policy::parse(&response,&message)}).await.unwrap(){Prepared::Classified(a)=>a,_=>panic!("expected useful notice")};
         let text=match sms_policy::decide(&message,&analysis,now_ms()){Decision::Notice(text)=>text,_=>panic!("delayed useful notice must survive")};
         let (job,_)=db.ingest(source.clone(),Incoming{title:"Google · 服务短信".into(),body:message.body.clone(),mail_notice:Some(text),event_id:Some("service-notice".into()),..Default::default()},"event".into(),None,0).await.unwrap();
-        assert_eq!(job.status,"queued");assert_eq!(job.text,"账户已激活。");assert_eq!(job.original_text,"【服务通知】账户已激活。请在客户端查看。");assert_eq!(job.summary_mode.as_deref(),Some("notice"));
+        assert_eq!(job.status,"queued");assert_eq!(job.text,"你收到一条署名【服务通知】的短信，里面说：账户已激活。");assert_eq!(job.original_text,"【服务通知】账户已激活。请在客户端查看。");assert_eq!(job.summary_mode.as_deref(),Some("notice"));
         let settings=Settings::default();let mut rt=Runtime::default();rt.presence.locked=false;rt.muted=true;
         assert!(super::super::core::gate(&settings,&rt,&job,false).is_some());assert!(code_allowed(&settings,&rt));
         rt.muted=false;rt.presence.microphone_busy=true;assert!(super::super::core::gate(&settings,&rt,&job,false).is_some());assert!(code_allowed(&settings,&rt));

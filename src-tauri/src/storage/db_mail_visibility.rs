@@ -92,14 +92,14 @@ pub(super) fn project(c:&Connection,mut job:Job)->Result<Option<Job>,String>{
         if !keep_event(c,event)? {continue;}
         let mixed=analysis.is_none()&&retained_kind(c,event)?.as_deref()==Some("mixed");unknown_filtered|=mixed;
         visible.push(event.id.clone());
-        lines.push(if mixed {"部分历史邮件已按类型隐藏，请查看原文核对其余事项。".into()} else if let Some((analysis,mail))=analysis {crate::domain::spoken::review_line(&mail.from,&mail.subject,&analysis.summary,analysis.basis=="headers",analysis.deadline.as_deref())}else{format!("{}\n{}",event.title,event.body)});
+        lines.push(if mixed {"部分历史邮件已按类型隐藏，请查看原文核对其余事项。".into()} else if let Some((analysis,mail))=analysis {crate::domain::spoken::historical_review_line(&mail.from,&mail.subject,&analysis.summary,analysis.basis=="headers",analysis.deadline.as_deref(),&mail.date)}else{crate::domain::spoken::original_event(&event)});
     }
     if visible.is_empty(){return Ok(None);}
     if visible.len()!=events.len() || unknown_filtered {
         if !matches!(job.kind.as_str(),"briefing"|"mail_review") {job.title="邮件更新 · 已过滤".into();}
         let known:std::collections::HashSet<_>=job.summary_event_ids.iter().collect();
         let current:std::collections::HashSet<_>=visible.iter().collect();
-        if unknown_filtered || job.summary_mode.as_deref()!=Some("ai") || known!=current {job.text=lines.join("\n\n");job.summary_mode=Some("filtered".into());}
+        if unknown_filtered || job.summary_mode.as_deref()!=Some("ai") || known!=current {job.text=crate::domain::spoken::bounded(lines.join("\n\n"));job.summary_mode=Some("filtered".into());}
     }
     Ok(Some(job))
 }

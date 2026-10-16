@@ -56,12 +56,12 @@ pub(super) fn stage(c:&Connection,source:&Source,event:EventRecord,key:Option<St
 fn contents(c:&Connection,id:&str,now:i64)->Result<(Vec<EventRecord>,String,String),String>{
     let mut q=c.prepare("SELECT e.data,m.repetitions FROM external_batch_members m JOIN events e ON e.id=m.event_id WHERE m.batch_id=?1 AND (m.expires_at IS NULL OR m.expires_at>?2) ORDER BY e.created_at,e.id").map_err(error)?;
     let rows=q.query_map(params![id,now],|r|Ok((r.get::<_,String>(0)?,r.get::<_,usize>(1)?))).map_err(error)?.collect::<Result<Vec<_>,_>>().map_err(error)?;
-    let mut events=Vec::new();let mut lines=Vec::new();let single=rows.len()==1;let mut fallback=None;
+    let mut events=Vec::new();let mut lines=Vec::new();let mut speech=Vec::new();
     for (raw,count) in rows{let mut event:EventRecord=decode(raw)?;if event.source_kind.is_empty(){event.source_kind=c.query_row("SELECT json_extract(source_json,'$.kind') FROM external_batches WHERE id=?1",[id],|r|r.get(0)).map_err(error)?;}let suffix=if count>1{format!("\n（相同消息共收到{count}次）")}else{String::new()};
-        if single{fallback=Some(if event.body.chars().count()>9900{event.body.clone()}else{format!("{}{suffix}",event.body)});}
+        speech.push(crate::domain::spoken::original_event(&event));
         lines.push(format!("{}\n{}{suffix}",event.title,event.body));event.body.push_str(&suffix);events.push(event);
     }
-    let original=lines.join("\n\n");let fallback=fallback.unwrap_or_else(||original.clone());Ok((events,original,fallback))
+    let original=lines.join("\n\n");let fallback=crate::domain::spoken::bounded(speech.join("\n\n"));Ok((events,original,fallback))
 }
 impl Database {
     pub async fn recover_external_batches(&self)->Result<(),String>{self.call(|c|c.execute("UPDATE external_batches SET state='recovering',claim=NULL,due_at=?1 WHERE state='processing'",[now_ms()]).map(|_|()).map_err(error)).await}
@@ -131,7 +131,7 @@ mod tests {
         let dir=tempfile::tempdir().unwrap();let db=Database::open(&dir.path().join("db")).unwrap();let s=source("batch",true,false);db.save_source(&s,None).await.unwrap();
         let (first,_)=add(&db,&s,"a","one").await;let (duplicate,fresh)=add(&db,&s,"a","one").await;assert_eq!(first.id,duplicate.id);assert!(!fresh);let (repeat,_)=add(&db,&s,"b","one").await;assert_eq!(repeat.id,first.id);let (different,_)=add(&db,&s,"c","two").await;assert_eq!(different.id,first.id);assert_eq!(first.status,"buffered");assert!(db.jobs().await.unwrap().is_empty());assert_eq!(db.unspoken_count().await.unwrap(),0);
         assert!(db.claim_external_batch(now_ms()).await.unwrap().is_none());let batch=db.claim_external_batch(now_ms()+6000).await.unwrap().unwrap();assert_eq!(batch.events.len(),2);assert!(batch.events.iter().any(|e|e.body.contains("共收到2次")));
-        let job=db.finish_external_batch(batch.clone(),None).await.unwrap().unwrap();assert!(job.text.contains("one"));assert!(job.text.contains("two"));assert!(job.text.contains("共收到2次"));assert_eq!(db.jobs().await.unwrap().len(),1);assert_eq!(job.event_ids.len(),2);assert_eq!(job.summary_mode.as_deref(),Some("original"));assert!(db.finish_external_batch(batch,None).await.unwrap().is_none());
+        let job=db.finish_external_batch(batch.clone(),None).await.unwrap().unwrap();assert!(job.text.contains("one"));assert!(job.text.contains("two"));assert!(!job.text.contains("共收到2次"));assert!(job.original_text.contains("共收到2次"));assert!(job.text.contains("收到一条消息"));assert_eq!(db.jobs().await.unwrap().len(),1);assert_eq!(job.event_ids.len(),2);assert_eq!(job.summary_mode.as_deref(),Some("original"));assert!(db.finish_external_batch(batch,None).await.unwrap().is_none());
         let (retried,new)=add(&db,&s,"a","one").await;assert!(!new);assert_eq!(retried.id,job.id);
         assert!(db.ingest(s,Incoming{title:"Fixture".into(),body:"different".into(),..Default::default()},"event".into(),Some("a".into()),0).await.unwrap_err().contains("IDEMPOTENCY_CONFLICT"));
     }

@@ -1507,10 +1507,25 @@ html { overflow: clip; }
 .tabs-line-indicator { position: absolute; bottom: -1px; left: 0; height: 2px; background: var(--primary); pointer-events: none; transition: transform 200ms cubic-bezier(.16,1,.3,1), width 200ms cubic-bezier(.16,1,.3,1); }
 
 
+/* Settings use one spacing scale; descriptions inside stacks do not add a second gap. */
+.settings-content { padding: 24px 28px 28px; }
+.settings-content .section-heading { margin-bottom: 6px; }
+.settings-content .section-description { margin-bottom: 16px; line-height: 1.65; }
+.settings-content .form-separator { margin: 20px 0; }
+.settings-content [data-slot="field-group"] { gap: 16px; }
+.settings-content .form-section { gap: 16px; }
+.settings-content .form-footer { margin-top: 16px; }
+.settings-content .preference-row { padding: 12px 0; }
+.settings-content > section.flex { gap: 12px; }
+.settings-content .settings-section-intro { display: flex; flex-direction: column; gap: 6px; }
+.settings-content .settings-section-intro > .section-heading,
+.settings-content .settings-section-intro > .section-description { margin-bottom: 0; }
+@media (max-width: 700px) { .settings-content { padding: 20px 18px 24px; } }
 [data-slot="dialog-body"] [data-slot="dialog-footer"] { margin-inline: 0; margin-bottom: 0; border-radius: 0; padding-inline: 0; background: transparent; }
 .mail-source-dialog [data-slot="dialog-body"] { overflow: visible; }
 
 [data-slot="tabs-list"][aria-orientation="vertical"] .tabs-line-indicator { display: none; }
+.settings-content .connection-settings-target { padding-block: 0; }
 @media (prefers-reduced-motion: reduce) {
   [data-slot="dialog-content"][data-state="open"] { animation: oris-overlay-in 1ms linear !important; }
   [data-slot="dialog-content"][data-state="closed"] { animation: oris-overlay-out 1ms linear !important; }

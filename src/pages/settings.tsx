@@ -538,7 +538,7 @@ function PresenceSettings() {
         ...(cameraAvailable || cameraEnabled ? [{ value: "camera", label: "摄像头辅助 · 自动播报" }] : []),
         { value: "manual", label: "手动播报" },
       ]} description="键鼠模式检测到活动即可播报；摄像头辅助在空闲到期时确认你是否仍在场。" />
-      <form className="mt-6" onSubmit={(event) => {
+      <form className="mt-4" onSubmit={(event) => {
         event.preventDefault()
         void saveSettings({ idle_seconds: idle }, "离开判断时间已保存")
       }}>
@@ -550,7 +550,7 @@ function PresenceSettings() {
       {cameraAvailable && (cameraEnabled || presence.enrolled || presence.identity_storage_error) && <>
       <Separator className="form-separator" />
       <h3 className="section-heading">摄像头辅助与本人身份</h3>
-      <p className="form-hint mb-5">
+      <p className="form-hint mb-4">
         支持弱光增强与多角度样本；每次采集最多 8 帧，至少 3
         帧通过检查。上次核验耗时：
         {typeof presence.last_verification_ms === "number"
@@ -568,7 +568,7 @@ function PresenceSettings() {
         }
         onDeviceChange={(id) => saveSettings({ camera_device_id: id })}
       />
-      <div className="mb-5 flex flex-wrap items-center gap-2">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
         <Badge variant="secondary">
           {presenceLabels[presence.state] || presence.state}
         </Badge>
@@ -728,7 +728,7 @@ function QuietSettings() {
         disabled={pending.has("settings")}
       />
       <form
-        className="mt-6"
+        className="mt-4"
         onSubmit={(event) => {
           event.preventDefault()
           void saveSettings(
@@ -794,7 +794,7 @@ function GeneralSettings() {
         ORIS 在系统托盘或菜单栏运行。关闭主窗口后，接收和播报仍然继续。
       </p>
       <form
-        className="mb-6"
+        className="mb-4"
         onSubmit={(event) => {
           event.preventDefault()
           void saveSettings({ salutation: salutation.trim() }, "称呼已保存")
@@ -852,7 +852,7 @@ function GeneralSettings() {
         disabled={pending.has("settings")}
       />
       <form
-        className="mt-6"
+        className="mt-4"
         onSubmit={(event) => {
           event.preventDefault()
           void saveSettings(

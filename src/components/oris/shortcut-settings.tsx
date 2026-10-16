@@ -48,8 +48,10 @@ export function ShortcutSettings() {
     finally {saving.current=false}
   }
   return <section className="flex flex-col gap-4">
+    <div className="settings-section-intro">
     <h3 className="section-heading">全局快捷键</h3>
     <p className="section-description">点击快捷键框录入，包含 {modifierHint}。录入或清除后立即保存；Esc 取消，冲突时保留原值。</p>
+    </div>
     {fields.map(({key,label})=><div key={key} className="shortcut-setting-row">
       <strong className="text-sm">{label}</strong>
       <div className="shortcut-box" data-recording={recording===key} aria-busy={busy}>

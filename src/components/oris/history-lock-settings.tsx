@@ -37,8 +37,10 @@ export function HistoryLockSettings() {
   const [session,setSession]=useState(0)
   const changeOpen=(value:boolean)=>{openRef.current=value;if(value){setSession(n=>n+1);setMounted(true)}setOpen(value)}
   return <section className="flex flex-col gap-4">
+    <div className="settings-section-intro">
     <h3 className="section-heading">客户端密码</h3>
     <p className="section-description">{snapshot.history_lock.enabled?"已启用客户端锁。":"尚未设置客户端密码。"} 密码保护消息、历史和设置的查看；不影响后台接收与播报。</p>
+    </div>
     <Dialog open={open} onOpenChange={value=>{if(!busy)changeOpen(value)}}>
       <DialogTrigger asChild><Button variant="outline" className="self-start">{snapshot.history_lock.enabled?"修改密码":"设置密码"}</Button></DialogTrigger>
       {mounted && <PasswordEditor key={session} enabled={snapshot.history_lock.enabled} onSaved={()=>changeOpen(false)} onBusy={setBusy} onClosed={event=>{if(openRef.current)event.preventDefault();else setMounted(false)}} />}

@@ -401,7 +401,7 @@ function DesktopWorkspace() {
             <Button
               variant="ghost"
               size="sm"
-              className="justify-start px-0"
+              className="justify-start"
               onClick={() => navigate("settings", "presence")}
               disabled={locked}
             >

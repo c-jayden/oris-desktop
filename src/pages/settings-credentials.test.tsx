@@ -53,3 +53,13 @@ it("keeps summary settings concise without removing credentials or testing unsav
  expect(api.settings).not.toHaveBeenCalled();expect(api.secret).not.toHaveBeenCalled();expect(api.removeSecret).not.toHaveBeenCalled()
  expect(successMessages).toContain("配置测试成功")
 })
+
+it.each(["env_file", "keychain", "windows_dpapi"])("keeps saved voice credentials editable without a removal entry for %s", origin => {
+ snapshot={...previewSnapshot,secret_status:{minimax:true,summary:false},secret_origins:{minimax:origin,summary:"missing"}}
+ render(<SettingsPage initialSection="voice" />)
+ expect(screen.queryByRole("button",{name:"移除保存的密钥"})).toBeNull()
+ expect(screen.getByLabelText("API Key")).toBeEnabled()
+ expect(screen.getByRole("button",{name:"保存声音设置"})).toBeVisible()
+ expect(api.removeSecret).not.toHaveBeenCalled()
+ expect(api.secret).not.toHaveBeenCalled()
+})

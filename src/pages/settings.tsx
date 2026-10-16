@@ -58,7 +58,7 @@ function SecretField({
   value: string
   onChange: (value: string) => void
 }) {
-  const { snapshot, confirm, perform, pending } = useWorkspace()
+  const { snapshot, perform, pending } = useWorkspace()
   const configured = snapshot.secret_status[name]
   const origin = snapshot.secret_origins?.[name]
   return (
@@ -111,25 +111,7 @@ function SecretField({
           </BusyButton>
         </div>
       )}
-      {!compact && (origin === "keychain" || origin === "windows_dpapi" || origin === "env_file") && (
-        <Button
-          type="button"
-          className="self-start"
-          variant="destructive"
-          size="sm"
-          onClick={() =>
-            confirm({
-              title: "移除保存的密钥？",
-              description: snapshot.configuration ? "将清空应用管理的密钥；旧钥匙串条目保留，不会自动恢复。" : "将移除应用保存的密钥。",
-              label: "移除密钥",
-              destructive: true,
-              onConfirm: () => api.removeSecret(name),
-            })
-          }
-        >
-          移除保存的密钥
-        </Button>
-      )}
+
     </div>
   )
 }

@@ -1588,3 +1588,5 @@ html { overflow: clip; }
 
 .voice-description-tooltip { pointer-events: none; max-width: min(320px, calc(100vw - 24px)); max-height: var(--radix-tooltip-content-available-height); overflow-y: auto; overflow-wrap: anywhere; }
 .voice-description-tooltip > div { display: flex; flex-direction: column; gap: 6px; }
+
+.voice-picker [data-slot="select-trigger"] { text-align: left; }

@@ -304,10 +304,6 @@ function Detail({ job, history = false }: { job: Job; history?: boolean }) {
           </Button>
         )}
       </div>
-      {history && <div className="detail-actions">
-        <BusyButton variant="outline" busy={isBusy("archive") || isBusy("restore")} disabled={jobBusy} onClick={() => doAction(job.archived ? "restore" : "archive")}><Archive />{job.archived ? "恢复记录" : "归档记录"}</BusyButton>
-        <Button variant="destructive" disabled={jobBusy} onClick={() => setConfirmDelete(true)}><Trash2 />删除记录</Button>
-      </div>}
       <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <DialogContent><DialogHeader><DialogTitle>删除这条播报记录？</DialogTitle><DialogDescription>仅从列表移除“{jobTitle(job.title)}”及其合并消息，无法在界面恢复。其他记录不受影响，这些消息也不会重新触发播报。</DialogDescription></DialogHeader>
           <DialogFooter><Button variant="outline" onClick={() => setConfirmDelete(false)}>保留记录</Button><Button variant="destructive" onClick={() => { setConfirmDelete(false); doAction("delete") }}>删除这条记录</Button></DialogFooter>
@@ -335,6 +331,10 @@ function Detail({ job, history = false }: { job: Job; history?: boolean }) {
           )}
         </div>
       )}
+      {history && <div className="detail-record-actions" aria-label="记录管理">
+        <BusyButton variant="outline" busy={isBusy("archive") || isBusy("restore")} disabled={jobBusy} onClick={() => doAction(job.archived ? "restore" : "archive")}><Archive />{job.archived ? "恢复" : "归档"}</BusyButton>
+        <Button variant="ghost" className="text-destructive" disabled={jobBusy} onClick={() => setConfirmDelete(true)}><Trash2 />删除</Button>
+      </div>}
       <p className="detail-footnote">
         播报完成只代表声音播放完毕。确认事情处理完后，请单独标记“已处理”。
         {job.expires_at && (

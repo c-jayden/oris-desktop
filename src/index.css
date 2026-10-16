@@ -1518,3 +1518,5 @@ html { overflow: clip; }
   [data-slot="dialog-overlay"][data-state="open"] { animation: oris-overlay-in 1ms linear !important; }
   [data-slot="dialog-overlay"][data-state="closed"] { animation: oris-overlay-out 1ms linear !important; }
 }
+
+.detail-record-actions { display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--border); padding-top: 16px; }

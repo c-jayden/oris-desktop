@@ -7,7 +7,7 @@ import { VoiceParameters } from "./voice-parameters"
 import { SampleStatus } from "./sample-status"
 import { BusyButton, ChoiceField, TextField } from "./form-controls"
 import { Button } from "@/components/ui/button"
-import { Sheet, SheetTrigger } from "@/components/ui/sheet"
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFooter } from "@/components/ui/sheet"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Textarea } from "@/components/ui/textarea"
 import { SlidersHorizontal } from "lucide-react"
@@ -32,6 +32,8 @@ export function VoiceSettings() {
   const versions = useRef<Record<SaveKind, number>>({voice:0,output:0,key:0,parameters:0})
   const alive = useRef(true)
   const [open, setOpen] = useState(false)
+  const [panel, setPanel] = useState<"parameters" | "audition">("parameters")
+  const sheetOrigin = useRef<HTMLButtonElement | null>(null)
   const openRef = useRef(false)
   const [editorMounted, setEditorMounted] = useState(false)
   const [editorSession, setEditorSession] = useState(0)
@@ -82,19 +84,22 @@ export function VoiceSettings() {
     else { const next = { ...errorsRef.current }; delete next.parameters; updateErrors(next) }
     setOpen(value)
   }
-  const blocked = saving > 0 || !!secret.trim() || Object.keys(errors).length > 0 || open
+  const blocked = saving > 0 || !!secret.trim() || Object.keys(errors).length > 0 || (open && panel === "parameters")
   const outputOptions = [{value:"default",label:"跟随系统默认设备"}, ...devices.filter(d => d.id !== "default").map(d => ({value:d.id,label:d.name}))]
   if (!outputOptions.some(option => option.value === output)) outputOptions.push({value:output,label:"已选设备（暂未检测到）"})
   const saveParameters = (patch: SettingsPatch) => enqueue("parameters", () => api.settings(patch), () => setVoiceRevision(n => n + 1))
   const sampleJob = snapshot.jobs.find(job => job.id === snapshot.onboarding?.sample_job_id)
   const sampleActive = sampleJob && !["completed","failed","cancelled","skipped","expired","interrupted"].includes(sampleJob.status)
-  return <section className="voice-settings">
-    <div className="voice-settings-heading"><h2 className="section-heading">让 ORIS 用熟悉的声音说话</h2>
-      <Sheet open={open} onOpenChange={changeOpen}>
-        <SheetTrigger asChild><Button size="sm" variant="outline" disabled={saving > 0 || pending.has("test-minimax")}><SlidersHorizontal data-icon="inline-start" />声音参数</Button></SheetTrigger>
-        {editorMounted && <VoiceParameters key={editorSession} speech={snapshot.settings.speech} saving={saving > 0} save={saveParameters} close={() => changeOpen(false)} closed={event => { if (openRef.current) event.preventDefault(); else setEditorMounted(false) }} />}
-      </Sheet>
+  const closed = (event: Event) => {
+    event.preventDefault()
+    if (openRef.current) return
+    setEditorMounted(false); sheetOrigin.current?.focus()
+  }
+  return <Sheet open={open} onOpenChange={changeOpen}><section className="voice-settings">
+    <div className="voice-settings-heading"><div className="voice-settings-intro"><h2 className="section-heading">让 ORIS 用熟悉的声音说话</h2><p className="form-hint">语音合成由 MiniMax 提供。</p></div>
+      <Button size="sm" variant="outline" aria-haspopup="dialog" aria-expanded={open && panel === "parameters"} disabled={saving > 0 || pending.has("test-minimax")} onClick={event => { sheetOrigin.current = event.currentTarget; setPanel("parameters"); changeOpen(true) }}><SlidersHorizontal data-icon="inline-start" />声音参数</Button>
     </div>
+    {editorMounted && panel === "parameters" && <VoiceParameters key={editorSession} speech={snapshot.settings.speech} saving={saving > 0} save={saveParameters} close={() => changeOpen(false)} closed={closed} />}
     <FieldGroup>
       <ChoiceField label="输出设备" disabled={pending.has("test-minimax")} value={output} options={outputOptions} onChange={value => { setOutput(value); void enqueue("output", () => api.settings({output_device:value})) }} />
       {deviceError && <p className="form-hint text-destructive" role="alert">设备列表未能读取：{deviceError}</p>}
@@ -108,15 +113,19 @@ export function VoiceSettings() {
       {Object.keys(errors).some(kind => kind !== "parameters") && <Button size="sm" variant="ghost" disabled={saving > 0} onClick={() => { setVoice(snapshot.settings.speech.voice_id); setOutput(snapshot.settings.output_device); secretDraft.current = ""; setSecret(""); updateErrors({}); setVoiceRevision(n => n + 1) }}>放弃未保存的更改</Button>}
     </div>
     <div className="form-footer">
-      <BusyButton variant="outline" busy={pending.has("test-minimax")} disabled={blocked || !snapshot.secret_status.minimax} onClick={() => { if (savingCount.current || secretDraft.current.trim() || Object.keys(errorsRef.current).length) return; void perform("test-minimax", () => api.test("minimax"), "声音配置测试通过") }}>测试声音配置</BusyButton>
+      <BusyButton variant="outline" busy={pending.has("test-minimax")} disabled={blocked || open || !snapshot.secret_status.minimax} onClick={() => { if (savingCount.current || secretDraft.current.trim() || Object.keys(errorsRef.current).length) return; void perform("test-minimax", () => api.test("minimax"), "声音配置测试通过") }}>测试声音配置</BusyButton>
       {blocked && !open && <p className="form-hint">请先完成保存，再测试。</p>}
     </div>
     <p className="form-hint mt-2">配置测试会调用语音服务，可能产生费用；不会播放声音。</p>
-    <details className="source-options voice-audition"><summary>试听一句话</summary>
-      <Field><FieldLabel htmlFor="voice-sample">试听文本</FieldLabel><Textarea id="voice-sample" value={sample} onChange={event => setSample(event.target.value)} rows={3} maxLength={2000} /></Field>
-      <div className="form-footer"><BusyButton variant="outline" disabled={blocked || !sample.trim() || !snapshot.secret_status.minimax || Boolean(sampleActive)} busy={pending.has("sample")} onClick={() => { if (savingCount.current || secretDraft.current.trim() || Object.keys(errorsRef.current).length) return; void perform("sample", () => api.sample(sample.trim()), "试听已加入队列") }}>{sampleActive ? "试听已在队列中" : "加入试听队列"}</BusyButton></div>
-      <p className="form-hint mt-2">试听仍遵守在场和勿扰规则。</p>
-    </details>
-    <SampleStatus />
-  </section>
+    <div className="voice-audition"><Button variant="ghost" aria-haspopup="dialog" aria-expanded={open && panel === "audition"} disabled={saving > 0 || pending.has("test-minimax")} onClick={event => { sheetOrigin.current = event.currentTarget; setPanel("audition"); changeOpen(true) }}>试听一句话</Button></div>
+    {editorMounted && panel === "audition" && <SheetContent className="info-sheet voice-audition-sheet" onCloseAutoFocus={closed}>
+      <SheetHeader><SheetTitle>试听一句话</SheetTitle><SheetDescription>使用已保存的设置试听，仍遵守在场和勿扰规则。</SheetDescription></SheetHeader>
+      <div className="info-sheet-body">
+        <Field><FieldLabel htmlFor="voice-sample">试听文本</FieldLabel><Textarea id="voice-sample" value={sample} onChange={event => setSample(event.target.value)} rows={5} maxLength={2000} /></Field>
+        {blocked && <p className="form-hint">请先完成保存，再试听。</p>}
+        <SampleStatus />
+      </div>
+      <SheetFooter className="voice-audition-actions"><Button variant="outline" onClick={() => changeOpen(false)}>关闭试听</Button><BusyButton variant="outline" disabled={blocked || !sample.trim() || !snapshot.secret_status.minimax || Boolean(sampleActive)} busy={pending.has("sample")} onClick={() => { if (savingCount.current || secretDraft.current.trim() || Object.keys(errorsRef.current).length) return; void perform("sample", () => api.sample(sample.trim()), "试听已加入队列") }}>{sampleActive ? "试听已在队列中" : "加入试听队列"}</BusyButton></SheetFooter>
+    </SheetContent>}
+  </section></Sheet>
 }

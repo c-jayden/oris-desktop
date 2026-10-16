@@ -405,19 +405,17 @@
   width: 100%;
   padding: 20px 23px;
   border: 0;
-  border-bottom: 1px solid var(--border);
   background: transparent;
   text-align: left;
   display: flex;
   flex-direction: column;
   gap: 9px;
 }
-.message-row:hover {
-  background: var(--muted);
-}
-.message-row[aria-pressed="true"] {
-  background: var(--accent);
-}
+.message-row-wrapper:hover { background: var(--muted); }
+.message-row-wrapper[data-current="true"] { background: color-mix(in oklch, var(--accent), transparent 55%); }
+.message-row-wrapper[data-selected="true"] { background: var(--accent); }
+.message-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -3px; }
+.message-row-current { font-size: 11px; color: var(--primary); }
 .message-row-meta {
   display: flex;
   align-items: center;
@@ -1449,9 +1447,13 @@ html { overflow: clip; }
 .history-view .message-row-title, .history-view .detail-content, .history-view .detail-original { overflow-wrap: anywhere; }
 
 .batch-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 24px; border-bottom: 1px solid var(--border); }
-.message-row-wrapper { display: flex; align-items: stretch; min-width: 0; }
+.message-row-wrapper { display: flex; align-items: stretch; min-width: 0; border-bottom: 1px solid var(--border); }
 .message-row-wrapper > .message-row { flex: 1; min-width: 0; }
-.message-row-select { display: flex; align-items: flex-start; padding: 24px 0 0 12px; border-bottom: 1px solid var(--border); }
+.message-row-select { display: flex; flex: 0 0 44px; align-items: center; justify-content: center; padding-right: 8px; cursor: pointer; }
+.message-row-select [role="checkbox"] { width: 20px; height: 20px; }
+.message-row-meta { flex-wrap: wrap; min-width: 0; }
+.message-row-meta > span:first-of-type { overflow-wrap: anywhere; min-width: 0; }
+.message-row-meta time { white-space: nowrap; }
 
 /* Secondary actions are visible at rest without competing with primary commits. */
 .source-options > summary { color: var(--primary); padding: 6px 0; width: fit-content; }

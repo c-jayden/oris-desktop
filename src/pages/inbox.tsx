@@ -497,7 +497,7 @@ export function InboxPage({
         </div>
       </div>
       {selecting && <div className="batch-tools" aria-label="批量操作">
-        <label className="inline-flex items-center gap-2 text-sm"><Checkbox aria-label={`全选当前展示的 ${jobs.length} 条记录`} checked={allChosen} disabled={batchBusy || jobs.length === 0} onCheckedChange={value => setSelection({scope,ids:value === true ? jobs.map(job => job.id) : []})} />全选当前展示结果（{jobs.length} 条）</label>
+        <label className="inline-flex items-center gap-2 text-sm"><Checkbox aria-label={`全选当前展示的 ${jobs.length} 条记录`} checked={allChosen ? true : chosen.length ? "indeterminate" : false} disabled={batchBusy || jobs.length === 0} onCheckedChange={value => setSelection({scope,ids:value === true ? jobs.map(job => job.id) : []})} />全选当前展示结果（{jobs.length} 条）</label>
         <span className="text-sm" aria-live="polite">已选 {chosen.length} 条</span>
         <Button variant="ghost" size="sm" disabled={batchBusy || !chosen.length} onClick={() => setSelection({scope,ids:[]})}>取消选择</Button>
         {history ? <>{archiveFilter === "archived" ? batchButton("restore","批量恢复") : batchButton("archive","批量归档")}{batchButton("delete","批量删除")}</> : <>{batchButton("handled","批量标记已处理")}{batchButton("skip","批量跳过")}</>}
@@ -549,11 +549,11 @@ export function InboxPage({
               <span>{jobs.length} 条</span>
             </div>
             {jobs.map((job) => (
-              <div key={job.id} className="message-row-wrapper">
-              {selecting && <div className="message-row-select"><Checkbox aria-label={`选择记录：${jobTitle(job.title)}`} checked={chosen.some(item => item.id === job.id)} disabled={batchBusy} onCheckedChange={value => choose(job.id,value === true)} /></div>}
+              <div key={job.id} className="message-row-wrapper" data-current={selected?.id === job.id} data-selected={selecting && chosen.some(item => item.id === job.id)}>
+
               <button
                 className={cn("message-row", history && "message-row-history")}
-                aria-pressed={selected?.id === job.id}
+                aria-current={selected?.id === job.id ? "true" : undefined}
                 onClick={() => {
                   setSelectedId(job.id)
                   setDetailOpen(true)
@@ -576,6 +576,7 @@ export function InboxPage({
                   </time>
                 </span>
                 <span className="message-row-title">{jobTitle(job.title)}</span>
+                {selected?.id === job.id && <span className="message-row-current">当前详情</span>}
                 {(job.kind === "briefing" || job.event_ids.length > 1) && <span className="text-xs text-muted-foreground">已合并 · {job.event_ids.length} 条原始消息</span>}
                 {query.trim() && <span className="message-row-preview">{searchSnippet(job, snapshot.events, query)}</span>}
                 {history && job.handled && <span className="connection-state"><CheckCheck />已处理</span>}
@@ -609,6 +610,7 @@ export function InboxPage({
                   </>
                 )}
               </button>
+              {selecting && <label className="message-row-select" htmlFor={`select-${job.id}`}><Checkbox id={`select-${job.id}`} aria-label={`选择记录：${jobTitle(job.title)}`} checked={chosen.some(item => item.id === job.id)} disabled={batchBusy} onCheckedChange={value => choose(job.id,value === true)} /></label>}
               </div>
             ))}
           </div>

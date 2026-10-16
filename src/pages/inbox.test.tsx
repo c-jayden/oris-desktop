@@ -298,3 +298,18 @@ it("retains only failed selections and never reports a partial batch as fully su
   expect(api.job).toHaveBeenCalledWith("job-1", "archive")
   expect(api.job).toHaveBeenCalledWith("failed", "archive")
 })
+
+it("keeps batch selection in the right lane without changing the current detail", async () => {
+  currentSnapshot = { ...currentSnapshot, jobs: [{ ...baseJob, id: "first" }, { ...baseJob, id: "second", title: "另一条记录" }] }
+  render(<WorkspaceProvider><DialogHost /></WorkspaceProvider>)
+  fireEvent.click(await screen.findByRole("button", { name: "批量选择" }))
+  const checkbox = screen.getByRole("checkbox", { name: "选择记录：另一条记录" })
+  const row = checkbox.closest(".message-row-wrapper")!
+  expect(row.lastElementChild).toContainElement(checkbox)
+  const current = document.querySelector('.message-row[aria-current="true"]')
+  fireEvent.click(checkbox)
+  expect(row).toHaveAttribute("data-selected", "true")
+  expect(screen.getByRole("checkbox", { name: "全选当前展示的 2 条记录" })).toHaveAttribute("aria-checked", "mixed")
+  expect(document.querySelector('.message-row[aria-current="true"]')).toBe(current)
+  expect(api.job).not.toHaveBeenCalled()
+})

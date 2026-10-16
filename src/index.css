@@ -1390,18 +1390,18 @@ html { overflow: clip; }
 .sidebar-collapse { width:32px; height:32px; right:-17px; padding:4px; }
 .sidebar-collapse::before { inset:-3px; }
 
-.shortcut-setting-row { display:grid; grid-template-columns:minmax(100px,1fr) minmax(220px,1fr); gap:16px; align-items:center; }
+.shortcut-settings-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:16px; max-width:560px; }
+.shortcut-setting-row { display:flex; flex-direction:column; gap:8px; min-width:0; }
 .shortcut-box { position:relative; border:0; border-radius:7px; background:color-mix(in srgb,var(--background) 94%,black 6%); min-width:0; }
 .dark .shortcut-box { background:color-mix(in srgb,var(--background) 82%,black 18%); }
 .shortcut-box:focus-within,.shortcut-box[data-recording="true"] { border-color:var(--ring); outline:2px solid color-mix(in srgb,var(--ring) 30%,transparent); }
-.shortcut-capture { display:block; width:100%; min-height:32px; padding:5px 34px 5px 9px; text-align:left; font-size:13px; cursor:pointer; border-radius:inherit; outline:none; }
+.shortcut-capture { display:block; width:100%; min-height:32px; padding:5px 34px 5px 9px; text-align:left; font-size:12px; cursor:pointer; border-radius:inherit; outline:none; }
 .shortcut-clear { position:absolute; right:5px; top:50%; transform:translateY(-50%); opacity:0; pointer-events:none; }
 .shortcut-box:hover .shortcut-clear,.shortcut-box:focus-within .shortcut-clear { opacity:1; pointer-events:auto; }
 .shortcut-empty-hint { display:none; color:var(--foreground); }
 .shortcut-empty-idle { color:var(--muted-foreground); }
 .shortcut-box:hover .shortcut-empty-hint,.shortcut-box:focus-within .shortcut-empty-hint { display:inline; }
 .shortcut-box:hover .shortcut-empty-idle,.shortcut-box:focus-within .shortcut-empty-idle { display:none; }
-@media(max-width:700px){.shortcut-setting-row{grid-template-columns:1fr;gap:8px;}}
 .busy-button { position:relative; }
 .busy-button-content { display:inline-flex; align-items:center; justify-content:center; gap:inherit; }
 .busy-button-content[data-busy="true"] { animation:busy-label-hide 0s 180ms forwards; }

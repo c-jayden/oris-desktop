@@ -79,6 +79,7 @@ pub struct Runtime {
     pub api_bound: Option<ServerSettings>,
     pub api_error: Option<String>,
     pub notification_access: Value,
+    pub sms_access: Value,
     pub mail: HashMap<String, String>,
 }
 impl Default for Runtime {
@@ -109,6 +110,7 @@ impl Default for Runtime {
             api_running: false,
             api_bound: None,
             api_error: None,
+            sms_access: json!({"available":false,"status":"unchecked","message":"尚未检查短信读取权限。"}),
             notification_access: json!({"available":false,"status":"unchecked","message":"尚未启用通知采集","apps":[]}),
             mail: HashMap::new(),
         }
@@ -119,6 +121,7 @@ pub struct Core {
     pub db: Database,
     pub settings: RwLock<Settings>,
     pub runtime: Mutex<Runtime>,
+    pub sms_policy: Mutex<()>,
     pub player: speech::AudioPlayer,
     pub app: tauri::AppHandle,
     pub resources: PathBuf,
@@ -171,6 +174,7 @@ impl Core {
             db,
             settings: RwLock::new(settings),
             runtime: Mutex::new(runtime),
+            sms_policy: Mutex::new(()),
             player,
             app,
             resources,
@@ -263,7 +267,7 @@ impl Core {
         rt.refresh_pending.clear();
         for source in sources.iter().filter(|s| s.enabled) {
             match source.kind.as_str() {
-                "mail" => { rt.refresh_pending.insert(source.id.clone()); }
+                "mail" | "sms" => { rt.refresh_pending.insert(source.id.clone()); }
                 "notification" if notifications_enabled => { rt.refresh_pending.insert(source.id.clone()); }
                 "notification" => { rt.refresh_results.insert(source.id.clone(), "通知采集未开启".into()); }
                 "webhook" => { rt.refresh_results.insert(source.id.clone(), "已检查接收队列，等待应用推送".into()); }
@@ -378,7 +382,7 @@ impl Core {
         let rt = self.runtime.lock().await;
         let presence = rt.presence.clone();
         let playback = rt.playback.clone();
-        let diagnostics = json!({"api_bound":rt.api_bound,"api_addresses":rt.api_bound.as_ref().filter(|s|s.host=="0.0.0.0").map(|s|crate::platform::network::addresses(s.port)).unwrap_or_default(),"api_running":rt.api_running,"api_error":rt.api_error,"notification_access":rt.notification_access,"mail":rt.mail,"env_loaded":self.env_path.as_ref().is_some_and(|p|p.is_file()),"env_path":self.env_path.as_ref().map(|p|p.display().to_string())});
+        let diagnostics = json!({"api_bound":rt.api_bound,"api_addresses":rt.api_bound.as_ref().filter(|s|s.host=="0.0.0.0").map(|s|crate::platform::network::addresses(s.port)).unwrap_or_default(),"api_running":rt.api_running,"api_error":rt.api_error,"sms":rt.sms_access,"notification_access":rt.notification_access,"mail":rt.mail,"env_loaded":self.env_path.as_ref().is_some_and(|p|p.is_file()),"env_path":self.env_path.as_ref().map(|p|p.display().to_string())});
         drop(rt);
         let mut sources = self.db.sources().await?;
         for s in &mut sources {
@@ -555,10 +559,15 @@ impl Core {
         }
     }
     pub async fn create_source(&self, name: String, kind: String) -> Result<Value, String> {
-        if !matches!(kind.as_str(), "mail" | "webhook" | "notification") || name.trim().is_empty() {
+        let _sms_guard=if kind=="sms" {Some(self.sms_policy.lock().await)} else {None};
+        if !matches!(kind.as_str(), "mail" | "webhook" | "notification" | "sms") || name.trim().is_empty() {
             return Err("请选择来源类型并填写名称".into());
         }
-        let id = uuid::Uuid::new_v4().to_string();
+        if kind=="sms" {
+            if !cfg!(target_os="macos"){return Err("短信来源目前仅支持 macOS".into());}
+            if self.db.sources().await?.iter().any(|s|s.kind=="sms"){return Err("短信来源已添加，请编辑现有来源".into());}
+        }
+        let id = if kind=="sms" {"local-sms".into()} else {uuid::Uuid::new_v4().to_string()};
         let token = if kind == "webhook" {
             Some(new_token())
         } else {
@@ -592,6 +601,7 @@ impl Core {
     // Save source rules and stop old playback if those rules now block it.
     pub async fn save_source(&self, mut s: Source) -> Result<Source, String> {
         let old = self.db.source(&s.id).await?;
+        let _sms_guard=if old.kind=="sms" {Some(self.sms_policy.lock().await)} else {None};
         if s.id == "mail-env" && config::environment_value("ORIS_IMAP_HOST").is_some() { return Err("此邮箱由环境配置管理，请修改对应 ORIS_IMAP_* 变量后重启".into()); }
         if s.id == "local-ui" || !s.config.is_object() {
             return Err("此来源不可编辑或配置格式无效".into());
@@ -625,6 +635,11 @@ impl Core {
                 )
             })
             .collect::<Vec<_>>();
+        if s.kind=="sms" {
+            native::set_sms_codes_allowed(false);
+            s.summary_enabled=false;
+            s.config=json!({"sms_epoch":if !old.enabled&&s.enabled {uuid::Uuid::new_v4().to_string()}else{old.config["sms_epoch"].as_str().unwrap_or("initial").to_owned()}});
+        }
         if s.kind=="webhook" {
             let enabled=s.config.get("debounce_enabled").and_then(Value::as_bool).unwrap_or(false);
             let seconds=s.config.get("debounce_seconds").and_then(Value::as_u64).unwrap_or(5);

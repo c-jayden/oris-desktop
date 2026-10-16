@@ -3,3 +3,5 @@ pub(crate) mod model;
 pub(crate) mod mail_review;
 pub(crate) mod spoken;
 pub(crate) mod mail_policy;
+
+pub(crate) mod sms_policy;

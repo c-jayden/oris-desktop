@@ -110,6 +110,7 @@ pub fn run() {
             commands::save_secret,
             commands::authorize_secret,
             commands::create_source,
+            commands::recheck_sms,
             commands::save_source,
             commands::rotate_source_token,
             commands::delete_source,

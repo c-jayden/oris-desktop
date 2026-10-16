@@ -14,3 +14,5 @@ pub(crate) mod notification_sources;
 pub(crate) mod mail_setup;
 pub(crate) mod mail_review;
 pub(crate) mod live_mail;
+
+pub(crate) mod live_sms;

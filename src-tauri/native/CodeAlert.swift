@@ -202,6 +202,9 @@ final class OrisCodeAlertView: NSView {
     @objc private func closeClicked() { onClose?() }
     func clear() { model.clear(); codeLabel.stringValue = ""; statusLabel.stringValue = ""; statusIcon.image = nil }
 }
+var orisSmsCodeAllowed = false
+private func orisCodeAllowed(_ alert: OrisCodeAlert) -> Bool { !alert.id.hasPrefix("sms:") || orisSmsCodeAllowed }
+
 final class OrisCodeAlerts {
     static let shared = OrisCodeAlerts()
     private let clipboard: OrisCodeClipboard
@@ -226,7 +229,7 @@ final class OrisCodeAlerts {
         }
     }
     @discardableResult func enqueue(_ alert: OrisCodeAlert) -> Bool {
-        guard Thread.isMainThread, !blocked(), alert.expires_at > now(), alert.expires_at <= now() + 301_000, !seen.contains(alert.id), (4...10).contains(alert.code.utf8.count), alert.code.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }) else { return false }
+        guard Thread.isMainThread, !blocked(), orisCodeAllowed(alert), alert.expires_at > now(), alert.expires_at <= now() + 301_000, !seen.contains(alert.id), (4...10).contains(alert.code.utf8.count), alert.code.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }) else { return false }
         seen.insert(alert.id)
         pending.append(alert)
         if current == nil { showNext() } else { updateCount() }
@@ -250,11 +253,11 @@ final class OrisCodeAlerts {
         guard !blocked() else { block(); return }
         while !pending.isEmpty {
             let next = pending.removeFirst()
-            guard next.expires_at > now() else { continue }
+            guard next.expires_at > now(), orisCodeAllowed(next) else { continue }
             current = next
             let nextView = OrisCodeAlertView(alert: next, clipboard: clipboard, logo: logo)
             nextView.onClose = { [weak self] in self?.dismiss() }
-            nextView.mayCopy = { [weak self] in guard let self else { return false }; return !self.blocked() && (self.current?.expires_at ?? 0) > self.now() }
+            nextView.mayCopy = { [weak self] in guard let self else { return false }; return !self.blocked() && self.current.map(orisCodeAllowed) == true && (self.current?.expires_at ?? 0) > self.now() }
             view = nextView
             let screen = NSScreen.screens.first(where: { $0.visibleFrame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
             let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 720)
@@ -288,8 +291,8 @@ final class OrisCodeAlerts {
     }
     func pulse() {
         if blocked() { block(); return }
-        pending.removeAll(where: { $0.expires_at <= now() })
-        if let current, current.expires_at <= now() { dismiss() } else { updateCount() }
+        pending.removeAll(where: { $0.expires_at <= now() || !orisCodeAllowed($0) })
+        if let current, current.expires_at <= now() || !orisCodeAllowed(current) { dismiss() } else { updateCount() }
     }
 }
 func orisCodeAlertsBlocked() {
@@ -300,4 +303,10 @@ func orisCodeAlertsBlocked() {
 public func orisCodeAlertPresent(_ payload: UnsafePointer<CChar>?) -> Int32 {
     guard Thread.isMainThread, let payload, let data = String(validatingUTF8: payload)?.data(using: .utf8), let alert = try? JSONDecoder().decode(OrisCodeAlert.self, from: data) else { return 0 }
     return OrisCodeAlerts.shared.enqueue(alert) ? 1 : 0
+}
+
+@_cdecl("oris_code_alert_set_sms_allowed")
+public func orisCodeAlertSetSmsAllowed(_ allowed: Int32) {
+    let apply = { orisSmsCodeAllowed = allowed != 0; OrisCodeAlerts.shared.pulse() }
+    if Thread.isMainThread { apply() } else { DispatchQueue.main.async(execute: apply) }
 }

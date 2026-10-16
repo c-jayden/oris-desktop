@@ -111,6 +111,9 @@ pub async fn delete_source(core: App<'_>, id: String) -> Result<(), String> {
     if id == "local-ui" {
         return Err("不能删除本机播报来源".into());
     }
+    let is_sms=core.db.source(&id).await?.kind=="sms";
+    let _sms_guard=if is_sms {Some(core.sms_policy.lock().await)}else{None};
+    if is_sms { native::set_sms_codes_allowed(false); }
     if id == "mail-env" && crate::storage::config::environment_value("ORIS_IMAP_HOST").is_some() { return Err("此邮箱由环境配置管理，请移除对应 ORIS_IMAP_* 变量后重启".into()); }
     let source = core.db.source(&id).await?;
     core.db.delete_source(&id).await?;
@@ -538,4 +541,12 @@ pub async fn replay_mail_review_summary(core:App<'_>,id:String,request_id:String
 pub async fn reuse_mail_review_results(core:App<'_>,id:String)->Result<Value,String>{
     core.require_history_unlocked().await?;let run=core.db.reuse_review_results(&id).await?;
     let mut value=serde_json::to_value(run).map_err(|_|"结果暂不可读")?;value["analysis_started"]=json!(true);value["reused"]=json!(true);value["scope_id"]=json!(core.db.review_scope(&id).await?);core.changed();Ok(value)
+}
+
+#[tauri::command]
+pub async fn recheck_sms(core: App<'_>) -> Result<(), String> {
+    core.require_history_unlocked().await?;
+    let status=tokio::task::spawn_blocking(crate::platform::sms::access_status).await.map_err(|_|"短信权限检查失败")?;
+    core.runtime.lock().await.sms_access=status;
+    core.refresh_changed.notify_waiters();core.changed();Ok(())
 }

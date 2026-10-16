@@ -400,3 +400,9 @@ pub fn show_code_alert(id:&str,source:&str,subject:&str,code:&str,expires_at:i64
     let payload=std::ffi::CString::new(payload).map_err(|_|"验证码提醒格式无效")?;
     if unsafe{oris_code_alert_present(payload.as_ptr())}==1{Ok(())}else{Err("验证码提醒未展示".into())}
 }
+
+// The native gate also protects already queued SMS alerts and manual retry.
+pub fn set_sms_codes_allowed(allowed:bool){
+    #[cfg(target_os="macos")] unsafe { unsafe extern "C" {fn oris_code_alert_set_sms_allowed(allowed:i32);} oris_code_alert_set_sms_allowed(i32::from(allowed)); }
+    #[cfg(not(target_os="macos"))] let _=allowed;
+}

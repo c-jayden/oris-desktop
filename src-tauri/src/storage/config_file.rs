@@ -68,11 +68,12 @@ pub(crate) fn normalize_sources(sources: &mut [Source]) {
 fn validate(document: &Document) -> Result<(), String> {
     if document.schema_version != 1 { return Err("config.toml 版本不受支持；未修改文件".into()); }
     crate::storage::config::validate(&document.settings)?;
+    if document.sources.iter().filter(|s|s.kind=="sms").count()>1{return Err("只能配置一个本机短信来源".into());}
     let mut ids = std::collections::HashSet::new();
     let mut variables = std::collections::HashSet::new();
     if document.sources.len() > 1000 { return Err("来源数量超出限制".into()); }
     for source in &document.sources {
-        if source.id.is_empty() || source.id.len() > 128 || !source.id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) || !ids.insert(&source.id) || !matches!(source.kind.as_str(), "local" | "mail" | "webhook" | "notification") || !source.config.is_object() {
+        if source.id.is_empty() || source.id.len() > 128 || !source.id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) || !ids.insert(&source.id) || !matches!(source.kind.as_str(), "local" | "mail" | "webhook" | "notification" | "sms") || !source.config.is_object() {
             return Err("config.toml 来源标识、类型或配置无效；未修改文件".into());
         }
         if matches!(source.kind.as_str(), "mail" | "webhook") {

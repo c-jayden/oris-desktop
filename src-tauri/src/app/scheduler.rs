@@ -19,6 +19,7 @@ pub fn start(core: Arc<Core>) {
     tauri::async_runtime::spawn(summary_loop(core.clone()));
     tauri::async_runtime::spawn(notification_loop(core.clone()));
     tauri::async_runtime::spawn(maintenance_loop(core.clone()));
+    tauri::async_runtime::spawn(super::live_sms::run(core.clone()));
     tauri::async_runtime::spawn(mail_manager(core));
 }
 
@@ -99,6 +100,7 @@ async fn presence_loop(core: Arc<Core>) {
         }
         let returned = previous_state != "present" && rt.presence.state == "present";
         let blocked = rt.presence.state != "present" && previous_state == "present";
+        if !super::live_sms::code_allowed(&settings, &rt) { native::set_sms_codes_allowed(false); }
         drop(rt);
         previous_idle = idle;
         previous_tick = now;

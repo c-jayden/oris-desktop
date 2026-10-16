@@ -13,6 +13,7 @@ final class FakeClipboard: OrisCodeClipboard {
         app.setActivationPolicy(.accessory)
         var now: Int64 = 1_800_000_000_000
         var locked = false
+        orisSmsCodeAllowed = true
         let clipboard = FakeClipboard()
         let logo = NSImage(contentsOfFile: "src-tauri/icons/tray-pending/72x72.png")!
         let alerts = OrisCodeAlerts(clipboard: clipboard, blocked: { locked }, now: { now }, showWindows: false, automaticallyTick: false, logo: logo)
@@ -117,6 +118,20 @@ final class FakeClipboard: OrisCodeClipboard {
         locked = true
         assert(!alerts.enqueue(OrisCodeAlert(id: "locked", source: "示例", subject: "锁屏测试", code: "548219", expires_at: now + 1000)))
         assert(clipboard.writes.count == prior)
+        locked = false
+        let smsOne = OrisCodeAlert(id: "sms:guard-one", source: "10690000 【合成服务】", subject: "登录验证", code: "583194", expires_at: now + 10_000)
+        let smsTwo = OrisCodeAlert(id: "sms:guard-two", source: "Google", subject: "登录验证", code: "793148", expires_at: now + 10_000)
+        orisSmsCodeAllowed = true
+        assert(alerts.enqueue(smsOne) && alerts.enqueue(smsTwo))
+        let smsView = alerts.view!
+        let beforeGate = clipboard.writes.count
+        orisSmsCodeAllowed = false
+        assert(!smsView.copyCode(automatic: false))
+        alerts.pulse()
+        assert(alerts.currentID == nil && alerts.pendingCount == 0 && clipboard.writes.count == beforeGate)
+        assert(!alerts.enqueue(OrisCodeAlert(id: "sms:guard-blocked", source: "合成", subject: "阻止", code: "692814", expires_at: now + 10_000)))
+        assert(alerts.enqueue(OrisCodeAlert(id: "email-guard-independent", source: "合成邮箱", subject: "邮箱逻辑保留", code: "732915", expires_at: now + 10_000)))
+        alerts.dismiss()
         for area in [NSRect(x: 0, y: 40, width: 1440, height: 860), NSRect(x: -1920, y: -200, width: 1920, height: 1040)] {
             let frame = OrisCodeAlertLayout.frame(in: area)
             assert(area.contains(frame) && frame.maxX == area.maxX - 16 && frame.maxY == area.maxY - 16)

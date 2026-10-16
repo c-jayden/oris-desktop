@@ -14,6 +14,9 @@ mod migrations;
 #[path = "db_config.rs"]
 mod configuration;
 
+#[path = "db_sms.rs"]
+mod sms;
+
 type Work = Box<dyn FnOnce(&mut Connection) + Send>;
 #[derive(Clone)]
 pub struct Database {
@@ -99,6 +102,7 @@ impl Database {
                 review_delivery::initialize(&conn)?;
                 external_batches::initialize(&conn)?;
                 live_mail::initialize(&conn)?;
+                sms::initialize(&conn)?;
                 mail_visibility::initialize(&conn)?;
                 Ok(conn)
             });

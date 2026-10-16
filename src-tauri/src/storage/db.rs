@@ -545,6 +545,8 @@ impl Database {
     }
     // Remove old records, but leave jobs that are currently playing or preparing audio.
     pub async fn prune(&self, days: u32) -> Result<(), String> {
+        // Zero is an explicit unlimited retention setting, never an immediate cutoff.
+        if days == 0 { return Ok(()); }
         let cutoff = now_ms() - (days as i64) * 86400000;
         self.call(move |c| {
             let tx = c.transaction().map_err(error)?;
@@ -570,6 +572,17 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn unlimited_retention_preserves_old_records_but_finite_retention_expires_them() {
+        let dir=tempfile::tempdir().unwrap();let db=Database::open(&dir.path().join("retention")).unwrap();
+        db.save_source(&src(),None).await.unwrap();
+        let (job,_)=db.ingest(src(),Incoming{text:"retention fixture".into(),..Default::default()},"speak".into(),None,0).await.unwrap();
+        let id=job.id.clone();
+        db.edit_job(&id,|j|{j.status="completed".into();j.created_at=1;Ok(())}).await.unwrap();
+        db.call(move|c|c.execute("UPDATE jobs SET created_at=1 WHERE id=?1",[id]).map(|_|()).map_err(error)).await.unwrap();
+        db.prune(0).await.unwrap();assert_eq!(db.jobs().await.unwrap().len(),1);
+        db.prune(1).await.unwrap();assert!(db.jobs().await.unwrap().is_empty());
+    }
     fn src() -> Source {
         Source {
             id: "a".into(),

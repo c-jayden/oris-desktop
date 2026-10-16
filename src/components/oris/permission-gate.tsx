@@ -53,7 +53,7 @@ export function PermissionList({ platform }: { platform?: string } = {}) {
     {
       key: "full_disk_access",
       title: "完全磁盘访问",
-      reason: "只读接收所选应用的系统通知。",
+      reason: "读取所选应用的系统通知和已启用的短信来源。",
       status: report?.full_disk_access || "unknown",
       icon: FolderLock,
       request: "open_full_disk_settings" as PresenceAction,
@@ -68,21 +68,20 @@ export function PermissionList({ platform }: { platform?: string } = {}) {
     unknown: "待核验",
     unavailable: "当前无法核验",
   }
+  const visible = items.filter(item => !platform || platform === "macos" || item.key === "camera")
+  const authorized = visible.filter(item => !preview && item.status === "authorized")
+  const actionable = visible.filter(item => preview || item.status !== "authorized")
   return (
-    <div className="permission-list">
-      {items.filter((item) => !platform || platform === "macos" || item.key === "camera").map((item) => {
-        const granted = !preview && item.status === "authorized"
+    <>
+      {checking && checked && <p className="form-hint" role="status">正在重新检查权限…</p>}
+    <div className="permission-list" aria-busy={checking}>
+      {actionable.map((item) => {
         const canTryCamera = !preview && platform === "windows" &&
-          item.key === "camera" && !granted &&
+          item.key === "camera" &&
           !["denied", "restricted", "unavailable"].includes(item.status)
-        // Listening access can come from Accessibility, not a separate switch.
-        const listeningReady = granted && item.key === "input_monitoring"
-        const grantedLabel = listeningReady ? "已就绪" : "已授权"
         const reason =
           canTryCamera
-            ? "可在“播报与在场”中测试或录入。实际访问时由系统检查摄像头权限。"
-            : listeningReady && report?.accessibility
-            ? "辅助功能已覆盖键鼠监听，无需重复授权；不记录输入内容。"
+            ? "可在“播报与在场”中测试，系统届时会检查权限。"
             : item.reason
         const action =
           item.key === "camera" &&
@@ -95,7 +94,7 @@ export function PermissionList({ platform }: { platform?: string } = {}) {
               <div className="permission-title-row">
                 <item.icon aria-hidden="true" />
                 <strong>{item.title}</strong>
-                {!granted && (
+                {(
                   <Badge variant="outline">
                     {preview
                       ? "预览 · 未核验"
@@ -113,34 +112,30 @@ export function PermissionList({ platform }: { platform?: string } = {}) {
             <div className="permission-actions">
               {canTryCamera ? (
                 <Badge variant="outline">可直接测试</Badge>
-              ) : granted ? (
-                <Badge
-                  variant="success"
-                  className="permission-granted"
-                  aria-label={`${item.title}${grantedLabel}`}
-                >
-                  <Check data-icon="inline-start" aria-hidden="true" />
-                  {grantedLabel}
-                </Badge>
               ) : (
                 <BusyButton
                   variant="outline"
                   size="sm"
-                  aria-label={`授权${item.title}`}
+                  aria-label={action.startsWith("open_") ? `打开${item.title}设置` : `授权${item.title}`}
                   disabled={preview || item.status === "unavailable" || Boolean(pendingAction)}
                   busy={pendingAction === action}
                   onClick={() => {
                     void request(action)
                   }}
                 >
-                  授权
+                  {action.startsWith("open_") ? "打开设置" : "授权"}
                 </BusyButton>
               )}
             </div>
           </div>
         )
       })}
+      {authorized.length > 0 && <div className="permission-summary">
+        <span className="permission-summary-label"><Check aria-hidden="true" />已授权</span>
+        <ul aria-label="已授权权限">{authorized.map(item => <li key={item.key} aria-label={`${item.title}已授权`}>{item.title}</li>)}</ul>
+      </div>}
     </div>
+    </>
   )
 }
 

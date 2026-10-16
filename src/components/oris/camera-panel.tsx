@@ -188,7 +188,7 @@ export function CameraPanel({
           description={
             preview
               ? `正在使用：${preview.device_name}`
-              : "预览与身份核验使用同一设备"
+              : undefined
           }
         />
         <div className="flex flex-wrap gap-2">
@@ -226,7 +226,7 @@ export function CameraPanel({
           </BusyButton>
         </div>
         <p className="form-hint">
-          确认画面清晰、只有你一人，再录入身份。离开页面或锁屏时预览会关闭，画面不会保存。
+          录入前请确保画面清晰且只有你一人。离开页面或锁屏后关闭预览。
         </p>
         {error && (
           <p className="camera-error" role="alert">

@@ -51,7 +51,7 @@ export function ShortcutSettings() {
   return <section className="flex flex-col gap-4">
     <div className="settings-section-intro">
     <h3 className="section-heading">全局快捷键</h3>
-    <p className="section-description">点击快捷键框录入，包含 {modifierHint}。录入或清除后立即保存；Esc 取消，冲突时保留原值。</p>
+    <p className="section-description">点击后按组合键，需包含 {modifierHint}；Esc 取消。</p>
     </div>
     <div className="shortcut-settings-grid">
     {fields.map(({key,label})=><div key={key} className="shortcut-setting-row">

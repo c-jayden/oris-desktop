@@ -165,7 +165,7 @@ pub fn validate(s: &Settings) -> Result<(), String> {
     {
         return Err("语速范围为 0.5–2，声调 −12–12，音量 0–1".into());
     }
-    if !(1..=365).contains(&s.retention_days)
+    if s.retention_days > 365
         || s.merge_window_seconds > 60
         || !(15..=3600).contains(&s.idle_seconds)
     {
@@ -257,6 +257,11 @@ mod mute_compatibility_tests {
         let patch = strip_overrides(json!({"theme":"dark","speech":{"speed":1.5,"voice_id":"fixture"}}), &effective, fields).unwrap();
         assert_eq!(patch, json!({"speech":{"voice_id":"fixture"}}));
         assert!(strip_overrides(json!({"theme":"light"}), &effective, fields).is_err());
+    }
+    #[test]
+    fn retention_accepts_unlimited_and_legacy_days_but_rejects_out_of_range() {
+        for days in [0,1,3,7,14,30,180,42,365] { let mut settings=Settings::default();settings.retention_days=days;assert!(validate(&settings).is_ok()); }
+        let mut settings=Settings::default();settings.retention_days=366;assert!(validate(&settings).is_err());
     }
     #[test]
     fn legacy_mute_and_explicit_resume_share_one_state() {

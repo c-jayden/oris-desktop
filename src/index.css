@@ -1562,6 +1562,10 @@ html { overflow: clip; }
   [data-slot="sheet-content"][data-state="closed"], [data-slot="sheet-overlay"][data-state="closed"] { animation: oris-overlay-out 1ms linear !important; }
 }
 
+.permission-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding-block: 12px; font-size: 12px; }
+.permission-summary-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; color: var(--foreground); }
+.permission-summary-label svg { width: 14px; height: 14px; }
+.permission-summary ul { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--muted-foreground); }
 .sms-topic-editor { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .sms-topic-input { display: flex; gap: 8px; max-width: 560px; }
 .sms-topic-input input { flex: 1; min-width: 0; }

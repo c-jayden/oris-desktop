@@ -316,7 +316,7 @@ function SourceEditor({
                       type="password"
                       autoComplete="new-password"
                       placeholder={source?.config.password_configured ? "已配置，留空保留" : "填写邮箱专用授权码"}
-                      description={source?.config.credential_origin === "process_env" ? "由启动环境提供；请修改对应环境变量后重启，界面不能覆盖。" : snapshot.configuration ? "仅测试不保存；保存并测试会暂存到 .env，验证通过才切换连接。留空复用现有凭据。" : "使用邮箱提供的专用授权码，保存到系统钥匙串。"}
+                      description={source?.config.credential_origin === "process_env" ? "由外部配置管理，请修改配置后重启。" : snapshot.configuration ? "测试通过后才更新连接；留空保留现有授权码。" : "填写邮箱提供的专用授权码。"}
                     />
                   ) : (
                     <TextField

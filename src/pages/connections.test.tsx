@@ -145,7 +145,7 @@ it("keeps app-managed file credentials editable without exposing generated varia
   expect(screen.getByLabelText("授权码或应用密码")).toBeEnabled()
   expect(screen.getByLabelText("授权码或应用密码")).toHaveValue("")
   expect(screen.queryByLabelText(".env 授权码变量")).toBeNull()
-  expect(screen.getByText(/保存并测试会暂存到 .env/)).toBeVisible()
+  expect(screen.getByText(/测试通过后才更新连接/)).toBeVisible()
 })
 
 it("selects multiple system apps without exposing editable source metadata", async () => {

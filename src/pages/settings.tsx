@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from "react"
 import {
   Camera,
   Fingerprint,
-  KeyRound,
   LockKeyhole,
   Trash2,
 } from "lucide-react"
@@ -46,9 +45,7 @@ function SecretField({
   name,
   value,
   onChange,
-  compact = false,
 }: {
-  compact?: boolean
   name: "minimax" | "summary"
   value: string
   onChange: (value: string) => void
@@ -70,20 +67,12 @@ function SecretField({
             ? "已保存的密钥暂不可读，请恢复访问"
             : configured
               ? "已配置，留空保留现有密钥"
-              : compact ? "粘贴 API Key" : "粘贴 API Key，或稍后在 .env 填写"
+              : "粘贴 API Key"
         }
         description={
-          compact
-            ? (origin === "env" || origin === "process_env" ? "密钥由外部配置管理，无法在此修改。" : configured ? "留空保留已有密钥。" : "密钥仅用于连接此服务。")
-            : origin === "process_env"
-            ? "由启动进程的环境变量提供；请在启动环境中修改，界面不会覆盖它。"
-            : snapshot.configuration?.store === "files"
-              ? "保存到 ~/.oris/.env 并立即用于后续请求；留空保留原值，界面不会显示已保存的密钥。"
-            : origin === "env"
-            ? "已从 .env 加载，优先于系统凭据库。请修改 .env 后重启应用；移除环境配置后才可在这里编辑。"
-            : origin === "keychain" || origin === "windows_dpapi"
-              ? "已安全保存在系统凭据库中，界面不会读取或显示原值。"
-              : "密钥仅用于对应服务，不会出现在消息或日志中。"
+          origin === "env" || origin === "process_env"
+            ? "由外部配置管理，请修改配置后重启。"
+            : undefined
         }
       />
       {(origin === "unavailable" || origin === "legacy_pending") && (
@@ -120,7 +109,7 @@ function SummarySettings() {
     <section id="summary-settings-target" className="connection-settings-target" tabIndex={-1} aria-label="AI摘要设置">
       <h2 className="section-heading">先整理，再告诉你</h2>
       <p className="section-description">
-        连接兼容 OpenAI 的服务，供消息摘要、邮件分类与验证码识别使用。
+        连接兼容 OpenAI 的服务。
       </p>
       <form
         onSubmit={(event) => {
@@ -139,7 +128,7 @@ function SummarySettings() {
       >
         <FieldGroup>
           <TextField
-            label="Base URL"
+            label="服务地址"
             value={settings.base_url}
             onChange={(event) =>
               setSettings({ ...settings, base_url: event.target.value })
@@ -147,7 +136,7 @@ function SummarySettings() {
             type="url"
             required
             spellCheck={false}
-            description="填写服务商提供的接口地址，通常以 /v1 结尾。"
+            description="通常以 /v1 结尾。"
           />
           <TextField
             label="模型"
@@ -159,7 +148,7 @@ function SummarySettings() {
             required
             spellCheck={false}
           />
-          <SecretField compact name="summary" value={secret} onChange={setSecret} />
+          <SecretField name="summary" value={secret} onChange={setSecret} />
         </FieldGroup>
         <div className="form-footer">
           <BusyButton type="submit" busy={pending.has("summary-save")}>
@@ -189,9 +178,9 @@ function SummarySettings() {
       <Separator className="form-separator" />
       <Alert>
         <LockKeyhole />
-        <AlertTitle>按来源开启 AI 摘要</AlertTitle>
+        <AlertTitle>AI 数据使用</AlertTitle>
         <AlertDescription>
-          启用摘要的消息会发送到此服务；新邮件的营销分类与验证码识别也使用此服务。失败时保留邮件，未确认的验证码不会自动复制。
+          启用的消息摘要、邮件分类和服务短信识别会发送到此服务。识别失败时，验证码不会自动复制。
         </AlertDescription>
       </Alert>
     </section>
@@ -235,18 +224,18 @@ function PresenceSettings() {
     <>
       <h2 className="section-heading">让 ORIS 知道何时开口</h2>
       <p className="section-description">
-        离开时积累消息，回来后自动补播；使用电脑期间实时播报。所有消息使用相同规则，客户端密码不阻止后台声音。
+        自动模式下，离开时暂缓播报，回来后补播。
       </p>
       <ChoiceField label="播报模式" value={mode} disabled={pending.has("settings")} onChange={(value) => void saveSettings({ presence_enabled: value !== "manual", camera_assist_enabled: value === "camera" })} options={[
         { value: "activity", label: "键鼠活动 · 自动播报" },
         ...(cameraAvailable || cameraEnabled ? [{ value: "camera", label: "摄像头辅助 · 自动播报" }] : []),
         { value: "manual", label: "手动播报" },
-      ]} description="键鼠模式检测到活动即可播报；摄像头辅助在空闲到期时确认你是否仍在场。" />
+      ]} description="根据键鼠活动判断在场；摄像头辅助会在空闲到期时再次确认。" />
       <form className="mt-4" onSubmit={(event) => {
         event.preventDefault()
         void saveSettings({ idle_seconds: idle }, "离开判断时间已保存")
       }}>
-        <NumberField label="键鼠无活动多久视为离开（秒）" value={idle} onValueChange={setIdle} min={15} max={3600} required description="默认 120 秒。摄像头辅助开启后，到期时核验主人；仍在场就重新计时，否则等待键鼠活动或下一次检查。系统锁屏立即停止播报。" />
+        <NumberField label="空闲多久后视为离开（秒）" value={idle} onValueChange={setIdle} min={15} max={3600} required description="摄像头辅助可确认你仍在场。锁屏后立即停止播报。" />
         <div className="form-footer"><BusyButton type="submit" busy={pending.has("settings")}>保存离开判断时间</BusyButton></div>
       </form>
       {snapshot.capabilities?.input_activity === false && <Alert className="mt-4"><AlertDescription>此平台暂不能读取键鼠活动，可使用手动播报。</AlertDescription></Alert>}
@@ -254,14 +243,6 @@ function PresenceSettings() {
       {cameraAvailable && (cameraEnabled || presence.enrolled || presence.identity_storage_error) && <>
       <Separator className="form-separator" />
       <h3 className="section-heading">摄像头辅助与本人身份</h3>
-      <p className="form-hint mb-4">
-        支持弱光增强与多角度样本；每次采集最多 8 帧，至少 3
-        帧通过检查。上次核验耗时：
-        {typeof presence.last_verification_ms === "number"
-          ? `${presence.last_verification_ms} ms`
-          : "尚未测量"}
-        。
-      </p>
       <CameraPanel
         deviceId={snapshot.settings.camera_device_id || "default"}
         authorized={cameraCanUse}
@@ -293,8 +274,8 @@ function PresenceSettings() {
         </AlertTitle>
         <AlertDescription>
           {presence.identity_valid
-            ? "已识别主人，可自动播报并解锁客户端。键鼠活动或成功核验会刷新在场计时。"
-            : "核验在本机完成；人脸照片不会保存，特征只存放在本机。没有摄像头也可使用键鼠模式。"}
+            ? "已确认你仍在电脑前。"
+            : "在本机识别，不保存照片；人脸特征仅保存在本机。"}
         </AlertDescription>
       </Alert>
       <div className="form-footer">
@@ -307,7 +288,7 @@ function PresenceSettings() {
                 cameraPermission === "denied" || cameraPermission === "restricted"
                   ? "open_camera_settings"
                   : "request_camera",
-                "请在系统提示中允许摄像头访问，再录入身份"
+                cameraPermission === "denied" || cameraPermission === "restricted" ? "请在系统设置中允许摄像头访问。" : "请允许摄像头访问。"
               )
             }
           >
@@ -383,16 +364,14 @@ function PresenceSettings() {
       </div>
       {presence.enrolled && (
         <p className="form-hint mt-3">
-          可分别补充轻微左转、右转、抬头或低头，每次保持一个姿势，最多保存 5
-          组。
-          低位摄像头可直接录入平时看屏幕的坐姿。新增样本须匹配已有身份；如需更换本人，请移除后重新录入。
+          每次保持一个角度，最多 5 组。更换本人需先移除现有身份。
         </p>
       )}
       {(pending.has("presence:enroll") ||
         pending.has("presence:verify") ||
         pending.has("presence:enroll_add")) && (
         <p className="form-hint mt-3" role="status">
-          请保持当前坐姿，确保五官完整入镜，采样期间尽量不要移动。不同角度请分次补充。
+          请保持不动，确保完整面部入镜。
         </p>
       )}
       </>}
@@ -410,12 +389,12 @@ function QuietSettings() {
     <>
       <h2 className="section-heading">让提醒有分寸</h2>
       <p className="section-description">
-        暂停或勿扰时继续接收消息，等合适的时候再播放。消息优先级不会绕过锁屏和打扰规则。
+        暂缓播报时仍会接收消息。紧急消息也遵守这些规则。
       </p>
-      <Preference label="静音" description="立即停止声音并保留未完成消息；恢复播报后继续按现有规则运行。" checked={snapshot.settings.muted} onChange={(muted) => { void perform("mute", () => api.setMuted(muted)) }} disabled={pending.has("mute")} />
+      <Preference label="静音" description="立即停止声音，保留未完成消息。" checked={snapshot.settings.muted} onChange={(muted) => { void perform("mute", () => api.setMuted(muted)) }} disabled={pending.has("mute")} />
       <Preference
         label="会议期间暂缓播报"
-        description="根据本机可获得的设备占用信号谨慎判断；可随时手动静音。"
+        description="检测到麦克风使用时暂缓播报；也可手动静音。"
         checked={snapshot.settings.pause_during_meetings}
         onChange={(value) => {
           void saveSettings({ pause_during_meetings: value })
@@ -463,14 +442,14 @@ function QuietSettings() {
             />
           </div>
           <NumberField
-            label="普通消息合并窗口（秒）"
+            label="普通消息合并等待（秒）"
 
             min={0}
             max={60}
             value={merge}
             onValueChange={(value) => setMerge(value)}
             required
-            description="仅合并同来源、同会话的普通消息。直接说话与紧急消息不等待合并。"
+            description="同一来源、同一会话的普通消息会合并。紧急消息和直接播报不等待。"
           />
         </FieldGroup>
         <div className="form-footer">
@@ -495,7 +474,7 @@ function GeneralSettings() {
     <>
       <h2 className="section-heading">通用设置</h2>
       <p className="section-description">
-        ORIS 在系统托盘或菜单栏运行。关闭主窗口后，接收和播报仍然继续。
+        关闭窗口后，ORIS 仍会接收和播报消息。
       </p>
       <form
         className="mb-4"
@@ -510,7 +489,7 @@ function GeneralSettings() {
           onChange={(event) => setSalutation(event.target.value)}
           maxLength={40}
           placeholder="例如：先生"
-          description="用于问候语。留空时直接问好，不添加称呼。"
+          description="用于问候语，留空不添加称呼。"
           action={<BusyButton type="submit" busy={pending.has("settings")}>保存称呼</BusyButton>}
         />
       </form>
@@ -535,7 +514,6 @@ function GeneralSettings() {
 
         <Preference
           label="登录时启动"
-          description="登录系统后自动启动 ORIS。"
           checked={snapshot.settings.autostart}
           onChange={(value) => {
             void saveSettings({ autostart: value })
@@ -548,7 +526,7 @@ function GeneralSettings() {
       <h3 className="section-heading">连接设置</h3>
       <Preference
         label="允许外部请求接入"
-        description="需要每个来源独立的访问令牌；在“接入”中管理。"
+        description="每个来源使用独立令牌，可在“接入”中管理。"
         checked={snapshot.settings.server.enabled}
         onChange={(value) => {
           void saveSettings({ server: { enabled: value } })
@@ -561,7 +539,7 @@ function GeneralSettings() {
           event.preventDefault()
           void saveSettings(
             { server: { host, port } },
-            "监听设置已保存并核验"
+            "连接设置已保存"
           )
         }}
       >
@@ -574,7 +552,6 @@ function GeneralSettings() {
               { value: "127.0.0.1", label: "仅这台电脑（127.0.0.1）" },
               { value: "0.0.0.0", label: "允许局域网（0.0.0.0）" },
             ]}
-            description="外网域名、HTTPS 或隧道由你自行配置。"
           />
           <NumberField
             label="端口"
@@ -623,7 +600,7 @@ function PrivacySettings() {
 
       </div>
       <p className="section-description">
-        根据启用的功能申请对应权限。未授权摄像头或通知监听不会阻止进入 ORIS、接收接口消息和使用其他播报模式。
+        只需授权你使用的功能；其他功能仍可使用。
       </p>
       {error && (
         <Alert variant="destructive" className="mb-4">
@@ -634,49 +611,12 @@ function PrivacySettings() {
       <Separator className="form-separator" />
       <HistoryLockSettings />
       <Separator className="form-separator" />
-      <h3 className="section-heading">凭据配置</h3>
-      <p className="section-description">
-        {snapshot.configuration ? "普通设置保存在 config.toml，界面填写的密钥和授权码保存在 .env。进程环境优先于 .env，其次为应用配置。手动修改文件后需要重启。" : "可先在本地 .env 填写密钥与邮箱授权码；环境配置优先于系统凭据库。"}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Badge variant="outline">
-          <KeyRound data-icon="inline-start" />
-          {snapshot.diagnostics.env_loaded ? ".env 已加载" : ".env 尚未加载"}
-        </Badge>
-        <Badge variant="outline">
-          MiniMax {snapshot.secret_status.minimax ? "已配置" : "待填写"}
-        </Badge>
-        <Badge variant="outline">
-          摘要 AI {snapshot.secret_status.summary ? "已配置" : "待填写"}
-        </Badge>
-      </div>
-      {snapshot.diagnostics.env_path && (
-        <p className="form-hint mt-3 font-mono break-all">
-          {snapshot.diagnostics.env_path}
-        </p>
-      )}
-      <Separator className="form-separator" />
       {snapshot.configuration && <>
         <h3 className="section-heading">配置与诊断文件</h3>
-        <p className="section-description">日志只记录操作阶段和错误类别，不记录密码、密钥或邮件正文。日志按大小轮换，错误单独保存。</p>
-        <p className="form-hint font-mono break-all">{snapshot.configuration.config_path}</p>
-        <p className="form-hint font-mono break-all">{snapshot.configuration.log_path}</p>
         <div className="form-footer">
           <Button variant="outline" onClick={() => void perform("open-config", api.openConfig)}>打开配置目录</Button>
           <Button variant="outline" onClick={() => void perform("open-logs", api.openLogs)}>打开日志目录</Button>
         </div>
-        {snapshot.configuration.legacy_migration.pending > 0 && <div className="mt-4">
-          <p className="form-hint">{snapshot.configuration.legacy_migration.pending} 项旧凭据待迁移。点击后可能请求系统授权；拒绝后不会在后台重复弹窗。旧钥匙串条目会保留。</p>
-          <BusyButton variant="outline" busy={pending.has("migrate-credentials")} onClick={() => void perform("migrate-credentials", api.migrateCredentials, "迁移检查已完成，请查看剩余待迁移项")}>迁移旧凭据</BusyButton>
-        </div>}
-        {snapshot.configuration.legacy_migration.error && <p role="alert">{snapshot.configuration.legacy_migration.error}</p>}
-        {snapshot.configuration.overrides.length > 0 && <div className="mt-4">
-          <h4 className="section-heading">环境覆盖</h4>
-          {snapshot.configuration.overrides.map((item) => <div className="mt-3" key={item.variable}>
-            <p className="form-hint break-all">{item.field} · {item.variable} · {item.origin === "process_env" ? "启动环境（只读）" : ".env"}</p>
-            {item.origin === "env_file" && <BusyButton size="sm" variant="outline" busy={pending.has(`override:${item.variable}`)} onClick={() => void perform(`override:${item.variable}`, () => api.clearOverride(item.variable), "已移除环境覆盖，恢复应用配置")}>改用应用配置</BusyButton>}
-          </div>)}
-        </div>}
         <Separator className="form-separator" />
       </>}
       <h3 className="section-heading">本地消息保留</h3>
@@ -688,15 +628,16 @@ function PrivacySettings() {
         }}
       >
         <FieldGroup>
-          <NumberField
+          <ChoiceField
             label="保留天数"
-            value={days}
-            onValueChange={(value) => setDays(value)}
-
-            min={1}
-            max={365}
-            required
-            description="到期清理原文与播报记录。人脸特征通过“播报与在场”单独移除。"
+            value={String(days)}
+            onChange={value => setDays(Number(value))}
+            options={[
+              ...[1, 3, 7, 14, 30, 180].map(value => ({ value: String(value), label: `${value} 天` })),
+              { value: "0", label: "不限" },
+              ...(![0, 1, 3, 7, 14, 30, 180].includes(days) ? [{ value: String(days), label: `${days} 天（当前设置）` }] : []),
+            ]}
+            description={days === 0 ? "不自动清理消息记录。" : "定期清理超期记录；未完成和已归档的播报记录保留。"}
           />
         </FieldGroup>
         <div className="form-footer">
@@ -710,7 +651,7 @@ function PrivacySettings() {
               confirm({
                 title: "清空本地消息与播报记录？",
                 description:
-                  "将删除原文、摘要与任务记录；保留邮件处理标识以避免重复分析和提醒。来源配置、凭据和本人身份保留。此操作无法撤销。",
+                  "删除本地原文、摘要和播报记录；保留配置、凭据、本人身份及邮件去重标识。此操作无法撤销。",
                 label: "清空消息记录",
                 destructive: true,
                 onConfirm: () => api.clearHistory(),

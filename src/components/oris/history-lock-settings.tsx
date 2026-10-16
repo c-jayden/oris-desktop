@@ -13,7 +13,7 @@ function PasswordEditor({enabled,onSaved,onBusy,onClosed}:{enabled:boolean;onSav
   const [password,setPassword]=useState(""),[repeated,setRepeated]=useState("")
   const [error,setError]=useState(""),[busy,setBusy]=useState(false)
   return <DialogContent onCloseAutoFocus={onClosed}>
-    <DialogHeader><DialogTitle>{enabled?"修改客户端密码":"设置客户端密码"}</DialogTitle><DialogDescription>8–256 个字符；仅用于 ORIS。不会显示旧密码。</DialogDescription></DialogHeader>
+    <DialogHeader><DialogTitle>{enabled?"修改客户端密码":"设置客户端密码"}</DialogTitle><DialogDescription>密码需为 8–256 个字符。</DialogDescription></DialogHeader>
     <form onSubmit={async event=>{
       event.preventDefault()
       if(password!==repeated){setError("两次输入的密码不一致。");return}
@@ -39,7 +39,7 @@ export function HistoryLockSettings() {
   return <section className="flex flex-col gap-4">
     <div className="settings-section-intro">
     <h3 className="section-heading">客户端密码</h3>
-    <p className="section-description">{snapshot.history_lock.enabled?"已启用客户端锁。":"尚未设置客户端密码。"} 密码保护消息、历史和设置的查看；不影响后台接收与播报。</p>
+    <p className="section-description">保护消息和设置的查看，不影响后台接收与播报。</p>
     </div>
     <Dialog open={open} onOpenChange={value=>{if(!busy)changeOpen(value)}}>
       <DialogTrigger asChild><Button variant="outline" className="self-start">{snapshot.history_lock.enabled?"修改密码":"设置密码"}</Button></DialogTrigger>

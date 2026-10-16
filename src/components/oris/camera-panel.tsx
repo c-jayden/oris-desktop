@@ -179,6 +179,16 @@ export function CameraPanel({
       <div className="camera-panel-controls">
         <ChoiceField
           label="摄像头设备"
+          action={<BusyButton
+            variant="outline"
+            busy={loading}
+            onClick={() => {
+              void loadDevices()
+            }}
+          >
+            <RefreshCw data-icon="inline-start" />
+            刷新设备
+          </BusyButton>}
           value={deviceId}
           options={options}
           onChange={(id) => {
@@ -214,16 +224,6 @@ export function CameraPanel({
               测试摄像头
             </BusyButton>
           )}
-          <BusyButton
-            variant="outline"
-            busy={loading}
-            onClick={() => {
-              void loadDevices()
-            }}
-          >
-            <RefreshCw data-icon="inline-start" />
-            刷新设备
-          </BusyButton>
         </div>
         <p className="form-hint">
           录入前请确保画面清晰且只有你一人。离开页面或锁屏后关闭预览。

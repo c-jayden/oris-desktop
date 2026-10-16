@@ -1536,9 +1536,8 @@ html { overflow: clip; }
 .detail-record-actions { display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--border); padding-top: 16px; }
 
 .voice-picker { display: flex; flex-direction: column; gap: 6px; max-width: 480px; min-width: 0; }
-.voice-picker-status { display: flex; align-items: flex-start; gap: 8px; }
-.voice-picker-status > p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.voice-picker-status > button { flex-shrink: 0; }
+.voice-picker-status { min-width: 0; }
+.voice-picker-status > p { min-width: 0; overflow-wrap: anywhere; }
 
 .voice-settings { max-width: 560px; }
 .voice-settings-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
@@ -1572,3 +1571,16 @@ html { overflow: clip; }
 .sms-topic-tags { display: flex; flex-wrap: wrap; gap: 8px; }
 .sms-topic-tags li { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; max-width: 100%; border-radius: 8px; background: var(--muted); font-size: 12px; }
 .sms-topic-tags li > span { min-width: 0; overflow-wrap: anywhere; }
+
+/* Field-specific actions share the control row; explanatory states remain below it. */
+.field-choice-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.field-choice-action > [data-slot="select-trigger"] { flex: 1 1 160px; width: auto; min-width: 0; }
+.field-choice-action > button:not([data-slot="select-trigger"]) { flex: 0 0 auto; }
+.voice-picker-status:has(> p:empty) { display: none; }
+
+
+.field-choice-action > [data-slot="select-trigger"] { height: auto; min-height: 2rem; padding-block: 4px; }
+.field-choice-action [data-slot="select-value"] { display: block; flex: 1; min-width: 0; white-space: normal; line-height: 18px; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; -webkit-line-clamp: unset; }
+
+.voice-description-tooltip { pointer-events: none; max-width: min(320px, calc(100vw - 24px)); max-height: var(--radix-tooltip-content-available-height); overflow-y: auto; overflow-wrap: anywhere; }
+.voice-description-tooltip > div { display: flex; flex-direction: column; gap: 6px; }

@@ -152,6 +152,7 @@ export function ChoiceField({
   description,
   disabled,
   wrapOptions = false,
+  action,
 }: {
   label: string
   value: string
@@ -160,25 +161,29 @@ export function ChoiceField({
   description?: string
   disabled?: boolean
   wrapOptions?: boolean
+  action?: ReactNode
 }) {
   const id = useId()
+  const control = (
+    <Select value={value} onValueChange={onChange} disabled={disabled}>
+      <SelectTrigger id={id} className="w-full">
+        <SelectValue>{options.find(option => option.value === value)?.label}</SelectValue>
+      </SelectTrigger>
+      <SelectContent position={wrapOptions ? "popper" : undefined} className={cn(wrapOptions && "wrapped-choice-options")}>
+        <SelectGroup>
+          {options.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  )
   return (
     <Field data-disabled={disabled} className={cn(wrapOptions && "wrapped-choice")}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <Select value={value} onValueChange={onChange} disabled={disabled}>
-        <SelectTrigger id={id} className="w-full">
-          <SelectValue>{options.find(option => option.value === value)?.label}</SelectValue>
-        </SelectTrigger>
-        <SelectContent position={wrapOptions ? "popper" : undefined} className={cn(wrapOptions && "wrapped-choice-options")}>
-          <SelectGroup>
-            {options.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
+      {action ? <div className="field-choice-action">{control}{action}</div> : control}
       {description && <FieldDescription>{description}</FieldDescription>}
     </Field>
   )

@@ -17,21 +17,21 @@ beforeAll(()=>{Element.prototype.scrollIntoView=vi.fn()})
 beforeEach(()=>{
  vi.clearAllMocks();vi.mocked(api.settings).mockReset();vi.mocked(api.secret).mockReset()
  snapshot=structuredClone(previewSnapshot);snapshot.secret_status.minimax=true;snapshot.secret_origins={minimax:"env_file",summary:"missing"}
- vi.mocked(api.voices).mockResolvedValue([{id:"clone-fixture",name:"我的声音",kind:"cloning",description:"测试音色"}])
+ vi.mocked(api.voices).mockResolvedValue([{id:"system-fixture",name:"清晰声音",kind:"system",description:["测试音色"]}])
  vi.mocked(api.outputDevices).mockResolvedValue([{id:"usb",name:"USB 耳机",is_default:false}])
  vi.mocked(api.secret).mockResolvedValue(undefined)
  vi.mocked(api.settings).mockImplementation(async(patch:SettingsPatch)=>{snapshot.settings={...snapshot.settings,...patch,speech:{...snapshot.settings.speech,...patch.speech},summary:{...snapshot.settings.summary,...patch.summary},server:{...snapshot.settings.server,...patch.server},shortcuts:{...snapshot.settings.shortcuts,...patch.shortcuts}};return snapshot.settings})
 })
 afterEach(async()=>{cleanup();await new Promise(resolve=>setTimeout(resolve,0))})
-async function choose(label:string,option:string){await act(async()=>{});const control=screen.getByRole("combobox",{name:label});await waitFor(()=>expect(control).toBeEnabled());const item=await screen.findByRole("option",{name:option});fireEvent.change(control,{target:{value:(item as HTMLOptionElement).value}})}
+async function choose(label:string,option:string){await act(async()=>{});const control=screen.getByRole("combobox",{name:label});await waitFor(()=>expect(control).toBeEnabled());if(control.tagName==="SELECT"){const item=await screen.findByRole("option",{name:option});fireEvent.change(control,{target:{value:(item as HTMLOptionElement).value}})}else{act(()=>control.focus());fireEvent.keyDown(control,{key:"ArrowDown"});fireEvent.click(await screen.findByRole("option",{name:option}))}}
 
 it("keeps common controls on the page and autosaves narrow selection patches",async()=>{
  render(<VoiceSettings />)
  expect(screen.queryByRole("button",{name:"保存声音设置"})).toBeNull();expect(screen.queryByLabelText("请求地址")).toBeNull();expect(screen.queryByLabelText("音色 ID")).toBeNull()
  expect(api.settings).not.toHaveBeenCalled()
  await choose("输出设备","USB 耳机");await waitFor(()=>expect(api.settings).toHaveBeenCalledWith({output_device:"usb"}))
- await choose("音色","我的声音 · 克隆");await waitFor(()=>expect(api.settings).toHaveBeenCalledWith({speech:{voice_id:"clone-fixture"}}))
- expect(snapshot.settings.speech.voice_id).toBe("clone-fixture");expect(api.test).not.toHaveBeenCalled()
+ await choose("音色","清晰声音");await waitFor(()=>expect(api.settings).toHaveBeenCalledWith({speech:{voice_id:"system-fixture"}}))
+ expect(snapshot.settings.speech.voice_id).toBe("system-fixture");expect(api.test).not.toHaveBeenCalled()
 })
 it("serializes rapid choices and prevents tests from using an in-flight old value",async()=>{
  let finish!:()=>void

@@ -1,4 +1,4 @@
-// Read-only voice discovery. Never synthesize audio to activate a voice.
+// Read-only system voice discovery. Never synthesize audio to activate a voice.
 use super::{endpoint, request_json};
 use crate::{domain::model::SpeechSettings, storage::secrets::get_secret};
 use reqwest::Url;
@@ -10,7 +10,7 @@ use std::collections::HashSet;
 pub struct Voice {
     pub id: String,
     pub name: String,
-    pub description: String,
+    pub description: Vec<String>,
     pub kind: String,
 }
 
@@ -30,7 +30,7 @@ pub async fn available_voices(config: &SpeechSettings) -> Result<Vec<Voice>, Str
 }
 
 async fn query_voices(url: Url, secret: &str) -> Result<Vec<Voice>, String> {
-    let response = request_json(url, secret, json!({"voice_type":"all"}), 2 * 1024 * 1024).await?;
+    let response = request_json(url, secret, json!({"voice_type":"system"}), 2 * 1024 * 1024).await?;
     parse_voices(&response)
 }
 
@@ -43,7 +43,7 @@ fn parse_voices(response: &Value) -> Result<Vec<Voice>, String> {
     let mut seen = HashSet::new();
     let mut voices = Vec::new();
     let mut present = false;
-    for (field, kind) in [("system_voice", "system"), ("voice_cloning", "cloning"), ("voice_generation", "generation")] {
+    for (field, kind) in [("system_voice", "system")] {
         let Some(value) = response.get(field) else { continue };
         present = true;
         if value.is_null() { continue; }
@@ -51,13 +51,13 @@ fn parse_voices(response: &Value) -> Result<Vec<Voice>, String> {
         for row in rows {
             let id = row["voice_id"].as_str().filter(|s| !s.trim().is_empty()).ok_or("音色缺少有效标识")?;
             if !seen.insert(id.to_owned()) { continue; }
-            let name = row["voice_name"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or(id);
+            let name = row["voice_name"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("");
             let description = match &row["description"] {
-                Value::Array(parts) => parts.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("；"),
-                Value::String(text) => text.clone(),
-                _ => String::new(),
+                Value::Array(parts) => parts.iter().filter_map(Value::as_str).filter(|text| !text.trim().is_empty()).map(str::to_owned).collect::<Vec<_>>(),
+                Value::String(text) if !text.trim().is_empty() => vec![text.clone()],
+                _ => Vec::new(),
             };
-            voices.push(Voice { id:id.into(), name:name.chars().take(120).collect(), description:description.chars().take(300).collect(), kind:kind.into() });
+            voices.push(Voice { id:id.into(), name:name.chars().take(120).collect(), description, kind:kind.into() });
         }
     }
     if !present { return Err("音色服务未返回列表".into()); }
@@ -73,7 +73,7 @@ mod tests {
         let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address=listener.local_addr().unwrap();
         let app=Router::new().route("/v1/get_voice",post(|headers:HeaderMap,Json(body):Json<Value>|async move {
-            assert_eq!(headers.get("authorization").unwrap(),"Bearer fixture-not-a-real-key");assert_eq!(body,json!({"voice_type":"all"}));
+            assert_eq!(headers.get("authorization").unwrap(),"Bearer fixture-not-a-real-key");assert_eq!(body,json!({"voice_type":"system"}));
             Json(json!({"base_resp":{"status_code":0},"system_voice":[]}))
         }));
         let server=tokio::spawn(async move{axum::serve(listener,app).await.unwrap()});
@@ -93,11 +93,11 @@ mod tests {
         assert!(voice_endpoint("https://user:secret@example.test/v1").is_err());
     }
     #[test]
-    fn all_account_voice_categories_preserve_exact_ids_and_names() {
+    fn system_voices_preserve_exact_ids_and_ignore_other_categories() {
         let data=json!({"base_resp":{"status_code":0},"system_voice":[{"voice_id":"Chinese (Mandarin)_Fixture","voice_name":"测试音色","description":["清晰","自然"]}],"voice_cloning":[{"voice_id":"clone-fixture","description":[]}],"voice_generation":[{"voice_id":"generated-fixture","voice_name":"生成测试"},{"voice_id":"clone-fixture"}]});
-        let voices=parse_voices(&data).unwrap();assert_eq!(voices.len(),3);
-        assert_eq!(voices[0].id,"Chinese (Mandarin)_Fixture");assert_eq!(voices[0].name,"测试音色");assert_eq!(voices[0].description,"清晰；自然");
-        assert_eq!(voices[1].kind,"cloning");assert_eq!(voices[1].name,"clone-fixture");assert_eq!(voices[2].kind,"generation");
+        let voices=parse_voices(&data).unwrap();assert_eq!(voices.len(),1);
+        assert_eq!(voices[0].id,"Chinese (Mandarin)_Fixture");assert_eq!(voices[0].name,"测试音色");assert_eq!(voices[0].description,vec!["清晰","自然"]);
+        assert_eq!(voices[0].kind,"system");
     }
     #[test]
     fn empty_lists_differ_from_failed_or_malformed_responses() {

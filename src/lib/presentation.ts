@@ -36,6 +36,7 @@ export const sourceKindLabels: Record<string, string> = {
   imap: "IMAP 邮箱",
   mail: "IMAP 邮箱",
   notification: "系统通知",
+  sms: "短信",
   manual: "手动播报",
 }
 export const waitingReasonLabels: Record<string, string> = {

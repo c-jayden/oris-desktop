@@ -602,6 +602,7 @@ impl Core {
     pub async fn save_source(&self, mut s: Source) -> Result<Source, String> {
         let old = self.db.source(&s.id).await?;
         let _sms_guard=if old.kind=="sms" {Some(self.sms_policy.lock().await)} else {None};
+        let old = self.db.source(&s.id).await?;
         if s.id == "mail-env" && config::environment_value("ORIS_IMAP_HOST").is_some() { return Err("此邮箱由环境配置管理，请修改对应 ORIS_IMAP_* 变量后重启".into()); }
         if s.id == "local-ui" || !s.config.is_object() {
             return Err("此来源不可编辑或配置格式无效".into());

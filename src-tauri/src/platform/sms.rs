@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::{collections::HashSet, path::{Path, PathBuf}};
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
-pub struct Watermark { pub identity: String, pub row: i64, pub since_ms: i64 }
+pub struct Watermark { pub identity: String, pub row: i64, pub since_ms: i64, #[serde(default)] pub observed_at: i64 }
 #[derive(Clone)]
 pub struct Message { pub guid: String, pub sender: String, pub body: String, pub service: String, pub received_at: i64 }
 pub struct Batch { pub watermark: Watermark, pub messages: Vec<Message>, pub skipped: usize, pub unsupported: usize, pub initialized: bool }
@@ -51,7 +51,7 @@ pub fn read_batch(path:&Path, prior:Option<Watermark>, now:i64)->Result<Batch,St
     let c=open(path)?;
     let id=identity(path)?;let high=high_water(&c)?;
     let prior=prior.filter(|p|p.identity==id&&p.row<=high);
-    let Some(mut watermark)=prior else{return Ok(Batch{watermark:Watermark{identity:id,row:high,since_ms:now},messages:vec![],skipped:0,unsupported:0,initialized:true});};
+    let Some(mut watermark)=prior else{return Ok(Batch{watermark:Watermark{identity:id,row:high,since_ms:now,observed_at:now},messages:vec![],skipped:0,unsupported:0,initialized:true});};
     // Page metadata first: never fetch historical/iMessage/outgoing bodies.
     let mut s=c.prepare("SELECT ROWID,guid,service,date,is_from_me FROM message WHERE ROWID>?1 ORDER BY ROWID LIMIT 100").map_err(|e|e.to_string())?;
     let rows=s.query_map([watermark.row],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<i64>>(3)?,r.get::<_,Option<i64>>(4)?))).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
@@ -64,7 +64,7 @@ pub fn read_batch(path:&Path, prior:Option<Watermark>, now:i64)->Result<Batch,St
         watermark.row=row;
         let Some(at)=date.and_then(timestamp) else{batch.skipped+=1;continue;};
         let service=service.unwrap_or_default();
-        if outgoing!=Some(0)||!matches!(service.as_str(),"SMS"|"RCS")||at<watermark.since_ms||at>now+60_000 {batch.skipped+=1;continue;}
+        if outgoing!=Some(0)||!matches!(service.as_str(),"SMS"|"RCS")||at<watermark.since_ms||at<watermark.observed_at.saturating_sub(600_000)||at>now+60_000 {batch.skipped+=1;continue;}
         let Some(guid)=guid.filter(|g|!g.is_empty()) else{batch.unsupported+=1;continue;};
         let content:Option<(Option<String>,Option<String>,Option<Vec<u8>>)>=c.query_row(&content_query,[row],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(|e|e.to_string())?;
         let content=content.and_then(|(text,sender,rich)|{
@@ -76,6 +76,10 @@ pub fn read_batch(path:&Path, prior:Option<Watermark>, now:i64)->Result<Batch,St
             _=>batch.unsupported+=1,
         }
     }
+    // Record the last fully drained observation, with ten minutes of forwarding
+    // latency tolerance. Unlike OTP expiry, this is not an age limit relative to
+    // now: messages received during sleep remain eligible.
+    if watermark.row>=high {watermark.observed_at=now;}
     batch.watermark=watermark;Ok(batch)
 }
 #[cfg(test)] mod tests {
@@ -86,5 +90,6 @@ pub fn read_batch(path:&Path, prior:Option<Watermark>, now:i64)->Result<Batch,St
         let batch=read_batch(&p,Some(initial.watermark),now+2000).unwrap();assert_eq!(batch.messages.len(),2);assert_eq!(batch.messages[0].guid,"new");assert_eq!(batch.unsupported,1);assert_eq!(batch.skipped,5);assert!(read_batch(&p,Some(batch.watermark),now+2000).unwrap().messages.is_empty());assert_eq!(c.query_row("SELECT text FROM message WHERE guid='personal'",[],|r|r.get::<_,String>(0)).unwrap(),"private");assert!(open(&p).unwrap().execute("DELETE FROM message",[]).is_err());}
     #[test]fn restarts_page_without_replaying_and_reset_never_replays(){let (_d,p,c)=fixture();let now=1_800_000_000_000;let initial=read_batch(&p,None,now).unwrap();for n in 0..205{insert(&c,&format!("id-{n}"),"SMS",now+1,0,Some("service"));}let a=read_batch(&p,Some(initial.watermark),now+2).unwrap();assert_eq!(a.messages.len(),100);let b=read_batch(&p,Some(a.watermark),now+2).unwrap();assert_eq!(b.messages.len(),100);let z=read_batch(&p,Some(b.watermark),now+2).unwrap();assert_eq!(z.messages.len(),5);c.execute("DELETE FROM message",[]).unwrap();let reset=read_batch(&p,Some(z.watermark),now+3).unwrap();assert!(reset.initialized&&reset.messages.is_empty());}
     #[test]fn delayed_service_notices_and_attributed_bodies_remain_readable(){let (_d,p,c)=fixture();let now=1_800_000_000_000;let baseline=read_batch(&p,None,now).unwrap();c.execute("ALTER TABLE message ADD COLUMN attributedBody BLOB",[]).unwrap();c.execute("INSERT INTO message(guid,handle_id,service,date,is_from_me,attributedBody) VALUES('rich',1,'SMS',?1,0,?2)",rusqlite::params![(now+1000-978_307_200_000)*1_000_000,include_bytes!("../../tests/fixtures/sms/attributed-code.bin").as_slice()]).unwrap();let batch=read_batch(&p,Some(baseline.watermark),now+3_600_000).unwrap();assert_eq!(batch.messages.len(),1);assert!(batch.messages[0].body.contains("482916"));}
+    #[test]fn completed_poll_rejects_old_sync_but_preserves_sleep_backlog_and_forwarding_latency(){let (_d,p,c)=fixture();let now=1_800_000_000_000;let first=read_batch(&p,None,now).unwrap();let observed=read_batch(&p,Some(first.watermark),now+3_600_000).unwrap();insert(&c,"late-sync","SMS",now+1000,0,Some("old sync"));insert(&c,"during-sleep","SMS",now+3_620_000,0,Some("account notice"));insert(&c,"forwarding-delay","SMS",now+3_570_000,0,Some("forwarded service notice"));let resumed=read_batch(&p,Some(observed.watermark),now+7_200_000).unwrap();assert_eq!(resumed.messages.len(),2);assert_eq!(resumed.messages[0].guid,"during-sleep");assert_eq!(resumed.messages[1].guid,"forwarding-delay");assert_eq!(resumed.skipped,1);}
     #[test]fn diagnostics_are_metadata_only_and_fail_closed(){let(d,p,c)=fixture();assert_eq!(inspect(&p)["status"],"readable");c.execute("DROP TABLE handle",[]).unwrap();assert_eq!(inspect(&p)["status"],"unsupported_schema");assert_eq!(inspect(&d.path().join("missing"))["status"],"not_found");assert!(!d.path().join("missing").exists());assert_eq!(timestamp(800_000_000),timestamp(800_000_000_000_000_000));}
 }

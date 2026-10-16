@@ -10,6 +10,7 @@ import {
   Inbox,
   LoaderCircle,
   Mail,
+  MessageSquareText,
   Play,
   Radio,
   RotateCcw,
@@ -141,7 +142,9 @@ export function Welcome({
 function SourceIcon({ sourceId }: { sourceId: string }) {
   const { snapshot } = useWorkspace()
   const kind = snapshot.sources.find((source) => source.id === sourceId)?.kind
-  return kind === "mail" ? (
+  return kind === "sms" ? (
+    <MessageSquareText />
+  ) : kind === "mail" ? (
     <Mail />
   ) : kind === "notification" ? (
     <Radio />

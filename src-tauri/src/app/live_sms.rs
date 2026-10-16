@@ -29,7 +29,13 @@ pub async fn run(core:Arc<Core>){
         if let Some(source)=sources.into_iter().find(|s|s.kind=="sms") {
             if source.enabled {
                 if tick(&core,&source).await.is_err(){native::set_sms_codes_allowed(false);status(&core,Some(&source),json!({"available":false,"status":"read_error","message":"短信读取或保存未完成，未按原文播报；稍后重试。"})).await;}
-            } else {native::set_sms_codes_allowed(false);status(&core,Some(&source),json!({"available":false,"status":"disabled","message":"短信来源已停用，再开启将从新的当前水位开始。"})).await;}
+            } else {
+                native::set_sms_codes_allowed(false);
+                let previous=core.runtime.lock().await.sms_access.clone();
+                if matches!(previous["status"].as_str(),Some("watching"|"needs_ai")) {
+                    status(&core,Some(&source),json!({"available":false,"status":"disabled","message":"短信来源已停用；再次开启后，只接收之后的新短信。"})).await;
+                }
+            }
             core.finish_refresh(&source.id,"短信状态已检查".into(),observed).await;
         } else {native::set_sms_codes_allowed(false);}
         tokio::select!{_=core.refresh_changed.notified()=>{},_=tokio::time::sleep(Duration::from_secs(3))=>{}}
@@ -42,7 +48,7 @@ async fn tick(core:&Arc<Core>,source:&Source)->Result<(),String>{
     let previous=core.db.sms_watermark(&source.id,epoch(source)).await?;
     let settings=core.settings.read().await.clone();
     let has_ai=services::review_missing(&settings.summary,crate::storage::secrets::get_secret("summary").ok().flatten().is_some()).is_empty();
-    if !has_ai&&previous.is_some(){native::set_sms_codes_allowed(false);status(core,Some(source),json!({"available":true,"status":"needs_ai","message":"读取可用，尚未配置分类 AI；水位之后的新短信等待配置，不按原文播报。"})).await;return Ok(());}
+    if !has_ai&&previous.is_some(){native::set_sms_codes_allowed(false);status(core,Some(source),json!({"available":true,"status":"needs_ai","message":"读取可用，尚未配置分类 AI；开启之后的新短信等待配置，不按原文播报。"})).await;return Ok(());}
     if !code_allowed(&settings,&*core.runtime.lock().await) {native::set_sms_codes_allowed(false);}
     let batch=tokio::task::spawn_blocking(move||sms::read_batch(&path,previous,now_ms())).await.map_err(|_|"短信读取未完成")??;
     let mut counts=core.db.sms_counts(&source.id).await?;
@@ -80,8 +86,9 @@ async fn tick(core:&Arc<Core>,source:&Source)->Result<(),String>{
                 }
             }
             Decision::Notice(text)=>{
-                // Only the verified useful summary enters shared speech/storage, not SMS text or codes.
-                core.ingest(current,Incoming{title:format!("{} · 服务短信",sms_policy::source_label(&message)),body:text.clone(),mail_notice:Some(text),event_id:Some(format!("sms:{}",token_hash(&message.guid))),ttl_seconds:Some(86400),..Default::default()},"event",None).await?;
+                // Preserve useful service evidence under normal retention; only its summary is spoken.
+                // All code-bearing/uncertain-code messages took the non-speech branch above.
+                core.ingest(current,Incoming{title:format!("{} · 服务短信",sms_policy::source_label(&message)),body:message.body.clone(),mail_notice:Some(text),event_id:Some(format!("sms:{}",token_hash(&message.guid))),ttl_seconds:Some(86400),..Default::default()},"event",None).await?;
                 core.db.sms_finish(&message.guid,"notice").await?;
             }
             Decision::Ignore=>{counts.skipped+=1;core.db.sms_finish(&message.guid,"ignored").await?;}
@@ -89,7 +96,7 @@ async fn tick(core:&Arc<Core>,source:&Source)->Result<(),String>{
     }
     core.db.sms_checkpoint(&source.id,epoch(source),&batch.watermark).await?;
     core.db.save_sms_counts(&source.id,&counts).await?;
-    status(core,Some(source),json!({"available":true,"status":if has_ai{"watching"}else{"needs_ai"},"message":if !has_ai{"当前水位已建立，请配置分类 AI。"}else if batch.initialized{"当前水位已建立，等待新收到的服务短信；历史记录不会处理。"}else{"正在只读等待新短信；不支持的格式会跳过并计数，实际转发仍需用户验收。"}})).await;
+    status(core,Some(source),json!({"available":true,"status":if has_ai{"watching"}else{"needs_ai"},"message":if !has_ai{"已开始等待新短信，请配置分类 AI。"}else if batch.initialized{"已开始等待新收到的服务短信；历史记录不会处理。"}else{"正在只读等待新短信；不支持的格式会跳过并计数，实际转发仍需用户验收。"}})).await;
     Ok(())
 }
 
@@ -116,6 +123,19 @@ async fn tick(core:&Arc<Core>,source:&Source)->Result<(),String>{
         assert!(matches!(prepare(&db,&excluded,&another,||async{calls.fetch_add(1,Ordering::SeqCst);Err("must not run".into())}).await.unwrap(),Prepared::Excluded));assert_eq!(calls.load(Ordering::SeqCst),1);
         assert!(!policy_still_allows(&excluded,&source,message));let mut disabled=source.clone();disabled.enabled=false;assert!(!policy_still_allows(&disabled,&source,message));
         another.guid="private".into();another.sender="13800138000".into();another.body="晚上一起吃饭".into();assert!(matches!(prepare(&db,&source,&another,||async{calls.fetch_add(1,Ordering::SeqCst);Err("must not run".into())}).await.unwrap(),Prepared::Skipped));assert_eq!(calls.load(Ordering::SeqCst),1);
+    }
+    #[tokio::test]async fn useful_service_notice_enters_shared_queue_but_failures_do_not(){
+        let root=tempfile::tempdir().unwrap();let db=Database::open(&root.path().join("oris.db")).unwrap();let source=source();db.save_source(&source,None).await.unwrap();
+        let message=sms::Message{guid:"service-notice".into(),sender:"Google".into(),body:"【服务通知】账户已激活。请在客户端查看。".into(),service:"SMS".into(),received_at:now_ms()-3_600_000};
+        let response=json!({"category":"important","summary":"账户已激活。","reason":"状态变化","evidence":"账户已激活","deadline":null,"purpose":{"kind":"account","evidence":"账户已激活","substantive_notice":true}}).to_string();
+        let analysis=match prepare(&db,&source,&message,||async{sms_policy::parse(&response,&message)}).await.unwrap(){Prepared::Classified(a)=>a,_=>panic!("expected useful notice")};
+        let text=match sms_policy::decide(&message,&analysis,now_ms()){Decision::Notice(text)=>text,_=>panic!("delayed useful notice must survive")};
+        let (job,_)=db.ingest(source.clone(),Incoming{title:"Google · 服务短信".into(),body:message.body.clone(),mail_notice:Some(text),event_id:Some("service-notice".into()),..Default::default()},"event".into(),None,0).await.unwrap();
+        assert_eq!(job.status,"queued");assert_eq!(job.text,"账户已激活。");assert_eq!(job.original_text,"【服务通知】账户已激活。请在客户端查看。");assert_eq!(job.summary_mode.as_deref(),Some("notice"));
+        let settings=Settings::default();let mut rt=Runtime::default();rt.presence.locked=false;rt.muted=true;
+        assert!(super::super::core::gate(&settings,&rt,&job,false).is_some());assert!(code_allowed(&settings,&rt));
+        rt.muted=false;rt.presence.microphone_busy=true;assert!(super::super::core::gate(&settings,&rt,&job,false).is_some());assert!(code_allowed(&settings,&rt));
+        let mut failed=message;failed.guid="failure".into();assert!(matches!(prepare(&db,&source,&failed,||async{Err("synthetic provider error".into())}).await.unwrap(),Prepared::Failed));assert_eq!(db.jobs().await.unwrap().len(),1);
     }
     #[test]fn visual_codes_ignore_voice_mute_pause_and_meetings_but_never_ignore_lock(){
         let mut rt=Runtime::default();rt.presence.locked=false;let mut settings=Settings::default();settings.presence_enabled=false;assert!(code_allowed(&settings,&rt));rt.muted=true;rt.user_paused=true;settings.muted=true;assert!(code_allowed(&settings,&rt));rt.muted=false;rt.presence.microphone_busy=true;assert!(code_allowed(&settings,&rt));rt.presence.microphone_busy=false;rt.presence.locked=true;assert!(!code_allowed(&settings,&rt));

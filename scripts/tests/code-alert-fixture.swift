@@ -21,7 +21,7 @@ final class FakeClipboard: OrisCodeClipboard {
             guard let directory = ProcessInfo.processInfo.environment["ORIS_FIXTURE_OUTPUT"], let view = alerts.view else { return }
             view.layoutSubtreeIfNeeded()
             func descendants(_ parent: NSView) -> [NSView] { parent.subviews.flatMap { [$0] + descendants($0) } }
-            let close = descendants(view).compactMap { $0 as? NSButton }.first { $0.toolTip == "关闭" }!
+            let close = descendants(view).compactMap { $0 as? NSButton }.first { $0.toolTip == orisUI("关闭") }!
             let closeRect = view.convert(close.bounds, from: close)
             assert(closeRect.maxX >= view.bounds.maxX - 20 && closeRect.maxX <= view.bounds.maxX - 12)
             assert(view.logoView.image != nil)
@@ -136,6 +136,42 @@ final class FakeClipboard: OrisCodeClipboard {
             let frame = OrisCodeAlertLayout.frame(in: area)
             assert(area.contains(frame) && frame.maxX == area.maxX - 16 && frame.maxY == area.maxY - 16)
         }
+        // Exercise both app languages with a fake clipboard and off-screen panels.
+        let catalogData = try Data(contentsOf: URL(fileURLWithPath: "src/locales/en.json"))
+        let english = try JSONSerialization.jsonObject(with: catalogData) as! [String: String]
+        func language(_ value: String) throws {
+            let strings = value == "en" ? english : english.mapValues { _ in "" }
+            let localized = value == "en" ? strings : Dictionary(uniqueKeysWithValues: english.keys.map { ($0, $0) })
+            let data = try JSONSerialization.data(withJSONObject: ["language": value, "strings": localized])
+            String(data: data, encoding: .utf8)!.withCString { orisUISetLanguage($0) }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            alerts.refreshLanguage()
+        }
+        try language("en")
+        let localizedSample = OrisCodeAlert(id: "language-fixture", source: "用户原始来源", subject: "用户原始标题", code: "ABC123", expires_at: now + 60_000)
+        clipboard.succeeds = true
+        assert(alerts.enqueue(localizedSample))
+        assert(alerts.view!.copyButton.title == "Copy")
+        assert(alerts.view!.statusLabel.stringValue == "Copied to clipboard")
+        assert(alerts.view!.purposeLabel.stringValue == "用户原始标题")
+        assert(alerts.view!.sourceLabel.stringValue == "From 用户原始来源 · Verification code")
+        try capture("native-code-alert-en.png")
+        let copiedBeforeLanguageChange = clipboard.writes.count
+        try language("zh")
+        assert(alerts.view!.copyButton.title == "复制")
+        assert(alerts.view!.statusLabel.stringValue == "已复制到剪贴板")
+        assert(alerts.view!.codeLabel.stringValue == "ABC123")
+        assert(clipboard.writes.count == copiedBeforeLanguageChange)
+        try capture("native-code-alert-zh.png")
+        try language("en")
+        clipboard.succeeds = false
+        assert(!alerts.view!.copyCode(automatic: false))
+        assert(alerts.view!.copyButton.title == "Retry copy")
+        assert(alerts.view!.statusLabel.stringValue == "Copy failed. Try again")
+        try capture("native-code-alert-en-retry.png")
+        assert(orisUI("还有 {0} 条新提醒", ["2"]) == "More notifications: 2")
+        alerts.dismiss()
+        try language("zh")
         print("PASS: native panel rendering, truthful clipboard states, manual retry, FIFO, dedupe, close, expiry, lock guard and multi-display point geometry; real clipboard untouched")
     }
 }

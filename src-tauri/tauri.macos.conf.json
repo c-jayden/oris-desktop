@@ -2,7 +2,9 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "bundle": {
     "resources": {
-      "resources/native/": "native/"
+      "resources/native/": "native/",
+      "resources/en.lproj/": "en.lproj/",
+      "resources/zh-Hans.lproj/": "zh-Hans.lproj/"
     }
   }
 }

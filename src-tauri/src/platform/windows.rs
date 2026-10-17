@@ -18,7 +18,7 @@ pub(crate) mod ffi {
         pub fn oris_win_set_block_callback(callback: extern "C" fn());
         pub fn oris_win_set_activity_callback(callback: extern "C" fn());
         pub fn oris_win_protect(bytes: *const u8, length: i32, decrypt: i32, output: *mut *mut u8, output_length: *mut i32) -> i32;
-        pub fn oris_win_choose_script() -> *mut c_char;
+        pub fn oris_win_choose_script(title:*const u16) -> *mut c_char;
         pub fn oris_face_embedding(bytes: *const u8, width: i32, height: i32, detector: *const c_char, recognizer: *const c_char,
             embedding: *mut f32, metrics: *mut f32, error: *mut c_char, capacity: i32) -> i32;
     }
@@ -63,8 +63,9 @@ impl Drop for ChildJob {
 }
 
 pub fn choose_script() -> Result<Value, String> {
-    std::thread::spawn(|| {
-        let value = unsafe { take_json(ffi::oris_win_choose_script()) }?;
+    let title:Vec<u16>=crate::domain::ui_language::text(crate::domain::ui_language::current(),"选择要运行的脚本或程序",&[]).encode_utf16().chain(Some(0)).collect();
+    std::thread::spawn(move || {
+        let value = unsafe { take_json(ffi::oris_win_choose_script(title.as_ptr())) }?;
         if let Some(error) = value["error"].as_str() { return Err(error.to_owned()); }
         Ok(value)
     }).join().map_err(|_| "File chooser thread stopped".to_string())?

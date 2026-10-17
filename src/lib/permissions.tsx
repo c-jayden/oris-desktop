@@ -1,3 +1,5 @@
+import { t } from "@/lib/i18n"
+import { useLanguage } from "@/lib/use-language"
 // Read system permissions for optional feature setup and diagnostics.
 import {
   createContext,
@@ -37,6 +39,8 @@ interface PermissionsState {
 const PermissionsContext = createContext<PermissionsState | null>(null)
 
 export function PermissionsProvider({ children }: { children: ReactNode }) {
+  useLanguage()
+
   const preview = !desktopAvailable()
   const [report, setReport] = useState<PermissionReport | null>(null)
   const [checking, setChecking] = useState(!preview)
@@ -81,7 +85,7 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
           // A failed check must not leave an old approved result on screen.
           setReport(null)
           setAccepted(false)
-          setError(`无法读取系统授权状态：${errorText(failure)}`)
+          setError(t("无法读取系统授权状态：{0}", [errorText(failure)]))
         }
         initialCheck.current = false
         return false

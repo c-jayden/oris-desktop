@@ -1,6 +1,36 @@
 // A non-activating native panel. Codes live only in memory and are never logged.
 import AppKit
 
+// Rust supplies this subset from the shared application catalog after settings load.
+private var orisUICopy: [String: String] = [:]
+func orisUI(_ key: String, _ arguments: [String] = []) -> String {
+    let template = orisUICopy[key] ?? key
+    // Resolve placeholders without interpreting placeholders inside user values.
+    let expression = try! NSRegularExpression(pattern: #"\{([0-9]+)\}"#)
+    let matches = expression.matches(in: template, range: NSRange(template.startIndex..., in: template))
+    var output = template
+    for match in matches.reversed() {
+        guard let numberRange = Range(match.range(at: 1), in: template),
+              let index = Int(template[numberRange]), arguments.indices.contains(index),
+              let range = Range(match.range, in: output) else { continue }
+        output.replaceSubrange(range, with: arguments[index])
+    }
+    return output
+}
+weak var orisScriptPanel: NSOpenPanel?
+@_cdecl("oris_ui_set_language")
+public func orisUISetLanguage(_ pointer: UnsafePointer<CChar>?) {
+    guard let pointer, let data = String(cString: pointer).data(using: .utf8),
+          let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let strings = payload["strings"] as? [String: String] else { return }
+    DispatchQueue.main.async {
+        orisUICopy = strings
+        orisScriptPanel?.title = orisUI("选择要运行的脚本或程序")
+        orisScriptPanel?.prompt = orisUI("选择")
+        OrisCodeAlerts.shared.refreshLanguage()
+    }
+}
+
 protocol OrisCodeClipboard { func write(_ value: String) -> Bool }
 final class OrisSystemCodeClipboard: OrisCodeClipboard {
     func write(_ value: String) -> Bool {
@@ -24,9 +54,10 @@ final class OrisCodeCopyState {
     init(code: String, clipboard: OrisCodeClipboard) { self.code = code; self.clipboard = clipboard }
     @discardableResult func copy(automatic: Bool) -> Bool {
         copied = !code.isEmpty && clipboard.write(code)
-        status = copied ? "已复制到剪贴板" : "复制失败，请重试"
+        status = orisUI(copied ? "已复制到剪贴板" : "复制失败，请重试")
         return copied
     }
+    func refreshLanguage() { if !status.isEmpty { status = orisUI(copied ? "已复制到剪贴板" : "复制失败，请重试") } }
     func clear() { code = ""; status = ""; copied = false }
 }
 enum OrisCodeAlertLayout {
@@ -92,20 +123,26 @@ final class OrisCodeAlertView: NSView {
     let codeLabel: NSTextField
     let statusLabel = NSTextField(labelWithString: "")
     let countLabel = NSTextField(labelWithString: "")
-    let copyButton = OrisCodeCopyButton(title: "复制", target: nil, action: nil)
+    let copyButton = OrisCodeCopyButton(title: orisUI("复制"), target: nil, action: nil)
     let sourceLabel: NSTextField
     let purposeLabel: NSTextField
+    private let originalSource: String
+    private let originalSubject: String
+    private let isServiceMessage: Bool
+    private var pendingCount = 0
     let logoView = NSImageView()
     let statusIcon = NSImageView()
-    let closeButton = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "关闭")!, target: nil, action: nil)
+    let closeButton = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: orisUI("关闭"))!, target: nil, action: nil)
     var onClose: (() -> Void)?
     var mayCopy: (() -> Bool)?
     override var isFlipped: Bool { true }
     init(alert: OrisCodeAlert, clipboard: OrisCodeClipboard, logo: NSImage? = OrisCodeAlertAssets.logo) {
+        originalSource = alert.source; originalSubject = alert.subject
+        isServiceMessage = alert.id.hasPrefix("sms:")
         model = OrisCodeCopyState(code: alert.code, clipboard: clipboard)
         codeLabel = NSTextField(labelWithString: alert.code)
-        sourceLabel = NSTextField(labelWithString: "来自 \(alert.source.isEmpty ? "邮件" : alert.source) · 验证码")
-        purposeLabel = NSTextField(wrappingLabelWithString: alert.subject.isEmpty ? "身份验证" : alert.subject)
+        sourceLabel = NSTextField(labelWithString: orisUI("来自 {0} · 验证码", [alert.source.isEmpty ? orisUI("邮件") : alert.source]))
+        purposeLabel = NSTextField(wrappingLabelWithString: isServiceMessage ? orisUI("登录或身份验证") : (alert.subject.isEmpty ? orisUI("身份验证") : alert.subject))
         super.init(frame: NSRect(x: 0, y: 0, width: 384, height: 192))
         wantsLayer = true
         layer?.backgroundColor = OrisCodeColors.background.cgColor
@@ -121,15 +158,15 @@ final class OrisCodeAlertView: NSView {
         sourceLabel.toolTip = sourceLabel.stringValue
         closeButton.isBordered = false; closeButton.contentTintColor = OrisCodeColors.secondary
         closeButton.target = self; closeButton.action = #selector(closeClicked)
-        closeButton.toolTip = "关闭"; closeButton.setAccessibilityLabel("关闭验证码提醒")
+        closeButton.toolTip = orisUI("关闭"); closeButton.setAccessibilityLabel(orisUI("关闭验证码提醒"))
         purposeLabel.font = .systemFont(ofSize: 14, weight: .medium)
         purposeLabel.textColor = OrisCodeColors.secondary; purposeLabel.alignment = .center
         purposeLabel.maximumNumberOfLines = 2; purposeLabel.lineBreakMode = .byWordWrapping
         purposeLabel.toolTip = purposeLabel.stringValue
-        codeLabel.setAccessibilityLabel("验证码")
+        codeLabel.setAccessibilityLabel(orisUI("验证码"))
         copyButton.isBordered = false; copyButton.focusRingType = .exterior
         copyButton.target = self; copyButton.action = #selector(copyClicked)
-        copyButton.setAccessibilityLabel("复制验证码")
+        copyButton.setAccessibilityLabel(orisUI("复制验证码"))
         statusLabel.font = .systemFont(ofSize: 13)
         statusLabel.textColor = OrisCodeColors.secondary
         statusIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 18, weight: .regular)
@@ -156,7 +193,7 @@ final class OrisCodeAlertView: NSView {
         let purposeY = 16 + headerHeight + 18
         purposeLabel.frame = NSRect(x: 18, y: purposeY, width: width, height: purposeHeight)
         let rowY = purposeY + purposeHeight + 10
-        let buttonWidth: CGFloat = copyButton.title == "复制" ? 76 : 90
+        let buttonWidth = max(76, ceil((copyButton.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width) + 44)
         let available = max(1, width - buttonWidth - 16)
         var fontSize: CGFloat = 40
         var attributes: [NSAttributedString.Key: Any] = [:]
@@ -183,7 +220,8 @@ final class OrisCodeAlertView: NSView {
     }
     required init?(coder: NSCoder) { nil }
     func setPendingCount(_ count: Int) {
-        countLabel.stringValue = count == 0 ? "" : "还有 \(count) 条新提醒"
+        pendingCount = count
+        countLabel.stringValue = count == 0 ? "" : orisUI("还有 {0} 条新提醒", [String(count)])
         countLabel.isHidden = count == 0; needsLayout = true
     }
     @discardableResult func copyCode(automatic: Bool) -> Bool {
@@ -194,9 +232,20 @@ final class OrisCodeAlertView: NSView {
         statusIcon.image = NSImage(systemSymbolName: result ? "checkmark.circle" : "exclamationmark.circle", accessibilityDescription: nil)
         statusIcon.contentTintColor = result ? OrisCodeColors.success : OrisCodeColors.failure
         statusLabel.setAccessibilityValue(model.status)
-        copyButton.title = result ? "复制" : "重试复制"
+        copyButton.title = orisUI(result ? "复制" : "重试复制")
         copyButton.needsDisplay = true; needsLayout = true
         return result
+    }
+    func refreshLanguage() {
+        sourceLabel.stringValue = orisUI("来自 {0} · 验证码", [originalSource.isEmpty ? orisUI("邮件") : originalSource])
+        sourceLabel.toolTip = sourceLabel.stringValue
+        purposeLabel.stringValue = isServiceMessage ? orisUI("登录或身份验证") : (originalSubject.isEmpty ? orisUI("身份验证") : originalSubject)
+        purposeLabel.toolTip = purposeLabel.stringValue
+        closeButton.toolTip = orisUI("关闭"); closeButton.setAccessibilityLabel(orisUI("关闭验证码提醒"))
+        codeLabel.setAccessibilityLabel(orisUI("验证码")); copyButton.setAccessibilityLabel(orisUI("复制验证码"))
+        model.refreshLanguage(); statusLabel.stringValue = model.status
+        copyButton.title = orisUI(model.status.isEmpty || model.copied ? "复制" : "重试复制")
+        setPendingCount(pendingCount); copyButton.needsDisplay = true; needsLayout = true
     }
     @objc private func copyClicked() { _ = copyCode(automatic: false) }
     @objc private func closeClicked() { onClose?() }
@@ -235,6 +284,7 @@ final class OrisCodeAlerts {
         if current == nil { showNext() } else { updateCount() }
         return true
     }
+    func refreshLanguage() { view?.refreshLanguage(); reposition() }
     private func reposition() {
         guard let panel else { return }
         let screen = NSScreen.screens.first(where: { $0.visibleFrame.contains(NSPoint(x: panel.frame.midX, y: panel.frame.midY)) }) ?? NSScreen.main

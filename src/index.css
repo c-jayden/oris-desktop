@@ -1590,3 +1590,34 @@ html { overflow: clip; }
 .voice-description-tooltip > div { display: flex; flex-direction: column; gap: 6px; }
 
 .voice-picker [data-slot="select-trigger"] { text-align: left; }
+
+/* English copy expands; controls grow without changing IDs, drafts, or interaction. */
+html[lang="en"] [data-slot="button"]:not([data-size^="icon"]) {
+  height: auto;
+  min-height: 1.75rem;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-block: 0.35rem;
+}
+html[lang="en"] [data-slot="select-trigger"] {
+  height: auto;
+  min-height: 2rem;
+}
+html[lang="en"] [data-slot="select-value"],
+html[lang="en"] [data-slot="select-item"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html[lang="en"] .settings-nav button { overflow-wrap: anywhere; line-height: 1.45; }
+html[lang="en"] .topbar-actions,
+html[lang="en"] .voice-audition-actions,
+html[lang="en"] .mail-results-toolbar { flex-wrap: wrap; }
+html[lang="en"] .permission-actions { flex-shrink: 0; }
+@media (max-width: 760px) {
+  html[lang="en"] .topbar { align-items: flex-start; flex-wrap: wrap; }
+  html[lang="en"] .form-columns { grid-template-columns: minmax(0, 1fr); }
+}
+
+html[lang="en"] .brand-wordmark { min-width: 0; }
+html[lang="en"] .brand-subtitle { white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }

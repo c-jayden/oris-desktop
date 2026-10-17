@@ -1,5 +1,8 @@
-// Shared UI component: Modal dialogs with keyboard focus handling.
 "use client"
+
+import { t } from "@/lib/i18n"
+import { useLanguage } from "@/lib/use-language"
+// Shared UI component: Modal dialogs with keyboard focus handling.
 
 import * as React from "react"
 import { cn } from "cn"
@@ -11,24 +14,32 @@ import { XIcon } from "lucide-react"
 function Dialog({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Root>) {
+  useLanguage()
+
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
 }
 
 function DialogTrigger({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Trigger>) {
+  useLanguage()
+
   return <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} />
 }
 
 function DialogPortal({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Portal>) {
+  useLanguage()
+
   return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />
 }
 
 function DialogClose({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Close>) {
+  useLanguage()
+
   return <DialogPrimitive.Close data-slot="dialog-close" {...props} />
 }
 
@@ -36,6 +47,8 @@ function DialogOverlay({
   className,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Overlay>) {
+  useLanguage()
+
   return (
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
@@ -49,6 +62,8 @@ function DialogOverlay({
 }
 
 function DialogBody({ children }: { children: React.ReactNode }) {
+  useLanguage()
+
   const bodyRef = React.useRef<HTMLDivElement>(null)
   React.useLayoutEffect(() => {
     const body = bodyRef.current
@@ -87,6 +102,8 @@ function DialogContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
+  useLanguage()
+
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -105,10 +122,10 @@ function DialogContent({
               variant="ghost"
               className="absolute top-2 right-2"
               size="icon-sm"
-              aria-label="关闭"
+              aria-label={t("关闭")}
             >
               <XIcon />
-              <span className="sr-only">关闭</span>
+              <span className="sr-only">{t("关闭")}</span>
             </Button>
           </DialogPrimitive.Close>
         )}
@@ -118,6 +135,8 @@ function DialogContent({
 }
 
 function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
+  useLanguage()
+
   return (
     <div
       data-slot="dialog-header"
@@ -135,6 +154,8 @@ function DialogFooter({
 }: React.ComponentProps<"div"> & {
   showCloseButton?: boolean
 }) {
+  useLanguage()
+
   return (
     <div
       data-slot="dialog-footer"
@@ -147,7 +168,7 @@ function DialogFooter({
       {children}
       {showCloseButton && (
         <DialogPrimitive.Close asChild>
-          <Button variant="outline">关闭</Button>
+          <Button variant="outline">{t("关闭")}</Button>
         </DialogPrimitive.Close>
       )}
     </div>
@@ -158,6 +179,8 @@ function DialogTitle({
   className,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Title>) {
+  useLanguage()
+
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
@@ -174,6 +197,8 @@ function DialogDescription({
   className,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Description>) {
+  useLanguage()
+
   return (
     <DialogPrimitive.Description
       data-slot="dialog-description"

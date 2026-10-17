@@ -1,3 +1,5 @@
+import { t, setLanguage } from "@/lib/i18n"
+import { useLanguage } from "@/lib/use-language"
 // Share one Rust state snapshot, loading state, and action feedback across the UI.
 import {
   createContext,
@@ -47,6 +49,8 @@ interface Workspace {
 const WorkspaceContext = createContext<Workspace | null>(null)
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
+  useLanguage()
+
   const [snapshot, setSnapshot] = useState<Snapshot>(previewSnapshot)
   const [loading, setLoading] = useState(true)
   const [ready, setReady] = useState(false)
@@ -82,6 +86,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const next = await api.snapshot()
       if (mounted.current && request === lastSnapshotRequest.current) {
         committedPreferences.current={theme:next.settings.theme,salutation:next.settings.salutation}
+        setLanguage(next.settings.output_language ?? "zh")
         setSnapshot(projectPreferences(next))
         setReady(true)
       }
@@ -99,7 +104,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         setConfirmation(null)
         if (scope === feedbackEpoch.current) setFeedback({
           id: ++feedbackSequence.current,
-          message: `无法读取本机状态：${errorText(error)}`,
+          message: t("无法读取本机状态：{0}", [errorText(error)]),
           error: true,
         })
       }
@@ -128,7 +133,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         if (active)
           setFeedback({
             id: ++feedbackSequence.current,
-            message: `状态监听未连接：${errorText(error)}`,
+            message: t("状态监听未连接：{0}", [errorText(error)]),
             error: true,
           })
       })
@@ -209,7 +214,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       } catch(error) {
         for(const key of fields)if(preferenceWrites.current.get(key)?.version===version){preferenceWrites.current.delete(key);currentIntent=true}
         if(mounted.current)setSnapshot(current=>projectPreferences({...current,settings:{...current.settings,...committedPreferences.current}}))
-        if(currentIntent&&scope===feedbackEpoch.current&&mounted.current)setFeedback({id:++feedbackSequence.current,message:`偏好未保存，已恢复原值：${errorText(error)}`,error:true,operation:"preferences"})
+        if(currentIntent&&scope===feedbackEpoch.current&&mounted.current)setFeedback({id:++feedbackSequence.current,message:t("偏好未保存，已恢复原值：{0}", [errorText(error)]),error:true,operation:"preferences"})
         return false
       } finally {
         preferenceCount.current--;if(!preferenceCount.current)inFlight.current.delete("preferences")

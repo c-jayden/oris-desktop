@@ -1,5 +1,7 @@
 # Output language and concise automatic speech
 
+Historical milestone for commit `b6e132d`. The subsequent full-interface extension is documented in [Application language acceptance](I18N_ACCEPTANCE_2026-10-17.md).
+
 ## Behavior
 
 - One persisted `output_language` setting accepts `zh` or `en`. Existing JSON/TOML settings default to Chinese. This controls generated summaries and spoken prose, not UI localization.

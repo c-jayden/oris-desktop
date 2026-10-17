@@ -163,6 +163,7 @@ impl Core {
         config::validate_environment()?;
         config::apply_environment(&mut settings);
         config::validate(&settings)?;
+        native::set_ui_language(&settings.output_language);
         let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
         let mut runtime = Runtime::default();
         runtime.muted = settings.muted;
@@ -510,6 +511,7 @@ impl Core {
             return Err(error);
         }
         *guard = new.clone();
+        if old.output_language != new.output_language { native::set_ui_language(&new.output_language); }
         drop(guard);
         {
             let mut rt = self.runtime.lock().await;

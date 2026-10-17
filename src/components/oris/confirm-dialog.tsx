@@ -1,3 +1,5 @@
+import { systemText, t } from "@/lib/i18n"
+import { useLanguage } from "@/lib/use-language"
 // Shared confirmation UI for destructive or irreversible changes.
 import { useState } from "react"
 import {
@@ -33,6 +35,8 @@ export function ConfirmDialog({
   onClose: () => void
   onConfirm: () => void
 }) {
+  useLanguage()
+
   const [retained, setRetained] = useState(confirmation)
   if (confirmation && confirmation !== retained) setRetained(confirmation)
   const content = confirmation ?? retained
@@ -45,24 +49,23 @@ export function ConfirmDialog({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{content?.title}</DialogTitle>
-          <DialogDescription>{content?.description}</DialogDescription>
+          <DialogTitle>{systemText(content?.title)}</DialogTitle>
+          <DialogDescription>{systemText(content?.description)}</DialogDescription>
         </DialogHeader>
         {error && (
           <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
+            <AlertDescription>{systemText(error)}</AlertDescription>
           </Alert>
         )}
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={onClose}>
-            取消
-          </Button>
+            {t("取消")}</Button>
           <BusyButton
             busy={busy}
             variant={content?.destructive ? "destructive" : "default"}
             onClick={onConfirm}
           >
-            {content?.label}
+            {systemText(content?.label)}
           </BusyButton>
         </DialogFooter>
       </DialogContent>

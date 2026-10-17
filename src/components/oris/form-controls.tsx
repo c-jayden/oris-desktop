@@ -1,3 +1,5 @@
+import { t } from "@/lib/i18n"
+import { useLanguage } from "@/lib/use-language"
 // Small shared form controls for busy buttons, choices, and settings rows.
 import {
   useId,
@@ -33,6 +35,8 @@ export function TextField({
   action,
   ...props
 }: ComponentProps<typeof Input> & { label: string; description?: string; action?: ReactNode }) {
+  useLanguage()
+
   const generated = useId()
   const id = props.id ?? generated
   return (
@@ -58,6 +62,8 @@ export function NumberField({
   onValueChange: (value: number) => void
   precision?: number
 }) {
+  useLanguage()
+
   const [draft, setDraft] = useState<string | null>(null)
   const generated = useId()
   const id = props.id ?? generated
@@ -109,7 +115,7 @@ export function NumberField({
         <InputGroupAddon align="inline-end" className="number-stepper-actions">
           <InputGroupButton
             size="icon-sm"
-            aria-label={`增加${label}`}
+            aria-label={t("增加{0}", [label])}
             aria-controls={id}
             disabled={
               unavailable ||
@@ -124,7 +130,7 @@ export function NumberField({
           </InputGroupButton>
           <InputGroupButton
             size="icon-sm"
-            aria-label={`减少${label}`}
+            aria-label={t("减少{0}", [label])}
             aria-controls={id}
             disabled={
               unavailable ||
@@ -163,6 +169,8 @@ export function ChoiceField({
   wrapOptions?: boolean
   action?: ReactNode
 }) {
+  useLanguage()
+
   const id = useId()
   const control = (
     <Select value={value} onValueChange={onChange} disabled={disabled}>
@@ -202,6 +210,8 @@ export function Preference({
   onChange: (value: boolean) => void
   disabled?: boolean
 }) {
+  useLanguage()
+
   const id = useId()
   return (
     <div className="preference-row">
@@ -225,6 +235,8 @@ export function BusyButton({
   disabled,
   ...props
 }: ComponentProps<typeof Button> & { busy?: boolean; children: ReactNode }) {
+  useLanguage()
+
   return (
     <Button
       {...props}

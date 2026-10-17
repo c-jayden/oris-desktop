@@ -129,7 +129,7 @@ extern "C" int oris_win_protect(const unsigned char* bytes, int length, int decr
     return copy ? 0 : ERROR_NOT_ENOUGH_MEMORY;
 }
 
-extern "C" char* oris_win_choose_script() {
+extern "C" char* oris_win_choose_script(const wchar_t* title) {
     HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     if (FAILED(initialized)) return oris_copy_json("{\"error\":\"File dialog must run on its own UI thread\"}");
     std::string result = "{\"path\":null}";
@@ -138,7 +138,7 @@ extern "C" char* oris_win_choose_script() {
         HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
         if (SUCCEEDED(hr)) {
             dialog->SetOptions(FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM);
-            dialog->SetTitle(L"Choose an executable or script interpreter");
+            dialog->SetTitle(title);
             hr = dialog->Show(nullptr);
             if (SUCCEEDED(hr)) {
                 Microsoft::WRL::ComPtr<IShellItem> item;

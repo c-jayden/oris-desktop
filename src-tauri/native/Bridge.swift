@@ -423,11 +423,13 @@ public func orisChooseScript() -> UnsafeMutablePointer<CChar>? {
     var path: String? = nil
     let show = {
         let panel = NSOpenPanel()
-        panel.title = "选择要运行的脚本或程序"
-        panel.prompt = "选择"
+        panel.title = orisUI("选择要运行的脚本或程序")
+        panel.prompt = orisUI("选择")
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
+        orisScriptPanel = panel
         if panel.runModal() == .OK { path = panel.url?.path }
+        orisScriptPanel = nil
     }
     if Thread.isMainThread { show() } else { DispatchQueue.main.sync(execute: show) }
     return jsonCString(["path": path as Any? ?? NSNull()])
@@ -442,7 +444,7 @@ public func orisSetActivityCallback(_ callback: (@convention(c) () -> Void)?) {
             guard let menu = note.object as? NSMenu else { return }
             // Match our own tray menu, not a text-field or system context menu.
             let titles = Set(menu.items.map { $0.title })
-            if titles.contains("打开收件箱") && titles.contains("退出 ORIS") { callback?() }
+            if (titles.contains("打开 ORIS") && titles.contains("退出 ORIS")) || (titles.contains("Open ORIS") && titles.contains("Quit ORIS")) { callback?() }
         })
     }
 }

@@ -432,3 +432,13 @@ pub fn set_sms_codes_allowed(allowed:bool){
     #[cfg(target_os="macos")] unsafe { unsafe extern "C" {fn oris_code_alert_set_sms_allowed(allowed:i32);} oris_code_alert_set_sms_allowed(i32::from(allowed)); }
     #[cfg(not(target_os="macos"))] let _=allowed;
 }
+
+// Update app-owned native labels on the main queue; system permission dialogs stay OS-owned.
+pub fn set_ui_language(language:&str) {
+    crate::domain::ui_language::set(language);
+    #[cfg(target_os="macos")]
+    if let Ok(payload)=std::ffi::CString::new(crate::domain::ui_language::native_catalog(language).to_string()) {
+        unsafe { unsafe extern "C" {fn oris_ui_set_language(payload:*const std::ffi::c_char);} oris_ui_set_language(payload.as_ptr()); }
+    }
+    #[cfg(not(target_os="macos"))] let _=language;
+}

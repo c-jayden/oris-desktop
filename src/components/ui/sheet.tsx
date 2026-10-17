@@ -1,3 +1,5 @@
+import { t } from "@/lib/i18n"
+import { useLanguage } from "@/lib/use-language"
 // Shared UI component: Side panels used when details do not fit beside a list.
 import * as React from "react"
 import { cn } from "cn"
@@ -7,24 +9,32 @@ import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
+  useLanguage()
+
   return <SheetPrimitive.Root data-slot="sheet" {...props} />
 }
 
 function SheetTrigger({
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Trigger>) {
+  useLanguage()
+
   return <SheetPrimitive.Trigger data-slot="sheet-trigger" {...props} />
 }
 
 function SheetClose({
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Close>) {
+  useLanguage()
+
   return <SheetPrimitive.Close data-slot="sheet-close" {...props} />
 }
 
 function SheetPortal({
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Portal>) {
+  useLanguage()
+
   return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />
 }
 
@@ -32,6 +42,8 @@ function SheetOverlay({
   className,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Overlay>) {
+  useLanguage()
+
   return (
     <SheetPrimitive.Overlay
       data-slot="sheet-overlay"
@@ -54,6 +66,8 @@ function SheetContent({
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
 }) {
+  useLanguage()
+
   return (
     <SheetPortal>
       <SheetOverlay />
@@ -73,11 +87,11 @@ function SheetContent({
               variant="ghost"
               className="absolute top-3 right-3"
               size="icon-sm"
-              aria-label="关闭"
+              aria-label={t("关闭")}
               tooltip=""
             >
               <XIcon />
-              <span className="sr-only">关闭</span>
+              <span className="sr-only">{t("关闭")}</span>
             </Button>
           </SheetPrimitive.Close>
         )}
@@ -87,6 +101,8 @@ function SheetContent({
 }
 
 function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
+  useLanguage()
+
   return (
     <div
       data-slot="sheet-header"
@@ -97,6 +113,8 @@ function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
 }
 
 function SheetFooter({ className, ...props }: React.ComponentProps<"div">) {
+  useLanguage()
+
   return (
     <div
       data-slot="sheet-footer"
@@ -110,6 +128,8 @@ function SheetTitle({
   className,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Title>) {
+  useLanguage()
+
   return (
     <SheetPrimitive.Title
       data-slot="sheet-title"
@@ -126,6 +146,8 @@ function SheetDescription({
   className,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Description>) {
+  useLanguage()
+
   return (
     <SheetPrimitive.Description
       data-slot="sheet-description"

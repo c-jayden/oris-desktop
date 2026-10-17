@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n"
 import type { MailReviewRun } from "./api"
 export function hasStartedReview(run: MailReviewRun) {
   if (run.analysis_started !== undefined) return run.analysis_started
@@ -11,12 +12,12 @@ export function visibleReviewTask(runs:MailReviewRun[]) {
   })[0]
 }
 export function reviewTaskLabel(run:MailReviewRun) {
-  if(run.state==="ready" && hasStartedReview(run))return run.failed>0?"待重试":"已有分析记录"
-  if(["queued","running"].includes(run.state))return `${run.state==="queued"?"排队中":"分析中"} ${run.completed+run.failed}/${run.total}`
-  const partial=run.failed>0?"部分完成 · ":""
-  if(run.summary_status==="completed")return `${partial}已播报`
-  if(run.summary_status==="playing")return `${partial}播报中`
-  if(["queued","synthesizing","paused","pending_summary"].includes(run.summary_status??""))return `${partial}已加入待播`
-  if(run.summary_status)return ({failed:"播报失败",cancelled:"汇总已取消",skipped:"汇总已跳过",expired:"汇总已过期",cleared:"汇总已清理",filtered:"无需播报"}[run.summary_status]??"已有汇总")
-  return ({completed:"结果就绪",partial:"部分失败",failed:"分析失败",cancelled:"已取消",interrupted:"已中断",ready:"待分析"}[run.state]??run.state)
+  if(run.state==="ready" && hasStartedReview(run))return run.failed>0?t("待重试"):t("已有分析记录")
+  if(["queued","running"].includes(run.state))return `${run.state==="queued"?t("排队中"):t("分析中")} ${run.completed+run.failed}/${run.total}`
+  const partial=run.failed>0?t("部分完成 · "):""
+  if(run.summary_status==="completed")return t("{0}已播报", [partial])
+  if(run.summary_status==="playing")return t("{0}播报中", [partial])
+  if(["queued","synthesizing","paused","pending_summary"].includes(run.summary_status??""))return t("{0}已加入待播", [partial])
+  if(run.summary_status)return ({failed:t("播报失败"),cancelled:t("汇总已取消"),skipped:t("汇总已跳过"),expired:t("汇总已过期"),cleared:t("汇总已清理"),filtered:t("无需播报")}[run.summary_status]??t("已有汇总"))
+  return ({completed:t("结果就绪"),partial:t("部分失败"),failed:t("分析失败"),cancelled:t("已取消"),interrupted:t("已中断"),ready:t("待分析")}[run.state]??run.state)
 }

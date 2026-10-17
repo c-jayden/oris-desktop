@@ -1,3 +1,4 @@
+import { t, systemText, appLocale, getLanguage } from "@/lib/i18n"
 // Turn backend values into labels and times for display. Do not change app state here.
 import type { Job } from "./api"
 
@@ -6,68 +7,68 @@ export function isUnspoken(job: Job): boolean {
 }
 
 export const jobStatusLabels: Record<string, string> = {
-  received: "已接收",
-  pending_summary: "等待整理",
-  collecting: "等待合并",
-  summarizing: "正在整理",
-  queued: "待播报",
-  preparing: "正在合成",
-  synthesizing: "正在合成",
-  playing: "播放中",
-  paused: "已暂停",
-  played: "已播报",
-  completed: "已播报",
-  skipped: "已跳过",
-  cancelled: "已取消",
-  failed: "失败",
-  interrupted: "已中断",
-  expired: "已过期",
-  filtered: "已过滤",
+  get received() { return t("已接收") },
+  get pending_summary() { return t("等待整理") },
+  get collecting() { return t("等待合并") },
+  get summarizing() { return t("正在整理") },
+  get queued() { return t("待播报") },
+  get preparing() { return t("正在合成") },
+  get synthesizing() { return t("正在合成") },
+  get playing() { return t("播放中") },
+  get paused() { return t("已暂停") },
+  get played() { return t("已播报") },
+  get completed() { return t("已播报") },
+  get skipped() { return t("已跳过") },
+  get cancelled() { return t("已取消") },
+  get failed() { return t("失败") },
+  get interrupted() { return t("已中断") },
+  get expired() { return t("已过期") },
+  get filtered() { return t("已过滤") },
 }
 
 export const presenceLabels: Record<string, string> = {
-  unknown: "在场状态未知",
-  present: "在场",
-  away: "已离开",
-  locked: "屏幕已锁定",
+  get unknown() { return t("在场状态未知") },
+  get present() { return t("在场") },
+  get away() { return t("已离开") },
+  get locked() { return t("屏幕已锁定") },
 }
 export const sourceKindLabels: Record<string, string> = {
-  webhook: "Webhook / 外部 AI",
-  imap: "IMAP 邮箱",
-  mail: "IMAP 邮箱",
-  notification: "系统通知",
-  sms: "短信",
-  manual: "手动播报",
+  get webhook() { return t("Webhook / 外部 AI") },
+  get imap() { return t("IMAP 邮箱") },
+  get mail() { return t("IMAP 邮箱") },
+  get notification() { return t("系统通知") },
+  get sms() { return t("短信") },
+  get manual() { return t("手动播报") },
 }
 export const waitingReasonLabels: Record<string, string> = {
-  identity_required: "等待本人身份确认",
-  identity_expired: "身份已过期，等待核验",
-  not_present: "等待本人回来",
-  away: "等待本人回来",
-  locked: "等待解锁",
-  unknown: "等待确认在场状态",
-  paused: "自动播报已暂停",
-  quiet: "勿扰中",
-  quiet_mode: "勿扰中",
-  dnd: "勿扰中",
-  camera_unavailable: "摄像头不可用",
-  summary_failed: "摘要失败",
-  minimax_key_missing: "请先配置 MiniMax API Key",
-  muted: "已静音",
-  private_verification_required: "等待在场确认",
-  automatic_disabled: "手动播报模式",
-  refreshing: "正在检查新消息",
-  awaiting_summary: "正在整理消息",
-  collecting: "等待同一会话消息合并",
-  source_disabled: "来源已暂停",
-  not_configured: "尚未配置",
+  get identity_required() { return t("等待本人身份确认") },
+  get identity_expired() { return t("身份已过期，等待核验") },
+  get not_present() { return t("等待本人回来") },
+  get away() { return t("等待本人回来") },
+  get locked() { return t("等待解锁") },
+  get unknown() { return t("等待确认在场状态") },
+  get paused() { return t("自动播报已暂停") },
+  get quiet() { return t("勿扰中") },
+  get quiet_mode() { return t("勿扰中") },
+  get dnd() { return t("勿扰中") },
+  get camera_unavailable() { return t("摄像头不可用") },
+  get summary_failed() { return t("摘要失败") },
+  get minimax_key_missing() { return t("请先配置 MiniMax API Key") },
+  get muted() { return t("已静音") },
+  get private_verification_required() { return t("等待在场确认") },
+  get automatic_disabled() { return t("手动播报模式") },
+  get refreshing() { return t("正在检查新消息") },
+  get awaiting_summary() { return t("正在整理消息") },
+  get collecting() { return t("等待同一会话消息合并") },
+  get source_disabled() { return t("来源已暂停") },
+  get not_configured() { return t("尚未配置") },
 }
 
 export function statusLabel(status: string) {
   return jobStatusLabels[status] ?? status
 }
 export function reasonLabel(reason?: string | null) {
-  return reason ? (waitingReasonLabels[reason] ?? reason) : ""
+  return reason ? (waitingReasonLabels[reason] ?? systemText(reason)) : ""
 }
 export function relativeTime(value: number | string) {
   const timestamp =
@@ -78,10 +79,10 @@ export function relativeTime(value: number | string) {
       : Date.parse(value)
   if (!Number.isFinite(timestamp)) return "—"
   const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60000))
-  if (minutes < 1) return "刚刚"
-  if (minutes < 60) return `${minutes} 分钟前`
-  if (minutes < 1440) return `${Math.floor(minutes / 60)} 小时前`
-  return new Date(timestamp).toLocaleDateString("zh-CN", {
+  if (minutes < 1) return t("刚刚")
+  if (minutes < 60) return getLanguage() === "en" ? new Intl.RelativeTimeFormat(appLocale()).format(-minutes,"minute") : t("{0} 分钟前", [minutes])
+  if (minutes < 1440) return getLanguage() === "en" ? new Intl.RelativeTimeFormat(appLocale()).format(-Math.floor(minutes / 60),"hour") : t("{0} 小时前", [Math.floor(minutes / 60)])
+  return new Date(timestamp).toLocaleDateString(appLocale(), {
     month: "short",
     day: "numeric",
   })
@@ -94,7 +95,7 @@ export function fullTime(value: number | string) {
         : value
       : Date.parse(value)
   return Number.isFinite(timestamp)
-    ? new Date(timestamp).toLocaleString("zh-CN", { hour12: false })
+    ? new Date(timestamp).toLocaleString(appLocale(), { hour12: false })
     : "—"
 }
 export function playbackTime(milliseconds: number) {
@@ -102,20 +103,24 @@ export function playbackTime(milliseconds: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
 }
 export function errorText(error: unknown) {
-  return error instanceof Error
+  return systemText(error instanceof Error
     ? error.message
     : typeof error === "string"
       ? error
-      : "操作没有完成，请稍后重试。"
+      : t("操作没有完成，请稍后重试。"))
 }
 
 // Older records may contain stacked replay markers. Keep their stored text intact.
-export function jobTitle(title: string): string {
-  return title.replace(/^(?:重播 · ){2,}/u, "重播 · ") || "直接播报"
+export function jobTitle(title: string, kind?: string): string {
+  if (kind === "mail_review" || kind === "briefing") return systemText(title)
+  const normalized = title.replace(/^(?:重播 · ){2,}/u, "重播 · ")
+  if (normalized.startsWith("重播 · ")) return t("重播 · ") + normalized.slice("重播 · ".length)
+  if (kind === "webhook_batch") return normalized.replace(/ · (合并摘要|等待整理)$/, (_,label: string) => ` · ${systemText(label)}`)
+  return normalized || t("直接播报")
 }
 
 // Only generated greetings use this preference; stored messages keep their original text.
 export function sampleGreeting(salutation: string = ""): string {
   const address = salutation.trim()
-  return `晚上好${address ? `，${address}` : ""}。我是 ORIS。新的消息已经整理好了，我们先处理最重要的一件。`
+  return t("晚上好{0}。我是 ORIS。新的消息已经整理好了，我们先处理最重要的一件。", [address ? `${getLanguage() === "en" ? ", " : "，"}${address}` : ""])
 }

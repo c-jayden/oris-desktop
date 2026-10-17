@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n"
 import type { Snapshot } from "./api"
 export function summaryReadiness(snapshot: Snapshot) {
   if (snapshot.summary_readiness) return snapshot.summary_readiness
@@ -7,4 +8,4 @@ export function summaryReadiness(snapshot: Snapshot) {
   if (!snapshot.secret_status.summary) missing.push("key")
   return { ready: missing.length === 0, missing }
 }
-export const summaryMissingLabel = (missing: string[]) => missing.map(key => ({service:"有效服务地址",model:"模型",key:"可用密钥"}[key] || "摘要配置")).join("、")
+export const summaryMissingLabel = (missing: string[]) => missing.map(key => ({service:t("有效服务地址"),model:t("模型"),key:t("可用密钥")}[key] || t("摘要配置"))).join("、")

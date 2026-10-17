@@ -14,7 +14,6 @@ use crate::{
 
 use std::sync::Arc;
 use tauri::{
-    menu::{Menu, MenuItem},
     tray::{MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager,
 };
@@ -29,10 +28,7 @@ pub fn run() {
         Err(error) => {
             eprintln!("ORIS startup stopped: {error}");
             // A launch from Finder has no terminal. Explain why startup was safely refused.
-            let _ = std::process::Command::new("/usr/bin/osascript").args([
-                "-e", "on run argv\ndisplay alert \"ORIS 暂未启动\" message (item 1 of argv) as warning\nend run",
-                &error,
-            ]).status();
+            show_startup_failure(&error);
             return;
         }
     };
@@ -43,9 +39,7 @@ pub fn run() {
             .and_then(storage::env_file::install);
         if let Err(error) = environment {
             eprintln!("ORIS environment initialization failed (contents redacted)");
-            let _ = std::process::Command::new("/usr/bin/osascript").args([
-                "-e", "on run argv\ndisplay alert \"ORIS 配置未载入\" message (item 1 of argv) as warning\nend run", &error,
-            ]).status();
+            show_startup_failure(&error);
             return;
         }
         Some(storage.directory.join(".env"))
@@ -153,11 +147,8 @@ pub fn run() {
                 tauri::async_runtime::block_on(async { core.runtime.lock().await.shortcut_error = Some(error); });
             }
             core::register_system_callback(&core);
-            let show = MenuItem::with_id(app, "show", "打开 ORIS", true, None::<&str>)?;
-            let pause = MenuItem::with_id(app, "pause", "静音 / 恢复播报", true, None::<&str>)?;
-            let check = MenuItem::with_id(app, "check", "检查消息并播报", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "退出 ORIS", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &check, &pause, &quit])?;
+            let language=tauri::async_runtime::block_on(async {core.settings.read().await.output_language.clone()});
+            let menu=platform::tray::menu(app.handle(),&language)?;
             let tray = TrayIconBuilder::with_id("oris")
                 // A separate alpha-only mark lets macOS choose the menu-bar color.
                 .icon(tauri::include_image!("icons/tray/36x36.png"))
@@ -248,9 +239,16 @@ pub fn run() {
     if result.is_err() {
         log::error!("ORIS_START_FAILED; details redacted");
         #[cfg(all(target_os = "macos", feature = "isolated-release"))]
-        let _ = std::process::Command::new("/usr/bin/osascript").args([
-            "-e", "display alert \"ORIS 暂未启动\" message \"配置或初始化失败。请检查 ~/.oris/config.toml、.env 和 logs；原有数据不会被重置。\" as warning",
-        ]).status();
+        show_startup_failure("配置或初始化失败。请检查 ~/.oris/config.toml、.env 和 logs；原有数据不会被重置。");
         eprintln!("ORIS startup failed; inspect configuration and application logs (details redacted)");
     }
+}
+
+#[cfg(all(target_os="macos",feature="isolated-release"))]
+fn show_startup_failure(error:&str) {
+    let language=domain::ui_language::current();
+    let title=if domain::ui_language::ready(){domain::ui_language::text(language,"ORIS 暂未启动",&[])}else{"ORIS could not start / ORIS 暂未启动".into()};
+    let detail=domain::ui_language::text(language,error,&[]);
+    let message=if domain::ui_language::ready(){detail}else{format!("Application preferences could not be loaded. Original diagnostic / 原始诊断：\n{detail}")};
+    let _=std::process::Command::new("/usr/bin/osascript").args(["-e","on run argv\ndisplay alert (item 1 of argv) message (item 2 of argv) as warning\nend run",&title,&message]).status();
 }

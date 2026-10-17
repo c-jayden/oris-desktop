@@ -1,3 +1,4 @@
+import { setLanguage } from "@/lib/i18n"
 // @vitest-environment jsdom
 import { beforeAll, beforeEach, afterEach, afterAll, expect, it, vi } from "vitest"
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
@@ -16,12 +17,13 @@ vi.mock("./form-controls",async original=>{
 beforeAll(()=>{Element.prototype.scrollIntoView=vi.fn();vi.stubGlobal("ResizeObserver",class{observe(){}unobserve(){}disconnect(){}})})
 afterAll(()=>vi.unstubAllGlobals())
 beforeEach(()=>{
+ setLanguage("zh")
  vi.clearAllMocks();vi.mocked(api.settings).mockReset();vi.mocked(api.secret).mockReset()
  snapshot=structuredClone(previewSnapshot);snapshot.secret_status.minimax=true;snapshot.secret_origins={minimax:"env_file",summary:"missing"}
  vi.mocked(api.voices).mockResolvedValue([{id:"system-fixture",name:"清晰声音",kind:"system",language:"zh",description:["测试音色"]}])
  vi.mocked(api.outputDevices).mockResolvedValue([{id:"usb",name:"USB 耳机",is_default:false}])
  vi.mocked(api.secret).mockResolvedValue(undefined)
- vi.mocked(api.settings).mockImplementation(async(patch:SettingsPatch)=>{snapshot.settings={...snapshot.settings,...patch,speech:{...snapshot.settings.speech,...patch.speech},summary:{...snapshot.settings.summary,...patch.summary},server:{...snapshot.settings.server,...patch.server},shortcuts:{...snapshot.settings.shortcuts,...patch.shortcuts}};return snapshot.settings})
+ vi.mocked(api.settings).mockImplementation(async(patch:SettingsPatch)=>{snapshot.settings={...snapshot.settings,...patch,speech:{...snapshot.settings.speech,...patch.speech},summary:{...snapshot.settings.summary,...patch.summary},server:{...snapshot.settings.server,...patch.server},shortcuts:{...snapshot.settings.shortcuts,...patch.shortcuts}};setLanguage(snapshot.settings.output_language);return snapshot.settings})
 })
 afterEach(async()=>{cleanup();await new Promise(resolve=>setTimeout(resolve,0))})
 async function choose(label:string,option:string){await act(async()=>{});const control=screen.getByRole("combobox",{name:label});await waitFor(()=>expect(control).toBeEnabled());if(control.tagName==="SELECT"){const item=await screen.findByRole("option",{name:option});fireEvent.change(control,{target:{value:(item as HTMLOptionElement).value}})}else{act(()=>control.focus());fireEvent.keyDown(control,{key:"ArrowDown"});fireEvent.click(await screen.findByRole("option",{name:option}))}}
@@ -128,12 +130,12 @@ it("saves output language without replacing the saved voice and refreshes compat
  vi.mocked(api.voices).mockImplementation(async()=>snapshot.settings.output_language==="en"?[{id:"English_Fixture",name:"English voice",kind:"system",language:"en",description:["English voice"]}]:[{id:"system-fixture",name:"清晰声音",kind:"system",language:"zh",description:["中文声音"]}])
  const old=snapshot.settings.speech.voice_id
  render(<VoiceSettings />)
- await choose("摘要与播报语言","English")
+ await choose("应用语言","English")
  await waitFor(()=>expect(api.settings).toHaveBeenCalledWith({output_language:"en"}))
  await waitFor(()=>expect(api.voices).toHaveBeenCalledTimes(2))
  expect(snapshot.settings.speech.voice_id).toBe(old)
- expect(screen.getByText(/请重新选择；原设置未改动/)).toBeInTheDocument()
- await choose("音色","English voice")
+ expect(screen.getByText(/previous selection is preserved/)).toBeInTheDocument()
+ await choose("Voice","English voice")
  expect(snapshot.settings.speech.voice_id).toBe("English_Fixture")
  expect(api.test).not.toHaveBeenCalled();expect(api.sample).not.toHaveBeenCalled()
 })
@@ -141,7 +143,7 @@ it("saves output language without replacing the saved voice and refreshes compat
 it("retains a failed language choice for retry without loading an unsaved language",async()=>{
  vi.mocked(api.settings).mockRejectedValueOnce(new Error("disk unavailable"))
  render(<VoiceSettings />)
- await choose("摘要与播报语言","English")
+ await choose("应用语言","English")
  await screen.findByText(/语言未保存/)
  expect(snapshot.settings.output_language).toBe("zh")
  expect(api.voices).toHaveBeenCalledTimes(1)

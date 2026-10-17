@@ -1,3 +1,5 @@
+import { t } from "@/lib/i18n"
+import { useLanguage } from "@/lib/use-language"
 // Map app events to fixed scripts and show the results of past script runs.
 import { useRef, useState, type FormEvent } from "react"
 import {
@@ -49,10 +51,10 @@ import {
 } from "@/components/oris/form-controls"
 
 const triggers = [
-  { value: "message.received", label: "收到新消息" },
-  { value: "summary.ready", label: "摘要已准备好" },
-  { value: "speech.completed", label: "播报完成" },
-  { value: "presence.returned", label: "本人回到电脑前" },
+  { value: "message.received", get label() { return t("收到新消息") } },
+  { value: "summary.ready", get label() { return t("摘要已准备好") } },
+  { value: "speech.completed", get label() { return t("播报完成") } },
+  { value: "presence.returned", get label() { return t("本人回到电脑前") } },
 ]
 
 // Edit fixed script settings. Message content never becomes an executable command.
@@ -63,6 +65,8 @@ function RuleEditor({
   rule: AutomationRule | null
   onClose: () => void
 }) {
+  useLanguage()
+
   const origin = useRef<HTMLElement | null>(document.activeElement instanceof HTMLElement ? document.activeElement : null)
   const [closing, setClosing] = useState(false)
   const close = () => setClosing(true)
@@ -93,7 +97,7 @@ function RuleEditor({
             rule.trigger === "presence.returned" ? null : rule.source_id,
           args: args.split("\n").filter((line) => line.length > 0),
         }),
-      "自动化已保存"
+      t("自动化已保存")
     )
     if (ok) close()
   }
@@ -106,10 +110,9 @@ function RuleEditor({
     >
       <DialogContent className="sm:max-w-xl mail-source-dialog" onCloseAutoFocus={event => { event.preventDefault(); origin.current?.focus(); onClose() }}>
         <DialogHeader>
-          <DialogTitle>{original ? "编辑自动化" : "添加自动化"}</DialogTitle>
+          <DialogTitle>{original ? t("编辑自动化") : t("添加自动化")}</DialogTitle>
           <DialogDescription>
-            在指定事件发生时执行固定程序，消息内容通过 JSON 标准输入传入。
-          </DialogDescription>
+            {t("在指定事件发生时执行固定程序，消息内容通过 JSON 标准输入传入。")}</DialogDescription>
         </DialogHeader>
         <form
           onInvalidCapture={(event) => { setInvalid(true); revealInvalidField(event, setSection) }}
@@ -119,23 +122,23 @@ function RuleEditor({
         >
           <div className="dialog-form">
             <Tabs className="editor-tabs" value={section} onValueChange={setSection}>
-              <TabsList variant="line" aria-label="自动化设置"><TabsTrigger value="basic" id="automation-basic-tab" aria-controls="automation-basic-panel">基本设置</TabsTrigger><TabsTrigger value="advanced" id="automation-advanced-tab" aria-controls="automation-advanced-panel">参数与高级设置</TabsTrigger></TabsList>
-              {invalid && <p className="form-hint" role="alert">请检查当前页中未填写或超出范围的项目。</p>}
+              <TabsList variant="line" aria-label={t("自动化设置")}><TabsTrigger value="basic" id="automation-basic-tab" aria-controls="automation-basic-panel">{t("基本设置")}</TabsTrigger><TabsTrigger value="advanced" id="automation-advanced-tab" aria-controls="automation-advanced-panel">{t("参数与高级设置")}</TabsTrigger></TabsList>
+              {invalid && <p className="form-hint" role="alert">{t("请检查当前页中未填写或超出范围的项目。")}</p>}
             <FieldGroup>
               <div className="flex flex-col gap-5" id="automation-basic-panel" role="tabpanel" aria-labelledby="automation-basic-tab" data-form-section="basic" hidden={section !== "basic"}>
               <TextField
-                label="名称"
+                label={t("名称")}
                 value={rule.name}
                 onChange={(event) =>
                   setRule({ ...rule, name: event.target.value })
                 }
                 required
                 maxLength={80}
-                placeholder="例如：播报完成后更新工作灯"
+                placeholder={t("例如：播报完成后更新工作灯")}
               />
               <div className="form-columns">
                 <ChoiceField
-                  label="触发事件"
+                  label={t("触发事件")}
                   value={rule.trigger}
                   onChange={(trigger) =>
                     setRule({
@@ -149,7 +152,7 @@ function RuleEditor({
                 />
                 {rule.trigger !== "presence.returned" && (
                   <ChoiceField
-                    label="限定来源"
+                    label={t("限定来源")}
                     disabled={rule.trigger === "presence.returned"}
                     value={
                       rule.trigger === "presence.returned"
@@ -163,7 +166,7 @@ function RuleEditor({
                       })
                     }
                     options={[
-                      { value: "all", label: "所有来源" },
+                      { value: "all", label: t("所有来源") },
                       ...snapshot.sources.map((source) => ({
                         value: source.id,
                         label: source.name,
@@ -187,22 +190,21 @@ function RuleEditor({
                           name:
                             current.name ||
                             selected.path!.split("/").pop() ||
-                            "自动化",
+                            t("自动化"),
                         }))
                     })
                   }
                 >
-                  选择脚本或程序
-                </BusyButton>
+                  {t("选择脚本或程序")}</BusyButton>
                 <span className="form-hint break-all">
-                  {rule.executable || "尚未选择文件"}
+                  {rule.executable || t("尚未选择文件")}
                 </span>
               </div>
               </div>
               <div id="automation-advanced-panel" role="tabpanel" aria-labelledby="automation-advanced-tab" data-form-section="advanced" hidden={section !== "advanced"}>
                 <FieldGroup>
                   <TextField
-                    label="手动填写程序路径"
+                    label={t("手动填写程序路径")}
                     value={rule.executable}
                     onChange={(event) =>
                       setRule({ ...rule, executable: event.target.value })
@@ -211,24 +213,23 @@ function RuleEditor({
                     pattern="/.*"
                     placeholder="/absolute/path/to/script"
                     spellCheck={false}
-                    description="脚本需要可执行权限和正确的解释器声明；不会自动交给 Shell 解析。"
+                    description={t("脚本需要可执行权限和正确的解释器声明；不会自动交给 Shell 解析。")}
                   />
                   <Field>
-                    <FieldLabel htmlFor="automation-args">固定参数</FieldLabel>
+                    <FieldLabel htmlFor="automation-args">{t("固定参数")}</FieldLabel>
                     <Textarea
                       id="automation-args"
                       value={args}
                       onChange={(event) => setArgs(event.target.value)}
                       rows={3}
                       spellCheck={false}
-                      placeholder="每行一个参数，可留空"
+                      placeholder={t("每行一个参数，可留空")}
                     />
                     <FieldDescription>
-                      参数按原值传入，不执行变量替换或命令插值。
-                    </FieldDescription>
+                      {t("参数按原值传入，不执行变量替换或命令插值。")}</FieldDescription>
                   </Field>
                   <NumberField
-                    label="最长执行时间（秒）"
+                    label={t("最长执行时间（秒）")}
                     value={rule.timeout_seconds}
                     onValueChange={(value) =>
                       setRule({
@@ -245,8 +246,8 @@ function RuleEditor({
             </FieldGroup>
             </Tabs>
             <Preference
-              label="启用这条自动化"
-              description="开启后符合条件的事件会自动运行此程序。"
+              label={t("启用这条自动化")}
+              description={t("开启后符合条件的事件会自动运行此程序。")}
               checked={rule.enabled}
               onChange={(enabled) => setRule({ ...rule, enabled })}
             />
@@ -259,15 +260,13 @@ function RuleEditor({
               onClick={close}
               disabled={pending.has("automation-save")}
             >
-              取消
-            </Button>
+              {t("取消")}</Button>
             <BusyButton
               type="submit"
               busy={pending.has("automation-save")}
               disabled={!rule.executable.trim()}
             >
-              保存自动化
-            </BusyButton>
+              {t("保存自动化")}</BusyButton>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -276,6 +275,8 @@ function RuleEditor({
 }
 
 export function AutomationsPage() {
+  useLanguage()
+
   const { snapshot, pending, perform, confirm } = useWorkspace()
   const [editor, setEditor] = useState<{ rule: AutomationRule | null } | null>(
     null
@@ -285,22 +286,18 @@ export function AutomationsPage() {
     <div className="content-page">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="section-heading">让消息带动下一步</h2>
+          <h2 className="section-heading">{t("让消息带动下一步")}</h2>
           <p className="section-description">
-            调用你明确配置的本机程序，把重复动作交给事件。
-          </p>
+            {t("调用你明确配置的本机程序，把重复动作交给事件。")}</p>
         </div>
         <Button variant="outline" onClick={() => setEditor({ rule: null })}>
           <Plus data-icon="inline-start" />
-          添加规则
-        </Button>
+          {t("添加规则")}</Button>
       </div>
       <Alert>
         <Terminal />
         <AlertDescription>
-          只运行固定的程序路径与参数。原始消息、摘要或 AI
-          回复均不会被当作命令执行。
-        </AlertDescription>
+          {t("只运行固定的程序路径与参数。原始消息、摘要或 AI 回复均不会被当作命令执行。")}</AlertDescription>
       </Alert>
       {snapshot.automations.length === 0 ? (
         <Empty className="min-h-64">
@@ -308,14 +305,12 @@ export function AutomationsPage() {
             <EmptyMedia variant="icon">
               <Code2 />
             </EmptyMedia>
-            <EmptyTitle>还没有自动化规则</EmptyTitle>
+            <EmptyTitle>{t("还没有自动化规则")}</EmptyTitle>
             <EmptyDescription>
-              例如，收到消息时更新状态灯，或播报完成后运行自己的脚本。
-            </EmptyDescription>
+              {t("例如，收到消息时更新状态灯，或播报完成后运行自己的脚本。")}</EmptyDescription>
           </EmptyHeader>
           <Button variant="outline" onClick={() => setEditor({ rule: null })}>
-            创建第一条规则
-            <ArrowRight data-icon="inline-end" />
+            {t("创建第一条规则")}<ArrowRight data-icon="inline-end" />
           </Button>
         </Empty>
       ) : (
@@ -334,8 +329,8 @@ export function AutomationsPage() {
                   {rule.source_id
                     ? snapshot.sources.find(
                         (source) => source.id === rule.source_id
-                      )?.name || "来源已删除"
-                    : "所有来源"}
+                      )?.name || t("来源已删除")
+                    : t("所有来源")}
                 </p>
                 <p className="font-mono">{rule.executable}</p>
               </div>
@@ -343,7 +338,7 @@ export function AutomationsPage() {
                 <Button
                   variant="ghost"
                   size="icon"
-                  aria-label={`编辑 ${rule.name}`}
+                  aria-label={t("编辑 {0}", [rule.name])}
                   onClick={() => setEditor({ rule })}
                 >
                   <Settings2 />
@@ -351,13 +346,13 @@ export function AutomationsPage() {
                 <Button
                   variant="ghost"
                   size="icon"
-                  aria-label={`删除 ${rule.name}`}
+                  aria-label={t("删除 {0}", [rule.name])}
                   onClick={() =>
                     confirm({
-                      title: `删除“${rule.name}”？`,
+                      title: t("删除“{0}”？", [rule.name]),
                       description:
-                        "此规则将停止触发，已经发生的执行记录按数据保留规则处理。",
-                      label: "删除规则",
+                        t("此规则将停止触发，已经发生的执行记录按数据保留规则处理。"),
+                      label: t("删除规则"),
                       destructive: true,
                       onConfirm: () => api.deleteAutomation(rule.id),
                     })
@@ -366,7 +361,7 @@ export function AutomationsPage() {
                   <Trash2 />
                 </Button>
                 <Switch
-                  aria-label={`启用 ${rule.name}`}
+                  aria-label={t("启用 {0}", [rule.name])}
                   checked={rule.enabled}
                   disabled={pending.has(`automation:${rule.id}`)}
                   onCheckedChange={(enabled) => {
@@ -380,7 +375,7 @@ export function AutomationsPage() {
           ))}
         </div>
       )}
-      {latest && <><Separator className="form-separator" /><div className="flex items-center justify-between gap-3"><h3 className="section-heading">最近一次执行</h3><AutomationHistory /></div><AutomationRunRow key={latest.id} run={latest} /></>}
+      {latest && <><Separator className="form-separator" /><div className="flex items-center justify-between gap-3"><h3 className="section-heading">{t("最近一次执行")}</h3><AutomationHistory /></div><AutomationRunRow key={latest.id} run={latest} /></>}
       {editor && (
         <RuleEditor
           key={editor.rule?.id || "new"}

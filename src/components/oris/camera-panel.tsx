@@ -1,3 +1,5 @@
+import { systemText, t } from "@/lib/i18n"
+import { useLanguage } from "@/lib/use-language"
 // Show frames from the native camera session also used for identity checks.
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Camera, RefreshCw, Square } from "lucide-react"
@@ -17,6 +19,8 @@ export function CameraPanel({
   busy: boolean
   onDeviceChange: (id: string) => Promise<boolean>
 }) {
+  useLanguage()
+
   const [devices, setDevices] = useState<CameraDevice[]>([])
   const [loading, setLoading] = useState(false)
   const [starting, setStarting] = useState(false)
@@ -36,7 +40,7 @@ export function CameraPanel({
       const result = await api.cameraDevices()
       if (mounted.current && request === listRequest.current) {
         setDevices(result)
-        setError(result.length ? null : "未发现摄像头，请连接设备后刷新。")
+        setError(result.length ? null : t("未发现摄像头，请连接设备后刷新。"))
       }
     } catch (failure) {
       if (mounted.current && request === listRequest.current)
@@ -89,15 +93,15 @@ export function CameraPanel({
         const frame = await api.cameraFrame(id)
         if (!active || session.current !== id) return
         if (!frame.active || frame.error)
-          throw new Error(frame.error || "摄像头预览已停止")
+          throw new Error(frame.error || t("摄像头预览已停止"))
         if (frame.image && frame.sequence !== sequence) {
           if (!/^data:image\/(?:jpeg|png);base64,/.test(frame.image))
-            throw new Error("摄像头返回了无效画面")
+            throw new Error(t("摄像头返回了无效画面"))
           sequence = frame.sequence
           lastFrame = Date.now()
           setImage(frame.image)
         } else if (Date.now() - lastFrame > 5000) {
-          throw new Error("未收到新的摄像头画面，请检查设备是否被占用或断开。")
+          throw new Error(t("未收到新的摄像头画面，请检查设备是否被占用或断开。"))
         }
         // Poll only one frame at a time. This also keeps the native preview lease alive.
         timer = setTimeout(() => {
@@ -148,37 +152,37 @@ export function CameraPanel({
     }
   }
   const options = [
-    { value: "default", label: "跟随系统默认摄像头" },
+    { value: "default", label: t("跟随系统默认摄像头") },
     ...devices.map((device) => ({
       value: device.id,
-      label: device.name + (device.is_default ? "（系统默认）" : ""),
+      label: device.name + (device.is_default ? t("（系统默认）") : ""),
     })),
   ]
   if (!options.some((option) => option.value === deviceId))
-    options.push({ value: deviceId, label: "已选摄像头（当前未连接）" })
+    options.push({ value: deviceId, label: t("已选摄像头（当前未连接）") })
 
   return (
     <div className="camera-panel">
-      <div className="camera-preview" aria-label="摄像头实时预览">
+      <div className="camera-preview" aria-label={t("摄像头实时预览")}>
         {image ? (
-          <img src={image} alt="当前摄像头实时画面" draggable={false} />
+          <img src={image} alt={t("当前摄像头实时画面")} draggable={false} />
         ) : (
           <div className="camera-preview-empty">
             <Camera aria-hidden="true" />
             <span>
               {starting || preview
-                ? "正在等待摄像头画面…"
-                : "点击「测试摄像头」查看画面"}
+                ? t("正在等待摄像头画面…")
+                : t("点击「测试摄像头」查看画面")}
             </span>
           </div>
         )}
         {image && (
-          <span className="camera-preview-live">实时预览 · 仅本机</span>
+          <span className="camera-preview-live">{t("实时预览 · 仅本机")}</span>
         )}
       </div>
       <div className="camera-panel-controls">
         <ChoiceField
-          label="摄像头设备"
+          label={t("摄像头设备")}
           action={<BusyButton
             variant="outline"
             busy={loading}
@@ -187,8 +191,7 @@ export function CameraPanel({
             }}
           >
             <RefreshCw data-icon="inline-start" />
-            刷新设备
-          </BusyButton>}
+            {t("刷新设备")}</BusyButton>}
           value={deviceId}
           options={options}
           onChange={(id) => {
@@ -197,7 +200,7 @@ export function CameraPanel({
           disabled={busy || starting || changing}
           description={
             preview
-              ? `正在使用：${preview.device_name}`
+              ? t("正在使用：{0}", [preview.device_name])
               : undefined
           }
         />
@@ -210,8 +213,7 @@ export function CameraPanel({
               }}
             >
               <Square data-icon="inline-start" />
-              停止预览
-            </Button>
+              {t("停止预览")}</Button>
           ) : (
             <BusyButton
               busy={starting}
@@ -221,16 +223,14 @@ export function CameraPanel({
               }}
             >
               <Camera data-icon="inline-start" />
-              测试摄像头
-            </BusyButton>
+              {t("测试摄像头")}</BusyButton>
           )}
         </div>
         <p className="form-hint">
-          录入前请确保画面清晰且只有你一人。离开页面或锁屏后关闭预览。
-        </p>
+          {t("录入前请确保画面清晰且只有你一人。离开页面或锁屏后关闭预览。")}</p>
         {error && (
           <p className="camera-error" role="alert">
-            {error}
+            {systemText(error)}
           </p>
         )}
       </div>

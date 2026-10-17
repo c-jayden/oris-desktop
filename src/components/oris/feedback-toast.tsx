@@ -1,3 +1,5 @@
+import { systemText, t } from "@/lib/i18n"
+import { useLanguage } from "@/lib/use-language"
 // Own the dismiss timer so hover/focus resumes with a fresh three-second grace period.
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react"
 import { Toast } from "radix-ui"
@@ -9,6 +11,8 @@ export function FeedbackToast({ feedback, onDismiss }: {
   feedback: { id: number; message: string; error: boolean } | null
   onDismiss: () => void
 }) {
+  useLanguage()
+
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const interaction = useRef({ hovered: false, focused: false })
   const activeId = useRef(feedback?.id)
@@ -31,7 +35,7 @@ export function FeedbackToast({ feedback, onDismiss }: {
     return clear
   }, [feedback?.id, feedback?.message, feedback?.error, schedule, clear, feedback])
   return (
-    <Toast.Provider label="操作提示">
+    <Toast.Provider label={t("操作提示")}>
       {createPortal(<>
         {feedback && <Toast.Root
           open
@@ -52,13 +56,13 @@ export function FeedbackToast({ feedback, onDismiss }: {
         >
           {feedback.error ? <CircleAlert aria-hidden="true" /> : <Check aria-hidden="true" />}
           <Toast.Description className="feedback-toast-copy" tabIndex={feedback.error ? 0 : undefined}>
-            {feedback.message}
+            {systemText(feedback.message)}
           </Toast.Description>
           <Toast.Close asChild>
-            <Button variant="ghost" size="icon-sm" aria-label="关闭提示"><X /></Button>
+            <Button variant="ghost" size="icon-sm" aria-label={t("关闭提示")}><X /></Button>
           </Toast.Close>
         </Toast.Root>}
-        <Toast.Viewport className="feedback-viewport" label="操作提示" />
+        <Toast.Viewport className="feedback-viewport" label={t("操作提示")} />
       </>, document.body)}
     </Toast.Provider>
   )

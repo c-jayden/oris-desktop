@@ -12,10 +12,11 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Textarea } from "@/components/ui/textarea"
 import { ExternalLink, SlidersHorizontal } from "lucide-react"
 
-type SaveKind = "voice" | "output" | "key" | "parameters"
+type SaveKind = "voice" | "output" | "key" | "parameters" | "language"
 
 export function VoiceSettings() {
   const { snapshot, perform, pending } = useWorkspace()
+  const [language, setLanguage] = useState(snapshot.settings.output_language ?? "zh")
   const [voice, setVoice] = useState(snapshot.settings.speech.voice_id)
   const [output, setOutput] = useState(snapshot.settings.output_device)
   const [secret, setSecret] = useState("")
@@ -29,7 +30,7 @@ export function VoiceSettings() {
   const [errors, setErrors] = useState<Partial<Record<SaveKind, string>>>({})
   const errorsRef = useRef<Partial<Record<SaveKind, string>>>({})
   const queue = useRef<Promise<unknown>>(Promise.resolve())
-  const versions = useRef<Record<SaveKind, number>>({voice:0,output:0,key:0,parameters:0})
+  const versions = useRef<Record<SaveKind, number>>({voice:0,output:0,key:0,parameters:0,language:0})
   const alive = useRef(true)
   const [open, setOpen] = useState(false)
   const [panel, setPanel] = useState<"parameters" | "audition">("parameters")
@@ -37,7 +38,8 @@ export function VoiceSettings() {
   const openRef = useRef(false)
   const [editorMounted, setEditorMounted] = useState(false)
   const [editorSession, setEditorSession] = useState(0)
-  const [sample, setSample] = useState(() => sampleGreeting(snapshot.settings.salutation ?? "先生"))
+  const [sampleDraft, setSample] = useState<string | null>(null)
+  const sample = sampleDraft ?? (snapshot.settings.output_language === "en" ? "Hello. This is ORIS. Your voice preview is ready." : sampleGreeting(snapshot.settings.salutation ?? "先生"))
   const origin = snapshot.secret_origins?.minimax
   const externalKey = origin === "env" || origin === "process_env"
   const updateErrors = (next: Partial<Record<SaveKind, string>>) => { errorsRef.current = next; if (alive.current) setErrors(next) }
@@ -101,16 +103,18 @@ export function VoiceSettings() {
     </div>
     {editorMounted && panel === "parameters" && <VoiceParameters key={editorSession} speech={snapshot.settings.speech} saving={saving > 0} save={saveParameters} close={() => changeOpen(false)} closed={closed} />}
     <FieldGroup>
+      <ChoiceField label="摘要与播报语言" value={language} disabled={saving > 0} options={[{value:"zh",label:"中文"},{value:"en",label:"English"}]} onChange={value => { const next = value as "zh" | "en"; setLanguage(next); void enqueue("language", () => api.settings({output_language:next})) }} />
+      <p className="form-hint">用于 AI 摘要和自动播报；切换后请选择对应语言的音色。</p>
       <ChoiceField label="输出设备" disabled={pending.has("test-minimax")} value={output} options={outputOptions} onChange={value => { setOutput(value); void enqueue("output", () => api.settings({output_device:value})) }} />
       {deviceError && <p className="form-hint text-destructive" role="alert">设备列表未能读取：{deviceError}</p>}
-      <VoicePicker key={`${snapshot.settings.speech.base_url}:${origin}:${snapshot.secret_status.minimax}:${voiceRevision}`} value={voice} onChange={value => { setVoice(value); void enqueue("voice", () => api.settings({speech:{voice_id:value}})) }} configured={snapshot.secret_status.minimax} addressChanged={false} disabled={pending.has("test-minimax") || !!secret.trim() || !!errors.key} />
+      <VoicePicker language={snapshot.settings.output_language ?? "zh"} key={`${snapshot.settings.output_language}:${snapshot.settings.speech.base_url}:${origin}:${snapshot.secret_status.minimax}:${voiceRevision}`} value={voice} onChange={value => { setVoice(value); void enqueue("voice", () => api.settings({speech:{voice_id:value}})) }} configured={snapshot.secret_status.minimax} addressChanged={false} disabled={saving > 0 || pending.has("test-minimax") || !!secret.trim() || !!errors.key} />
       <TextField label="API Key" action={<Button asChild variant="ghost" size="sm"><a href={MINIMAX_CONSOLE_URL} target="_blank" rel="noopener noreferrer" aria-label="MiniMax 控制台（在默认浏览器中打开）" aria-disabled={pending.has("minimax-console")} onClick={event => { event.preventDefault(); if (!pending.has("minimax-console")) void perform("minimax-console", api.openMinimaxConsole) }}>MiniMax 控制台<ExternalLink data-icon="inline-end" /></a></Button>} value={secret} type="password" autoComplete="new-password" disabled={externalKey || pending.has("test-minimax")} placeholder={origin === "unavailable" || origin === "legacy_pending" ? "已保存的密钥暂不可读" : snapshot.secret_status.minimax ? "已配置，留空不修改" : "粘贴 API Key"} description={externalKey ? "由外部配置管理，请修改配置后重启。" : "输入后离开此框即可保存。"} onChange={event => { secretDraft.current = event.target.value; setSecret(event.target.value) }} onBlur={saveKey} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); saveKey() } }} />
       {(origin === "unavailable" || origin === "legacy_pending") && <BusyButton variant="outline" size="sm" busy={pending.has("secret:minimax")} onClick={() => { void perform("secret:minimax", () => api.authorizeSecret("minimax")).then(ok => { if (ok) setVoiceRevision(n => n + 1) }) }}>{snapshot.configuration ? "迁移旧密钥" : "恢复系统凭据库访问"}</BusyButton>}
     </FieldGroup>
     <div aria-live="polite" className="voice-save-status">
       {saving > 0 && <p className="form-hint" role="status">正在保存声音设置…</p>}
-      {Object.entries(errors).filter(([kind]) => kind !== "parameters").map(([kind, message]) => <div className="voice-save-error" key={kind}><p className="form-hint text-destructive" role="alert">{kind === "key" ? "密钥" : kind === "voice" ? "音色" : "输出设备"}未保存：{message}</p><Button size="sm" variant="ghost" disabled={saving > 0} onClick={() => { if (kind === "key") saveKey(); else if (kind === "voice") void enqueue("voice", () => api.settings({speech:{voice_id:voice}})); else void enqueue("output", () => api.settings({output_device:output})) }}>重试</Button></div>)}
-      {Object.keys(errors).some(kind => kind !== "parameters") && <Button size="sm" variant="ghost" disabled={saving > 0} onClick={() => { setVoice(snapshot.settings.speech.voice_id); setOutput(snapshot.settings.output_device); secretDraft.current = ""; setSecret(""); updateErrors({}); setVoiceRevision(n => n + 1) }}>放弃未保存的更改</Button>}
+      {Object.entries(errors).filter(([kind]) => kind !== "parameters").map(([kind, message]) => <div className="voice-save-error" key={kind}><p className="form-hint text-destructive" role="alert">{kind === "key" ? "密钥" : kind === "voice" ? "音色" : kind === "language" ? "语言" : "输出设备"}未保存：{message}</p><Button size="sm" variant="ghost" disabled={saving > 0} onClick={() => { if (kind === "key") saveKey(); else if (kind === "language") void enqueue("language", () => api.settings({output_language:language})); else if (kind === "voice") void enqueue("voice", () => api.settings({speech:{voice_id:voice}})); else void enqueue("output", () => api.settings({output_device:output})) }}>重试</Button></div>)}
+      {Object.keys(errors).some(kind => kind !== "parameters") && <Button size="sm" variant="ghost" disabled={saving > 0} onClick={() => { setLanguage(snapshot.settings.output_language ?? "zh"); setVoice(snapshot.settings.speech.voice_id); setOutput(snapshot.settings.output_device); secretDraft.current = ""; setSecret(""); updateErrors({}); setVoiceRevision(n => n + 1) }}>放弃未保存的更改</Button>}
     </div>
     <div className="form-footer">
       <BusyButton variant="outline" busy={pending.has("test-minimax")} disabled={blocked || open || !snapshot.secret_status.minimax} onClick={() => { if (savingCount.current || secretDraft.current.trim() || Object.keys(errorsRef.current).length) return; void perform("test-minimax", () => api.test("minimax"), "声音配置测试通过") }}>测试声音配置</BusyButton>

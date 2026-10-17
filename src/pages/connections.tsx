@@ -287,7 +287,7 @@ function SourceEditor({
                   />
                   <Preference
                     label="使用 AI 整理消息"
-                    description={kind === "mail" ? "控制普通邮件是否整理成播报摘要。新邮件的营销分类和验证码识别仍使用已配置的 AI 服务。" : debounce?"把合并消息交给摘要服务；失败时按合并原文入队并标明原因。":"把此来源的原文发送给配置的摘要服务；直接说话请求不会改写。"}
+                    description={kind === "mail" ? "开启后将普通邮件整理成短摘要再播报；关闭时保留消息，不自动朗读正文。营销分类和验证码识别仍使用 AI。" : debounce?"把合并消息整理成短摘要；失败时保留原文并等待重试，不自动朗读正文。":"把此来源的消息整理成短摘要；关闭时只保留消息。直接说话请求保持原话。"}
                     checked={summary}
                     onChange={setSummary}
                   />

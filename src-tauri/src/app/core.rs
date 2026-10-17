@@ -521,7 +521,8 @@ impl Core {
             }
         }
         if update_shortcuts { self.runtime.lock().await.shortcut_error = None; }
-        if (new.muted && (mute_changed || !old.muted))
+        if old.output_language != new.output_language
+            || (new.muted && (mute_changed || !old.muted))
             || old.presence_enabled != new.presence_enabled
             || old.quiet_schedule_enabled != new.quiet_schedule_enabled
             || old.quiet_start != new.quiet_start
@@ -687,7 +688,7 @@ impl Core {
             self.player.stop_now();
             return Err(error);
         }
-        if old.enabled && !s.enabled {
+        if (old.enabled && !s.enabled) || (old.summary_enabled && !s.summary_enabled) {
             self.revoke_source_locked(&mut rt, &s.id).await?;
         }
         drop(rt);
@@ -948,6 +949,9 @@ impl Core {
                 if j.handled && action == "play" {
                     return Err("事项已处理，请使用重播".into());
                 }
+                if j.requires_output_language() && !j.text.is_empty() && j.output_language != self.settings.read().await.output_language {
+                    return Err("这条摘要的语言与当前设置不同，请重新整理；原文仍可查看或明确选择播放原文".into());
+                }
                 // Resume unfinished work on its original ID so completion also consumes
                 // briefing membership. Historical replays are separate utterances.
                 let resume_original = !j.handled && !j.terminal() && (j.kind == "briefing" || j.text.is_empty());
@@ -964,6 +968,7 @@ impl Core {
                             source,
                             Incoming {
                                 text: j.text.clone(),
+                                notice_language:j.output_language.clone(),
                                 title: replay_title(&j.title),
                                 ..Default::default()
                             },
@@ -1220,7 +1225,7 @@ impl Core {
                 self.changed();
                 result
             }
-            "summary" => services::test_summary(&settings.summary).await,
+            "summary" => services::test_summary(&settings.summary, &settings.output_language).await,
             "mail" => {
                 let s = self.db.source(&source_id.ok_or("缺少邮箱来源")?).await?;
                 let signature = mail_test_signature(&s);
@@ -1277,6 +1282,9 @@ pub fn automatic_block_reason(settings: &Settings, rt: &Runtime) -> Option<Strin
     None
 }
 pub fn gate(settings: &Settings, rt: &Runtime, job: &Job, _legacy_private: bool) -> Option<String> {
+    if job.kind=="mail_review" && crate::domain::spoken::validate_length(&job.text,&settings.output_language,3).is_err(){return Some("旧汇总过长，请重新检查范围并整理".into());}
+
+    if job.requires_output_language() && (job.output_language != settings.output_language || matches!(job.summary_mode.as_deref(),Some("original"|"fallback"))) {return Some("摘要语言或整理状态已改变，等待重新整理".into());}
     if rt.presence.locked { return Some("电脑已锁屏或休眠".into()); }
     if rt.muted || settings.muted { return Some("已静音，消息继续积累".into()); }
     if rt.user_paused { return Some("手动暂停".into()); }

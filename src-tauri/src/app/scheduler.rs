@@ -205,7 +205,9 @@ async fn summary_loop(core: Arc<Core>) {
 // A claimed briefing is summarized from its fixed originals, never from other summaries.
 async fn summary_tick(core: &Arc<Core>) -> Result<(), String> {
     if let Some(batch)=core.db.claim_external_batch(now_ms()).await? {
-        let result=if batch.use_ai {let config=core.settings.read().await.summary.clone();Some(services::summarize_briefing(&config,&batch.events).await)}else{None};
+        let mut result=if batch.use_ai {let settings=core.settings.read().await.clone();Some(services::summarize_briefing(&settings.summary,&settings.output_language,&batch.events).await)}else{None};
+        let language_guard=core.settings.read().await;
+        if result.as_ref().is_some_and(|result|result.as_ref().is_ok_and(|summary|summary.output_language!=language_guard.output_language)) {result=Some(Err("输出语言已改变，等待重新整理".into()));}
         if let Some(job)=core.db.finish_external_batch(batch,result).await?{core.fire("message.received",Some(job.source_id.clone()),json!({"job_id":job.id,"title":job.title,"text":job.original_text}));}
         core.changed();
     }
@@ -219,32 +221,36 @@ async fn summary_tick(core: &Arc<Core>) -> Result<(), String> {
             core.db.edit_job(&job.id, |j| { j.status = "expired".into(); Ok(()) }).await?;
             continue;
         }
+        if matches!(job.kind.as_str(),"mail_notice"|"mail_review"|"speak") {
+            update_wait(core,&job.id,Some("语言已改变，请重新检查邮件或重新发起回顾；不会自动重读原文".into())).await;
+            continue;
+        }
         let source = match core.db.source(&job.source_id).await {
             Ok(source) if source.enabled => source,
             _ => continue,
         };
         if job.kind != "briefing" && !source.summary_enabled {
-            let text = crate::domain::spoken::original_events(&core.db.job_events(&job).await?);
-            core.db.edit_job(&job.id, move |j| {
-                if j.status == "pending_summary" { j.text = text; j.summary_mode = Some("original".into()); j.status = "queued".into(); }
-                Ok(())
-            }).await?;
+            update_wait(core, &job.id, Some("未启用 AI 整理；消息已保留，不自动播报原文".into())).await;
             continue;
         }
         let events: Vec<_> = core.db.job_events(&job).await?.into_iter().filter(|e| !e.handled).collect();
         if events.is_empty() { continue; }
         update_wait(core, &job.id, Some("AI 正在整理消息".into())).await;
-        let config = core.settings.read().await.summary.clone();
-        let result = if config.model.trim().is_empty() {
+        let settings = core.settings.read().await.clone();
+        let config = settings.summary.clone();
+        let cached=if events.len()==1 {core.db.cached_live_summary(&events[0],&settings.output_language).await?} else {None};
+        let result = if let Some(summary)=cached { Ok(summary) } else if config.model.trim().is_empty() {
             Err("请在设置中配置摘要 AI；消息已保留，配置后会重试".into())
         } else if job.kind == "briefing" {
-            services::summarize_briefing(&config, &events).await
+            services::summarize_briefing(&config, &settings.output_language, &events).await
         } else {
-            services::summarize(&config, &events).await
+            services::summarize(&config, &settings.output_language, &events).await
         };
         match result {
             Ok(summary) => {
-                if core.db.save_summary(&job.id, job.event_ids.clone(), summary.text.clone(), summary.covered_event_ids).await? {
+                let guard=core.settings.read().await;
+                if guard.output_language != settings.output_language { continue; }
+                if core.db.save_summary(&job.id, job.event_ids.clone(), summary.text.clone(), summary.covered_event_ids, settings.output_language.clone()).await? {
                     core.fire("summary.ready", Some(job.source_id), json!({"job_id":job.id,"summary":summary.text}));
                 }
             }
@@ -299,7 +305,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
     let (active, active_generation) = { let rt = core.runtime.lock().await; (rt.playback.job_id.clone(), rt.generation) };
     if let Some(id) = active {
         let job = match core.db.job(&id).await { Ok(job) => job, Err(_) => { core.stop_if_active(&id).await?; return Ok(()); } };
-        if job.terminal() || job.handled || (job.kind == "briefing" && !core.db.validate_briefing(&id).await?) {
+        if (job.requires_output_language() && job.output_language != settings.output_language) || job.terminal() || job.handled || (job.kind == "briefing" && !core.db.validate_briefing(&id).await?) {
             core.stop_if_active(&id).await?;
             return Ok(());
         }
@@ -375,7 +381,24 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
             core.db.edit_job(&job.id, |j| { j.status = "expired".into(); Ok(()) }).await?;
             continue;
         }
-        if !core.db.source(&job.source_id).await.is_ok_and(|source| source.enabled) { continue; }
+        let Ok(source)=core.db.source(&job.source_id).await else {continue};
+        if !source.enabled {continue;}
+        if matches!(job.kind.as_str(),"event"|"webhook_batch") && !source.summary_enabled {
+            update_wait(core,&job.id,Some("未启用 AI 整理；消息已保留，不自动播报原文".into())).await;
+            continue;
+        }
+        if job.requires_output_language() && (job.output_language != settings.output_language || matches!(job.summary_mode.as_deref(),Some("original"|"fallback"))) {
+            if matches!(job.kind.as_str(),"mail_notice"|"mail_review"|"speak") {
+                update_wait(core,&job.id,Some("这条播报使用其他语言；切回原语言可继续，邮件回顾也可按当前语言重新检查范围".into())).await;
+                continue;
+            }
+            core.db.edit_job(&job.id, |j| {
+                j.wait_reason=Some("摘要语言已改变或尚未整理，请按当前语言重新整理；原文已保留".into());
+                j.status="pending_summary".into(); j.text.clear(); j.summary_mode=None;
+                Ok(())
+            }).await?;
+            continue;
+        }
         let mut rt = core.runtime.lock().await;
         if let Some(reason) = gate(&settings, &rt, &job, false) {
             drop(rt);
@@ -413,7 +436,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
             return Ok(());
         }
         if job.kind == "briefing" && !core.db.validate_briefing(&job.id).await? { core.stop_if_active(&job.id).await?; return Ok(()); }
-        let settings = core.settings.read().await.clone();
+        let settings = core.settings.read().await;
         let mut rt = core.runtime.lock().await;
         let latest = core.db.job(&job.id).await?;
         if rt.generation != generation || rt.playback.job_id.as_deref() != Some(&job.id) {
@@ -421,8 +444,10 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
             if rt.playback.job_id.is_none() || rt.playback.job_id.as_deref() == Some(&job.id) { core.player.stop_now(); }
             return Ok(());
         }
-        let enabled = core.db.source(&job.source_id).await.is_ok_and(|s| s.enabled);
-        let reason = if native::snapshot()["locked"].as_bool().unwrap_or(true) {
+        let enabled = core.db.source(&job.source_id).await.is_ok_and(|s| s.enabled && (!matches!(latest.kind.as_str(),"event"|"webhook_batch") || s.summary_enabled));
+        let reason = if latest.text != job.text || latest.output_language != job.output_language {
+            Some("播报内容已更新，等待重新准备".into())
+        } else if native::snapshot()["locked"].as_bool().unwrap_or(true) {
             Some("电脑已锁屏或休眠".into())
         } else { gate(&settings, &rt, &latest, false) };
         if !matches!(latest.status.as_str(), "synthesizing" | "paused") || latest.handled || !enabled
@@ -619,9 +644,10 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
                     let identity=match core.db.cache_mail(&crate::domain::mail_review::account(&cfg),&cfg.mailbox,validity,message.clone()).await {Ok(key)=>key,Err(_)=>{ingest_failed=true;break;}};
                     let delivery=match super::live_mail::classify(&core,&source,&cfg,&identity,&message).await {Ok(value)=>value,Err(_)=>{ingest_failed=true;break;}};
                     if matches!(delivery,super::live_mail::Delivery::Consumed){continue;}
-                    let notice=match delivery{super::live_mail::Delivery::Notice(text)=>Some(text),_=>None};
+                    let (notice,notice_language)=match delivery{super::live_mail::Delivery::Notice(text,language)=>(Some(text),language),_=>(None,String::new())};
                     let input = Incoming {
                         mail_notice:notice,
+                        notice_language,
                         mail_identity:Some(identity),
                         title: message.subject,
                         body: format!("发件人：{}\n{}", message.from, message.body)

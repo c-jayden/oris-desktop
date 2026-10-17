@@ -150,6 +150,7 @@ fn strip_overrides(mut patch: serde_json::Value, effective: &serde_json::Value, 
 }
 // Reject invalid settings before they can change runtime behavior.
 pub fn validate(s: &Settings) -> Result<(), String> {
+    if !matches!(s.output_language.as_str(), "zh" | "en") { return Err("摘要与播报语言无效".into()); }
     if !matches!(s.theme.as_str(), "light" | "dark" | "system") { return Err("外观设置无效".into()); }
     if s.salutation.chars().count() > 40 || s.salutation.chars().any(char::is_control) {
         return Err("称呼最多 40 个字符，不能包含换行或控制字符".into());
@@ -270,5 +271,18 @@ mod mute_compatibility_tests {
         let resumed = normalize_mute_patch(json!({"muted":false,"paused":true,"quiet":true}));
         assert_eq!(resumed, json!({"muted":false,"paused":false,"quiet":false}));
         assert!(normalize_mute_patch(json!({"quiet_schedule_enabled":true})).get("muted").is_none());
+    }
+}
+
+#[cfg(test)]
+mod output_language_tests {
+    use super::*;
+    #[test]
+    fn old_settings_default_to_chinese_and_only_two_languages_round_trip() {
+        let old:Settings=serde_json::from_str("{}").unwrap();assert_eq!(old.output_language,"zh");
+        let old_toml:Settings=toml::from_str("").unwrap();assert_eq!(old_toml.output_language,"zh");
+        let mut settings=old;settings.output_language="en".into();assert!(validate(&settings).is_ok());
+        let saved=toml::to_string(&settings).unwrap();assert_eq!(toml::from_str::<Settings>(&saved).unwrap().output_language,"en");
+        settings.output_language="ja".into();assert!(validate(&settings).is_err());
     }
 }

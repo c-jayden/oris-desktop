@@ -58,7 +58,7 @@ async fn tick(core:&Arc<Core>,source:&Source)->Result<(),String>{
         if !current.enabled||current.config!=source.config {native::set_sms_codes_allowed(false);return Ok(());}
         let topics=sms_policy::ignored_topics(&current);
         let analysis=match prepare(&core.db,&current,&message,||async {
-            tokio::time::timeout(Duration::from_secs(20),services::analyze_sms(&settings.summary,&message,&topics)).await.map_err(|_|"timeout".to_string())?.map_err(|_|"classification failed".to_string())
+            tokio::time::timeout(Duration::from_secs(20),services::analyze_sms(&settings.summary,&settings.output_language,&message,&topics)).await.map_err(|_|"timeout".to_string())?.map_err(|_|"classification failed".to_string())
         }).await? {
             Prepared::Duplicate=>continue,
             Prepared::Excluded=>{counts.excluded+=1;continue;},
@@ -89,7 +89,7 @@ async fn tick(core:&Arc<Core>,source:&Source)->Result<(),String>{
             Decision::Notice(text)=>{
                 // Preserve useful service evidence under normal retention; only its summary is spoken.
                 // All code-bearing/uncertain-code messages took the non-speech branch above.
-                core.ingest(current,Incoming{title:format!("{} · 服务短信",sms_policy::source_label(&message)),body:message.body.clone(),mail_notice:Some(text),event_id:Some(format!("sms:{}",token_hash(&message.guid))),ttl_seconds:Some(86400),..Default::default()},"event",None).await?;
+                core.ingest(current,Incoming{title:format!("{} · 服务短信",sms_policy::source_label(&message)),body:message.body.clone(),mail_notice:Some(text),notice_language:settings.output_language.clone(),event_id:Some(format!("sms:{}",token_hash(&message.guid))),ttl_seconds:Some(86400),..Default::default()},"event",None).await?;
                 core.db.sms_finish(&message.guid,"notice").await?;
             }
             Decision::Ignore=>{counts.skipped+=1;core.db.sms_finish(&message.guid,"ignored").await?;}

@@ -123,3 +123,28 @@ it("opens only the requested console through the native bridge without changing 
  await waitFor(()=>expect(api.openMinimaxConsole).toHaveBeenCalledTimes(1))
  expect(api.secret).not.toHaveBeenCalled();expect(api.test).not.toHaveBeenCalled()
 })
+
+it("saves output language without replacing the saved voice and refreshes compatible choices",async()=>{
+ vi.mocked(api.voices).mockImplementation(async()=>snapshot.settings.output_language==="en"?[{id:"English_Fixture",name:"English voice",kind:"system",language:"en",description:["English voice"]}]:[{id:"system-fixture",name:"清晰声音",kind:"system",language:"zh",description:["中文声音"]}])
+ const old=snapshot.settings.speech.voice_id
+ render(<VoiceSettings />)
+ await choose("摘要与播报语言","English")
+ await waitFor(()=>expect(api.settings).toHaveBeenCalledWith({output_language:"en"}))
+ await waitFor(()=>expect(api.voices).toHaveBeenCalledTimes(2))
+ expect(snapshot.settings.speech.voice_id).toBe(old)
+ expect(screen.getByText(/请重新选择；原设置未改动/)).toBeInTheDocument()
+ await choose("音色","English voice")
+ expect(snapshot.settings.speech.voice_id).toBe("English_Fixture")
+ expect(api.test).not.toHaveBeenCalled();expect(api.sample).not.toHaveBeenCalled()
+})
+
+it("retains a failed language choice for retry without loading an unsaved language",async()=>{
+ vi.mocked(api.settings).mockRejectedValueOnce(new Error("disk unavailable"))
+ render(<VoiceSettings />)
+ await choose("摘要与播报语言","English")
+ await screen.findByText(/语言未保存/)
+ expect(snapshot.settings.output_language).toBe("zh")
+ expect(api.voices).toHaveBeenCalledTimes(1)
+ fireEvent.click(screen.getByRole("button",{name:"重试"}))
+ await waitFor(()=>expect(snapshot.settings.output_language).toBe("en"))
+})

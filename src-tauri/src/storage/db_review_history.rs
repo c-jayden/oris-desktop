@@ -4,7 +4,7 @@ use crate::domain::mail_review::ReviewRun;
 fn started(c: &Connection, run: &ReviewRun) -> Result<bool, String> {
     let marker: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM mail_review_started WHERE run_id=?1)", [&run.id], |r|r.get(0)).map_err(error)?;
     if marker || !run.attempt.is_empty() || matches!(run.state.as_str(), "queued" | "running" | "interrupted") { return Ok(true); }
-    let owned: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM mail_review_members m JOIN mail_ledger l ON l.key=m.key WHERE m.run_id=?1 AND (l.summary_owner=?1 OR l.claimed_run=?1))", [&run.id], |r|r.get(0)).map_err(error)?;
+    let owned: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM mail_review_members m JOIN mail_review_localized l ON l.key=m.key AND l.run_id=m.run_id WHERE m.run_id=?1 AND (l.summary_owner=?1 OR l.claimed_run=?1))", [&run.id], |r|r.get(0)).map_err(error)?;
     if owned || review_reuse::delivery(c, &run.id)?.is_some() { return Ok(true); }
     // Older completed attempts predate explicit start markers. A ready draft,
     // even with reusable cached items, is not an analysis attempt.
@@ -40,7 +40,7 @@ impl Database {
             let tx=c.transaction().map_err(error)?;
             let raw:String=tx.query_row("SELECT data FROM mail_reviews WHERE id=?1",[&id],|r|r.get(0)).map_err(error)?;let mut run:ReviewRun=decode(raw)?;
             if matches!(run.state.as_str(),"running"|"queued"){return Err("分析仍在运行".into());}
-            let (total,done):(usize,usize)=tx.query_row("SELECT COUNT(*),COALESCE(SUM(l.analysis_state='done' AND l.analysis_json IS NOT NULL),0) FROM mail_review_members m JOIN mail_ledger l ON l.key=m.key WHERE m.run_id=?1",[&id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(error)?;
+            let (total,done):(usize,usize)=tx.query_row("SELECT COUNT(*),COALESCE(SUM(l.analysis_state='done' AND l.analysis_json IS NOT NULL),0) FROM mail_review_members m JOIN mail_review_localized l ON l.key=m.key AND l.run_id=m.run_id WHERE m.run_id=?1",[&id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(error)?;
             if total==0||done!=total{return Err("仍有邮件未分析，请先开始 AI 分析".into());}
             run.state="completed".into();run.total=total;run.completed=done;run.failed=0;run.error=None;run.updated_at=now_ms();
             tx.execute("INSERT OR IGNORE INTO mail_review_started VALUES(?1,?2)",params![id,now_ms()]).map_err(error)?;

@@ -161,7 +161,7 @@ pub const CLASSIFICATION: &str = "Also return purpose as {kind: 'account'|'busin
 mod tests {
     use super::*;
     fn message(body:&str)->MailMessage{MailMessage{uid:1,subject:"登录验证".into(),from:"Example <security@example.test>".into(),date:"2026-10-16T04:00:00Z".into(),body:body.into()}}
-    fn analysis(reason:&str)->Analysis{Analysis{purpose:None,verification:None,basis:"body".into(),fallback_reason:None,category:"low".into(),summary:"功能介绍".into(),reason:reason.into(),evidence:"功能".into(),deadline:None}}
+    fn analysis(reason:&str)->Analysis{Analysis{ output_language: "zh".into(),purpose:None,verification:None,basis:"body".into(),fallback_reason:None,category:"low".into(),summary:"功能介绍".into(),reason:reason.into(),evidence:"功能".into(),deadline:None}}
     fn candidate(code:&str,evidence:&str)->CodeCandidate{CodeCandidate{code:code.into(),evidence:evidence.into(),expires_at:None,valid_for_seconds:None,expiry_evidence:None,expired:false}}
     fn now()->i64{chrono::DateTime::parse_from_rfc3339("2026-10-16T04:01:00Z").unwrap().timestamp_millis()}
     #[test]
@@ -207,4 +207,34 @@ mod tests {
         mail=message("验证码：482916。");mail.date="2026-10-16T04:05:00Z".into();code=candidate("482916",&mail.body);assert!(fresh_code(&mail,&code,now()).is_none());
 
     }
+}
+
+// Unlike alert extraction, speech suppression also covers multiple possible codes.
+// Context distinguishes verification values from order/invoice identifiers.
+pub fn spoken_codes(message:&MailMessage)->Vec<String>{
+    let input=format!("{}\n{}",message.subject,message.body);
+    ascii_tokens(&input).into_iter().filter(|(at,token)|(code_shaped(token)||explicit_code_token(&input,*at,token.len()))&&semantic_code_at(&input,*at,token.len())).map(|(_,token)|token.to_owned()).collect()
+}
+pub fn reject_spoken_codes(message:&MailMessage,text:&str)->Result<(),String>{
+    if spoken_codes(message).iter().any(|code|text.contains(code)){Err("摘要包含验证码，未播报；请重试整理".into())}else{Ok(())}
+}
+#[cfg(test)]
+mod spoken_code_tests {
+    use super::*;
+    #[test]
+    fn mixed_business_localization_cannot_repeat_codes_but_keeps_order_numbers(){
+        let mail=MailMessage{uid:1,subject:"Account update".into(),from:"Fixture".into(),date:String::new(),body:"Your account settings changed. Verification code: 482916. Order number: 773311.".into()};
+        assert!(reject_spoken_codes(&mail,"The email says account settings changed. Use 482916.").is_err());
+        assert!(reject_spoken_codes(&mail,"邮件提到账户设置更新，验证码为482916。").is_err());
+        assert!(reject_spoken_codes(&mail,"The email reports an account update for order 773311.").is_ok());
+        for code in ["aBcDef","abcdef"] {let mut mail=mail.clone();mail.body=format!("Account update. Verification code: {code}. Order number: 773311.");assert!(reject_spoken_codes(&mail,&format!("Use {code}.")).is_err());assert!(reject_spoken_codes(&mail,"Account update for order 773311.").is_ok());}
+    }
+}
+
+fn explicit_code_token(text:&str,at:usize,length:usize)->bool {
+    let left=text[..at].to_ascii_lowercase();let right=text[at+length..].to_ascii_lowercase();
+    CODE_CUES.iter().any(|cue|left.rfind(cue).is_some_and(|end| {
+        let gap=left[end+cue.len()..].trim_matches(|c:char|c.is_whitespace()||"：:=\"'，,".contains(c));
+        ["","is","为","是"].contains(&gap)
+    }) || right.find(cue).is_some_and(|end|reverse_link(&right[..end])))
 }

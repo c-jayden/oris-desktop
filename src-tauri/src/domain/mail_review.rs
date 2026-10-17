@@ -1,7 +1,10 @@
+fn default_language() -> String { "zh".into() }
 use crate::{domain::model::MailConfig, integrations::mail::MailMessage, storage::db::token_hash};
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReviewRun {
+    #[serde(default = "default_language")]
+    pub output_language: String,
     #[serde(default)]
     pub attempt: String,
     #[serde(default)]
@@ -27,6 +30,8 @@ pub struct ReviewRun {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Analysis {
+    #[serde(default = "default_language")]
+    pub output_language: String,
     #[serde(default)]
     pub purpose: Option<super::mail_policy::Purpose>,
     #[serde(default, skip_serializing)]

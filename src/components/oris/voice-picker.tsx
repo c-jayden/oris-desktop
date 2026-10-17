@@ -7,7 +7,8 @@ import { Field, FieldLabel } from "@/components/ui/field"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 
-export function VoicePicker({ value, onChange, configured, addressChanged, disabled }: {
+export function VoicePicker({ value, onChange, configured, addressChanged, disabled, language }: {
+  language?: "zh" | "en"
   value: string
   onChange: (id: string) => void
   configured: boolean
@@ -23,12 +24,12 @@ export function VoicePicker({ value, onChange, configured, addressChanged, disab
     if (!configured) return
     let active = true
     void api.voices().then(result => {
-      if (active) { setVoices(result.filter(voice => voice.kind === "system" && (voice.language === "zh" || voice.language === "en") && voice.description.some(text => text.trim()))); setError("") }
+      if (active) { setVoices(result.filter(voice => voice.kind === "system" && (language ? voice.language === language : (voice.language === "zh" || voice.language === "en")) && voice.description.some(text => text.trim()))); setError("") }
     }).catch(reason => {
       if (active) { setVoices([]); setError(errorText(reason)) }
     }).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [configured, revision])
+  }, [configured, revision, language])
   const selected = voices.find(voice => voice.id === value)
   const options = voices.map((voice, index) => ({ value: voice.id, label: voice.name.trim() || `未命名音色 ${index + 1}`, description: voice.description.filter(text => text.trim()) }))
   const storedName = value === "Chinese (Mandarin)_Gentleman" ? "温润男声" : "已保存的音色"
@@ -56,7 +57,7 @@ export function VoicePicker({ value, onChange, configured, addressChanged, disab
     </Field>
     <div className="voice-picker-status">
       <p className="form-hint" role={error ? "alert" : "status"}>
-        {addressChanged ? "请先保存服务地址，再刷新音色。" : !configured ? "保存 API Key 后加载可用音色。" : loading ? "正在加载音色…" : error ? `音色加载失败：${error}。当前选择已保留。` : !voices.length ? "没有符合条件且有描述的中文或英语音色，原设置未改动。" : !selected && value ? "当前音色不符合“有描述的中文或英语”条件，请重新选择；原设置未改动。" : ""}
+        {addressChanged ? "请先保存服务地址，再刷新音色。" : !configured ? "保存 API Key 后加载可用音色。" : loading ? "正在加载音色…" : error ? `音色加载失败：${error}。当前选择已保留。` : !voices.length ? "没有符合条件且有描述的所选语言音色，原设置未改动。" : !selected && value ? "当前音色不符合“有描述且符合所选语言”条件，请重新选择；原设置未改动。" : ""}
       </p>
     </div>
   </div>

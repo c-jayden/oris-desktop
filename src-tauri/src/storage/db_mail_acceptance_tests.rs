@@ -1,9 +1,9 @@
 use super::*;
 use crate::{domain::{mail_review::{ReviewRun,Analysis,parse_analysis},mail_policy::{self,Purpose}},integrations::mail::MailMessage};
 fn source()->Source{Source{id:"mail".into(),name:"Fixture mailbox".into(),kind:"mail".into(),enabled:true,sensitivity:"normal".into(),summary_enabled:false,token_hint:None,created_at:1,config:serde_json::json!({"host":"imap.example.test","username":"fixture@example.test","port":993,"mailbox":"INBOX"})}}
-fn run(id:&str,total:usize)->ReviewRun{ReviewRun{id:id.into(),source_id:"mail".into(),source_name:"Fixture".into(),account_label:"Fixture".into(),account:"account".into(),mailbox:"INBOX".into(),uid_validity:1,from:"2026-10-01".into(),through:"2026-10-16".into(),state:"ready".into(),total,completed:0,failed:0,error:None,created_at:1,updated_at:1,attempt:String::new(),model:String::new()}}
+fn run(id:&str,total:usize)->ReviewRun{ReviewRun{ output_language: "zh".into(),id:id.into(),source_id:"mail".into(),source_name:"Fixture".into(),account_label:"Fixture".into(),account:"account".into(),mailbox:"INBOX".into(),uid_validity:1,from:"2026-10-01".into(),through:"2026-10-16".into(),state:"ready".into(),total,completed:0,failed:0,error:None,created_at:1,updated_at:1,attempt:String::new(),model:String::new()}}
 fn mail(uid:u32,subject:&str,body:&str)->MailMessage{MailMessage{uid,subject:subject.into(),from:"Example <sender@example.test>".into(),date:"2026-10-16T04:00:00Z".into(),body:body.into()}}
-fn analysis(category:&str,reason:&str,evidence:&str)->Analysis{Analysis{purpose:None,verification:None,basis:"body".into(),fallback_reason:None,category:category.into(),summary:evidence.into(),reason:reason.into(),evidence:evidence.into(),deadline:None}}
+fn analysis(category:&str,reason:&str,evidence:&str)->Analysis{Analysis{ output_language: "zh".into(),purpose:None,verification:None,basis:"body".into(),fallback_reason:None,category:category.into(),summary:evidence.into(),reason:reason.into(),evidence:evidence.into(),deadline:None}}
 async fn analyzed(db:&Database,run:&ReviewRun,message:MailMessage,a:Analysis)->String{
     let key=db.cache_mail(&run.account,&run.mailbox,run.uid_validity,message).await.unwrap();assert!(db.claim_mail(&key,&run.id).await.unwrap());db.finish_mail(&key,&run.id,Ok(a)).await.unwrap();key
 }
@@ -43,11 +43,11 @@ async fn existing_queued_mail_is_filtered_without_reanalysis_or_erasing_original
     let (merged,_)=db.ingest(s,Incoming{mail_identity:Some(useful_key),title:useful.subject.clone(),body:format!("发件人：{}\n{}",useful.from,useful.body),conversation_id:"same".into(),..Default::default()},"event".into(),Some("two".into()),30).await.unwrap();assert_eq!(job.id,merged.id);
     analyzed(&db,&r,m,analysis("low","产品功能营销邮件","欢迎体验新功能。")).await;
     analyzed(&db,&r,useful,analysis("important","账户状态变化","您的申请通过，请完成账户设置。")).await;
-    let projected=db.job(&job.id).await.unwrap();assert!(projected.text.contains("申请通过"));assert!(!projected.text.contains("欢迎体验"));assert_eq!(projected.summary_mode.as_deref(),Some("filtered"));
-    let raw=db.call(move|c|job_from(c,&job.id)).await.unwrap();assert!(raw.original_text.contains("欢迎体验"));assert!(raw.text.contains("欢迎体验"));
+    let projected=db.job(&job.id).await.unwrap();assert!(projected.text.is_empty());assert!(!projected.text.contains("欢迎体验"));assert_eq!(projected.summary_mode.as_deref(),Some("filtered"));
+    let raw=db.call(move|c|job_from(c,&job.id)).await.unwrap();assert!(raw.original_text.contains("欢迎体验"));assert!(raw.text.is_empty());
     let events=db.job_events(&raw).await.unwrap();assert_eq!(events.len(),1);assert!(events[0].body.contains("申请通过"));
     db.call(|c|c.execute("UPDATE mail_ledger SET synced_at=0",[]).map(|_|()).map_err(error)).await.unwrap();db.prune(0).await.unwrap();
-    let retained=db.job(&raw.id).await.unwrap();assert!(retained.text.contains("申请通过"));assert!(!retained.text.contains("欢迎体验"));
+    let retained=db.job(&raw.id).await.unwrap();assert!(retained.text.is_empty());assert!(!retained.text.contains("欢迎体验"));
     assert_eq!(db.review_page(&r.id,None,None).await.unwrap().len(),1);
 }
 #[tokio::test]

@@ -279,13 +279,14 @@ pub async fn get_output_devices() -> Result<Vec<speech::AudioDevice>, String> {
 #[tauri::command]
 pub async fn get_available_voices(core: App<'_>) -> Result<Vec<crate::integrations::services::Voice>, String> {
     core.require_history_unlocked().await?;
-    let config = core.settings.read().await.speech.clone();
+    let settings = core.settings.read().await.clone();
+    let config = settings.speech.clone();
     let voices = crate::integrations::services::available_voices(&config).await?;
     core.require_history_unlocked().await?;
-    if core.settings.read().await.speech.base_url != config.base_url {
+    if {let current=core.settings.read().await; current.speech.base_url != config.base_url || current.output_language != settings.output_language} {
         return Err("服务地址已更改，请刷新音色列表".into());
     }
-    Ok(voices)
+    Ok(voices.into_iter().filter(|voice| voice.language == settings.output_language).collect())
 }
 
 // Preview frames are requested only by the visible settings panel.
@@ -548,7 +549,7 @@ pub async fn enqueue_mail_review_summary(core:App<'_>,id:String)->Result<String,
 }
 
 #[tauri::command(rename_all="snake_case")]
-pub async fn replay_mail_review_summary(core:App<'_>,id:String,request_id:String)->Result<String,String>{core.require_history_unlocked().await?;let job=core.db.replay_review_summary(&id,&request_id).await?;core.changed();Ok(job)}
+pub async fn replay_mail_review_summary(core:App<'_>,id:String,request_id:String)->Result<String,String>{core.require_history_unlocked().await?;let settings=core.settings.read().await;if core.db.review(&id).await?.output_language!=settings.output_language{return Err("这次回顾使用其他语言，请按当前语言重新检查日期范围".into());}let job=core.db.replay_review_summary(&id,&request_id).await?;core.changed();Ok(job)}
 
 #[tauri::command(rename_all="snake_case")]
 pub async fn reuse_mail_review_results(core:App<'_>,id:String)->Result<Value,String>{

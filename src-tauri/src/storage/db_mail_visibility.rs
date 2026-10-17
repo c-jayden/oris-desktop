@@ -70,7 +70,7 @@ pub(super) fn project(c:&Connection,mut job:Job)->Result<Option<Job>,String>{
         let id:Option<String>=c.query_row("SELECT run_id FROM mail_review_delivery WHERE job_id=?1 UNION ALL SELECT run_id FROM mail_review_delivery_alias WHERE job_id=?1 UNION ALL SELECT run_id FROM mail_review_replays WHERE job_id=?1 LIMIT 1",[&job.id],|r|r.get(0)).optional().map_err(error)?;
         if let Some(id)=id {
             let raw:String=c.query_row("SELECT data FROM mail_reviews WHERE id=?1",[&id],|r|r.get(0)).map_err(error)?;let Ok(run)=decode::<crate::domain::mail_review::ReviewRun>(raw) else{return Ok(Some(job));};
-            let mut q=c.prepare("SELECT l.uid,COALESCE(l.message_json,l.header_json),l.analysis_json,v.kind FROM mail_review_members m JOIN mail_ledger l ON l.key=m.key LEFT JOIN mail_visibility v ON v.key=l.key WHERE m.run_id=?1").map_err(error)?;
+            let mut q=c.prepare("SELECT l.uid,COALESCE(l.message_json,l.header_json),l.analysis_json,v.kind FROM mail_review_members m JOIN mail_review_localized l ON l.key=m.key AND l.run_id=m.run_id LEFT JOIN mail_visibility v ON v.key=l.key WHERE m.run_id=?1").map_err(error)?;
             let rows=q.query_map([&id],|r|Ok((r.get::<_,u32>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?))).map_err(error)?;
             let mut items=Vec::new();let mut hidden=false;let mut useful=0;
             for row in rows {
@@ -80,26 +80,26 @@ pub(super) fn project(c:&Connection,mut job:Job)->Result<Option<Job>,String>{
                 hidden|=suppressed;
                 if !suppressed {useful+=1;if let (Some(mail),Some(analysis))=(mail,analysis){items.push((uid,mail,analysis));}}
             }
-            if hidden {if useful==0{return Ok(None);}job.text=if items.is_empty(){"部分旧邮件已按类型隐藏，请查看仍保留的邮件记录。".into()}else{review_delivery::summary(&run,&items,run.failed).0};job.summary_mode=Some("filtered".into());}
+            if hidden {if useful==0{return Ok(None);}job.text=if items.is_empty(){if run.output_language=="en" {"Some historical emails were hidden. See the retained records.".into()}else{"部分旧邮件已按类型隐藏，请查看仍保留的邮件记录。".into()}}else{review_delivery::summary(&run,&items,run.failed).0};job.summary_mode=Some("filtered".into());}
 
         }
         return Ok(Some(job));
     }
     let events=raw_events(c,&job)?;if events.is_empty(){return Ok(Some(job));}
-    let mut visible=Vec::new();let mut lines=Vec::new();let mut unknown_filtered=false;
+    let mut visible=Vec::new();let mut unknown_filtered=false;
     for event in &events {
         let analysis=event_analysis(c,event)?;
         if !keep_event(c,event)? {continue;}
         let mixed=analysis.is_none()&&retained_kind(c,event)?.as_deref()==Some("mixed");unknown_filtered|=mixed;
         visible.push(event.id.clone());
-        lines.push(if mixed {"部分历史邮件已按类型隐藏，请查看原文核对其余事项。".into()} else if let Some((analysis,mail))=analysis {crate::domain::spoken::historical_review_line(&mail.from,&mail.subject,&analysis.summary,analysis.basis=="headers",analysis.deadline.as_deref(),&mail.date)}else{crate::domain::spoken::original_event(&event)});
+
     }
     if visible.is_empty(){return Ok(None);}
     if visible.len()!=events.len() || unknown_filtered {
         if !matches!(job.kind.as_str(),"briefing"|"mail_review") {job.title="邮件更新 · 已过滤".into();}
         let known:std::collections::HashSet<_>=job.summary_event_ids.iter().collect();
         let current:std::collections::HashSet<_>=visible.iter().collect();
-        if unknown_filtered || job.summary_mode.as_deref()!=Some("ai") || known!=current {job.text=crate::domain::spoken::bounded(lines.join("\n\n"));job.summary_mode=Some("filtered".into());}
+        if unknown_filtered || job.summary_mode.as_deref()!=Some("ai") || known!=current {job.text.clear();job.output_language.clear();job.wait_reason=Some("邮件内容已过滤，等待重新整理；原文已保留".into());job.summary_mode=Some("filtered".into());}
     }
     Ok(Some(job))
 }

@@ -38,7 +38,7 @@ it("preserves a saved voice through loading, failure and retry",async()=>{
 })
 it("distinguishes an empty account from missing credentials and unsaved address changes",async()=>{
  vi.mocked(api.voices).mockResolvedValue([]);const change=vi.fn();const view=render(picker(change))
- expect(await screen.findByText("没有符合条件且有描述的中文或英语音色，原设置未改动。")).toBeVisible();expect(change).not.toHaveBeenCalled()
+ expect(await screen.findByText("没有符合条件且有描述的所选语言音色，原设置未改动。")).toBeVisible();expect(change).not.toHaveBeenCalled()
  view.rerender(<VoicePicker key="missing" value="saved" onChange={change} configured={false} addressChanged={false} />)
  expect(screen.getByText("保存 API Key 后加载可用音色。")).toBeVisible();expect(api.voices).toHaveBeenCalledTimes(1)
  view.rerender(<VoicePicker key="changed" value="saved" onChange={change} configured addressChanged />)
@@ -49,9 +49,9 @@ it("ignores a late result from a previous provider or credential context",async(
  vi.mocked(api.voices).mockReturnValueOnce(new Promise(resolve=>{finish=resolve})).mockResolvedValueOnce([])
  const view=render(<VoicePicker key="old" value="saved" onChange={vi.fn()} configured addressChanged={false} />)
  view.rerender(<VoicePicker key="new" value="saved" onChange={vi.fn()} configured addressChanged={false} />)
- await screen.findByText("没有符合条件且有描述的中文或英语音色，原设置未改动。")
+ await screen.findByText("没有符合条件且有描述的所选语言音色，原设置未改动。")
  finish(voices);await Promise.resolve()
- expect(screen.getByRole("combobox")).toBeDisabled();expect(screen.getByText("没有符合条件且有描述的中文或英语音色，原设置未改动。")).toBeVisible()
+ expect(screen.getByRole("combobox")).toBeDisabled();expect(screen.getByText("没有符合条件且有描述的所选语言音色，原设置未改动。")).toBeVisible()
 })
 
 it("keeps option labels name-only and describes focused voices without blocking selection",async()=>{
@@ -89,4 +89,13 @@ it("excludes blank descriptions and other languages without mixing an invalid sa
  act(()=>screen.getByRole("combobox").focus());fireEvent.keyDown(screen.getByRole("combobox"),{key:"ArrowDown"})
  expect(await screen.findByRole("option",{name:"温和女声"})).toBeVisible()
  expect(screen.queryByRole("option",{name:/原有无描述音色|其他语言|已保存的音色/})).toBeNull()
+})
+
+it("filters by saved language while preserving an incompatible selection",async()=>{
+ vi.mocked(api.voices).mockResolvedValue([{id:"Cantonese_Test",name:"粤语",kind:"system",language:"zh",description:["粤语声音"]},{id:"English_Indian",name:"Indian English",kind:"system",language:"en",description:["English voice"]}])
+ const change=vi.fn();render(<VoicePicker language="en" value="Cantonese_Test" onChange={change} configured addressChanged={false} />)
+ await screen.findByText(/请重新选择；原设置未改动/)
+ const control=screen.getByRole("combobox");control.focus();fireEvent.keyDown(control,{key:"ArrowDown"})
+ expect(await screen.findByRole("option",{name:"Indian English"})).toBeInTheDocument()
+ expect(screen.queryByRole("option",{name:"粤语"})).toBeNull();expect(change).not.toHaveBeenCalled()
 })

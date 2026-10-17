@@ -90,7 +90,7 @@ fn validate(conn: &Connection, id: &str) -> Result<bool, String> {
     let mut valid = !originals.is_empty();
     let mut event_ids = Vec::new();
     for original in &originals {
-        let enabled: Option<bool> = conn.query_row("SELECT json_extract(data,'$.enabled') FROM sources WHERE id=?1", [&original.source_id], |row| row.get(0)).optional().map_err(error)?;
+        let enabled: Option<bool> = conn.query_row("SELECT (json_extract(data,'$.enabled') AND COALESCE(json_extract(data,'$.summary_enabled'),0)) FROM sources WHERE id=?1", [&original.source_id], |row| row.get(0)).optional().map_err(error)?;
         valid &= original.status == "briefing_member"
             && !original.handled
             && enabled == Some(true)
@@ -143,7 +143,7 @@ impl Database {
                     write_job(&tx, &original)?;
                     continue;
                 }
-                let enabled: Option<bool> = tx.query_row("SELECT json_extract(data,'$.enabled') FROM sources WHERE id=?1", [&original.source_id], |row| row.get(0)).optional().map_err(error)?;
+                let enabled: Option<bool> = tx.query_row("SELECT (json_extract(data,'$.enabled') AND COALESCE(json_extract(data,'$.summary_enabled'),0)) FROM sources WHERE id=?1", [&original.source_id], |row| row.get(0)).optional().map_err(error)?;
                 if enabled != Some(true) { continue; }
                 if original.event_ids.is_empty() || original.event_ids.len() > MAX_EVENTS {
                     original.status = "failed".into();
@@ -162,7 +162,7 @@ impl Database {
             let mut output = Vec::new();
             for (segment, originals) in groups.into_iter().enumerate() {
                 let now = now_ms();
-                let job = Job {
+                let job = Job { output_language: String::new(),
                 summary_event_ids: Vec::new(), summary_mode: None, archived: false, deleted: false,
                     id: uuid::Uuid::new_v4().to_string(), source_id: "local-ui".into(),
                     source_name: "ORIS".into(), kind: "briefing".into(),
@@ -203,7 +203,7 @@ impl Database {
 
     // Commit a provider result only while both its input and its membership are
     // unchanged. Every claimed message must be represented before it can be consumed.
-    pub async fn save_summary(&self, id: &str, expected_events: Vec<String>, text: String, covered_event_ids: Vec<String>) -> Result<bool, String> {
+    pub async fn save_summary(&self, id: &str, expected_events: Vec<String>, text: String, covered_event_ids: Vec<String>, output_language: String) -> Result<bool, String> {
         let id = id.to_string();
         self.call(move |conn| {
             let tx = conn.transaction().map_err(error)?;
@@ -223,6 +223,11 @@ impl Database {
                     return Ok(false);
                 }
             }
+            if matches!(job.kind.as_str(),"event"|"webhook_batch") {
+                let raw:Option<String>=tx.query_row("SELECT data FROM sources WHERE id=?1",[&job.source_id],|r|r.get(0)).optional().map_err(error)?;
+                if !raw.map(decode::<Source>).transpose()?.is_some_and(|source|source.enabled && source.summary_enabled){return Ok(false);}
+            }
+            job.output_language = output_language;
             job.summary_event_ids = covered_event_ids;
             job.text = text;
             job.summary_mode = Some("ai".into());
@@ -295,7 +300,7 @@ mod tests {
         add(&db, &source, "second", "event").await;
         db.begin_backlog().await.unwrap();
         let summary = db.prepare_briefings().await.unwrap().remove(0);
-        db.save_summary(&summary.id, summary.event_ids.clone(), "Summary".into(), summary.event_ids.clone()).await.unwrap();
+        db.save_summary(&summary.id, summary.event_ids.clone(), "Summary".into(), summary.event_ids.clone(), "zh".into()).await.unwrap();
         db.complete_job(&summary.id).await.unwrap();
         let visible = db.jobs().await.unwrap();
         assert_eq!(visible.len(), 1);
@@ -370,9 +375,9 @@ mod tests {
         let second = add(&db, &source, "second", "event").await;
         db.begin_backlog().await.unwrap();
         let briefing = db.prepare_briefings().await.unwrap().remove(0);
-        assert!(db.save_summary(&briefing.id, briefing.event_ids.clone(), "Incomplete".into(), vec![briefing.event_ids[0].clone()]).await.is_err());
+        assert!(db.save_summary(&briefing.id, briefing.event_ids.clone(), "Incomplete".into(), vec![briefing.event_ids[0].clone()], "zh".into()).await.is_err());
         assert_eq!(db.job(&briefing.id).await.unwrap().status, "pending_summary");
-        assert!(db.save_summary(&briefing.id, briefing.event_ids.clone(), "Two updates".into(), briefing.event_ids.clone()).await.unwrap());
+        assert!(db.save_summary(&briefing.id, briefing.event_ids.clone(), "Two updates".into(), briefing.event_ids.clone(), "zh".into()).await.unwrap());
         assert!(db.complete_job(&briefing.id).await.unwrap());
         assert!(!db.complete_job(&briefing.id).await.unwrap());
         for id in [first.id, second.id] {
@@ -395,7 +400,7 @@ mod tests {
         db.begin_backlog().await.unwrap();
         let draft = db.prepare_briefings().await.unwrap().remove(0);
         db.edit_job(&first.id, |job| { job.status = "cancelled".into(); Ok(()) }).await.unwrap();
-        assert!(!db.save_summary(&draft.id, draft.event_ids.clone(), "Stale draft".into(), draft.event_ids).await.unwrap());
+        assert!(!db.save_summary(&draft.id, draft.event_ids.clone(), "Stale draft".into(), draft.event_ids, "zh".into()).await.unwrap());
         assert_eq!(db.job(&first.id).await.unwrap().status, "cancelled");
         assert_eq!(db.job(&second.id).await.unwrap().status, "pending_summary");
         let replacement = db.prepare_briefings().await.unwrap();
@@ -462,4 +467,18 @@ mod tests {
         db.prune(0).await.unwrap();
         for draft in drafts { assert!(db.validate_briefing(&draft.id).await.unwrap()); }
     }
+    #[tokio::test]
+    async fn disabled_summary_never_enters_a_return_briefing_or_accepts_late_summary() {
+        let dir=tempfile::tempdir().unwrap();let db=Database::open(&dir.path().join("db")).unwrap();
+        let mut s=source("no-ai");s.summary_enabled=false;db.save_source(&s,None).await.unwrap();
+        let body="Verify your account. アカウントを確認してください。".repeat(80);
+        let (job,_)=db.ingest(s.clone(),Incoming{body:body.clone(),..Default::default()},"event".into(),None,0).await.unwrap();
+        assert_eq!(job.status,"pending_summary");assert!(job.text.is_empty());assert_eq!(job.original_text,body);
+        db.begin_backlog().await.unwrap();assert!(db.prepare_briefings().await.unwrap().is_empty());
+        assert!(!db.save_summary(&job.id,job.event_ids.clone(),"Late summary".into(),job.event_ids.clone(),"en".into()).await.unwrap());
+        s.summary_enabled=true;db.save_source(&s,None).await.unwrap();db.begin_backlog().await.unwrap();
+        let summaries=db.prepare_briefings().await.unwrap();assert_eq!(summaries.len(),1);
+        s.summary_enabled=false;db.save_source(&s,None).await.unwrap();assert!(!db.validate_briefing(&summaries[0].id).await.unwrap());
+    }
+
 }

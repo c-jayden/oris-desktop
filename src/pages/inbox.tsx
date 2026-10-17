@@ -210,7 +210,7 @@ function Detail({ job, history = false }: { job: Job; history?: boolean }) {
       )}
       <div>
         <p className="detail-label">
-          {job.kind === "speak" ? "播报文本" : job.summary_mode === "ai" ? "消息摘要 · AI 整理" : job.summary_mode === "original" ? "原文播报 · 未启用 AI 整理" : job.summary_mode === "fallback" ? "原文播报 · 整理未完成，已回退" : job.summary_mode === "filtered" ? "已过滤的播报内容" : "播报内容"}
+          {job.kind === "speak" ? "播报文本" : job.summary_mode === "ai" ? `消息摘要 · AI 整理${job.output_language === "en" ? " · English" : job.output_language === "zh" ? " · 中文" : ""}` : job.summary_mode === "original" ? "原文播报 · 未启用 AI 整理" : job.summary_mode === "fallback" ? "原文播报 · 整理未完成，已回退" : job.summary_mode === "filtered" ? "已过滤的播报内容" : "播报内容"}
         </p>
         <p className="detail-content">
           {job.text ||

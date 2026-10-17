@@ -447,20 +447,16 @@ impl Database {
             }
             // A new batch gets a fixed deadline. New messages must not keep delaying it forever.
             let ready = now + if !filtered && kind == "event" && priority == "normal" { (merge_seconds*1000) as i64 } else { 0 };
-            let mut j = merged.unwrap_or_else(|| Job {
+            let mut j = merged.unwrap_or_else(|| Job { output_language: input.notice_language.clone(),
                 summary_event_ids: Vec::new(), summary_mode: None, archived: false, deleted: false,
                 id:uuid::Uuid::new_v4().to_string(), source_id:source.id.clone(), source_name:source.name.clone(), kind:if input.mail_notice.is_some(){"mail_notice".into()}else{kind.clone()}, title:title.clone(), text:String::new(), original_text:String::new(), event_ids:vec![], status:"queued".into(), wait_reason:None, error:None, priority:priority.clone(), sensitivity:sensitivity.clone(), created_at:now, updated_at:now, ready_at:ready, merge_until:ready, expires_at:input.ttl_seconds.map(|s| now+(s.min(604800)*1000) as i64), handled:false,
             });
             if !j.original_text.is_empty() { j.original_text.push_str("\n\n"); }
             j.original_text.push_str(&body);
             if filtered { j.status="skipped".into(); j.text=j.original_text.clone(); j.wait_reason=Some("已按来源关键词规则过滤，原文保留".into()); }
-            else if let Some(notice)=&input.mail_notice {j.status="queued".into();j.text=notice.clone();j.summary_mode=Some("notice".into());}
-            else if source.summary_enabled && kind == "event" { j.summary_mode=None; j.status="pending_summary".into(); j.text.clear(); }
-            else { j.status="queued".into(); j.text=if kind=="event" {
-                let mut events=Vec::new();
-                for id in &j.event_ids { let raw:String=tx.query_row("SELECT data FROM events WHERE id=?1",[id],|r|r.get(0)).map_err(error)?; events.push(decode::<EventRecord>(raw)?); }
-                events.push(ev.clone()); crate::domain::spoken::original_events(&events)
-            } else {j.original_text.clone()}; j.summary_mode=if kind=="event" {Some("original".into())} else {None}; }
+            else if let Some(notice)=&input.mail_notice {j.output_language=input.notice_language.clone();j.status="queued".into();j.text=notice.clone();j.summary_mode=Some("notice".into());}
+            else if kind == "event" { j.summary_mode=None; j.status="pending_summary".into(); j.text.clear(); if !source.summary_enabled { j.wait_reason=Some("未启用 AI 整理；消息已保留，不自动播报原文".into()); } }
+            else { j.status="queued".into(); j.text=j.original_text.clone(); j.summary_mode=None; }
             j.event_ids.push(ev.id.clone()); j.updated_at=now;
             tx.execute("INSERT INTO events(id,source_id,created_at,data) VALUES(?1,?2,?3,?4)",params![ev.id,source.id,now,encode(&ev)?]).map_err(error)?;
             write_job(&tx,&j)?;
@@ -539,7 +535,7 @@ impl Database {
     pub async fn clear_history(&self) -> Result<(), String> {
         self.call(|c| {
             let tx = c.transaction().map_err(error)?;
-            tx.execute_batch("DELETE FROM external_batches;DELETE FROM mail_visibility;DELETE FROM mail_review_scope_delivery;DELETE FROM mail_review_members;DELETE FROM mail_reviews;UPDATE mail_ledger SET message_json=NULL,header_json=NULL,body_state='expired',body_error=NULL,analysis_json=NULL,error=NULL,claimed_run=NULL,reminded_at=NULL,analysis_state=CASE WHEN analysis_state='done' THEN 'expired' ELSE 'pending' END;DELETE FROM briefing_members;DELETE FROM events;DELETE FROM jobs;DELETE FROM receipts;DELETE FROM automation_runs;DELETE FROM meta WHERE key IN ('backlog_pending','backlog_episode');").map_err(error)?;
+            tx.execute_batch("DELETE FROM mail_language_cache;DELETE FROM external_batches;DELETE FROM mail_visibility;DELETE FROM mail_review_scope_delivery;DELETE FROM mail_review_members;DELETE FROM mail_reviews;UPDATE mail_ledger SET message_json=NULL,header_json=NULL,body_state='expired',body_error=NULL,analysis_json=NULL,error=NULL,claimed_run=NULL,reminded_at=NULL,analysis_state=CASE WHEN analysis_state='done' THEN 'expired' ELSE 'pending' END;DELETE FROM briefing_members;DELETE FROM events;DELETE FROM jobs;DELETE FROM receipts;DELETE FROM automation_runs;DELETE FROM meta WHERE key IN ('backlog_pending','backlog_episode');").map_err(error)?;
             tx.commit().map_err(error)
         }).await
     }
@@ -551,6 +547,7 @@ impl Database {
         self.call(move |c| {
             let tx = c.transaction().map_err(error)?;
             tx.execute("UPDATE mail_ledger SET message_json=NULL,header_json=NULL,body_state='expired',body_error=NULL,analysis_json=NULL,error=NULL,analysis_state=CASE WHEN analysis_state='done' THEN 'expired' ELSE analysis_state END WHERE synced_at<?1 AND analysis_state!='working'",[cutoff]).map_err(error)?;
+            tx.execute("DELETE FROM mail_language_cache WHERE key IN (SELECT key FROM mail_ledger WHERE analysis_json IS NULL)",[]).map_err(error)?;
             tx.execute("DELETE FROM automation_runs WHERE created_at<?1", [cutoff])
                 .map_err(error)?;
             tx.execute("DELETE FROM briefing_members WHERE briefing_job_id IN (SELECT id FROM jobs WHERE created_at<?1 AND COALESCE(json_extract(data,'$.archived'),0)=0 AND COALESCE(json_extract(data,'$.deleted'),0)=0 AND status IN ('completed','cancelled','skipped','expired'))", [cutoff]).map_err(error)?;

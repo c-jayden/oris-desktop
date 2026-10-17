@@ -6,7 +6,7 @@ use crate::{
 
 
 fn job(private: bool) -> Job {
-    Job {
+    Job { output_language: String::new(),
                 summary_event_ids: Vec::new(), summary_mode: None, archived: false, deleted: false,
         id: "one".into(),
         source_id: "source".into(),
@@ -108,4 +108,20 @@ fn camera_completion_rejects_input_not_yet_seen_by_the_sampler() {
     assert!(input_clock_advanced(120.0, Some(0.2), Duration::from_secs(2)));
     assert!(input_clock_advanced(120.0, None, Duration::from_secs(2)));
     assert!(input_clock_advanced(120.0, Some(f64::NAN), Duration::from_secs(2)));
+}
+
+#[test]
+fn language_gate_covers_late_audio_and_derived_replay_even_with_manual_grant() {
+    let mut settings=Settings::default();let mut rt=Runtime::default();
+    rt.presence.locked=false;rt.manual_grant=Some("one".into());
+    let mut replay=job(false);replay.output_language="zh".into();
+    assert!(gate(&settings,&rt,&replay,false).is_none());
+    settings.output_language="en".into();
+    assert!(gate(&settings,&rt,&replay,false).unwrap().contains("摘要语言"));
+    replay.output_language.clear();assert!(gate(&settings,&rt,&replay,false).is_none());
+    replay.kind="event".into();assert!(gate(&settings,&rt,&replay,false).is_some());
+    replay.output_language="en".into();replay.summary_mode=Some("original".into());assert!(gate(&settings,&rt,&replay,false).is_some());
+    replay.summary_mode=Some("ai".into());assert!(gate(&settings,&rt,&replay,false).is_none());
+    replay.kind="mail_review".into();let original=replay.text.clone();settings.output_language="zh".into();assert!(gate(&settings,&rt,&replay,false).is_some());settings.output_language="en".into();assert!(gate(&settings,&rt,&replay,false).is_none());assert_eq!(replay.text,original);
+    replay.text="old verbose review ".repeat(200);assert!(gate(&settings,&rt,&replay,false).unwrap().contains("过长"));
 }

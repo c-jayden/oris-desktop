@@ -104,6 +104,7 @@ impl Default for ShortcutSettings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub output_language: String,
     pub theme: String,
     pub salutation: String,
     pub show_in_dock: bool,
@@ -136,6 +137,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: "system".into(),
+            output_language: "zh".into(),
             salutation: "先生".into(),
             show_in_dock: true,
             speech: Default::default(),
@@ -198,6 +200,8 @@ pub struct EventRecord {
 // One unit of queued speech. It may refer to several original messages.
 pub struct Job {
     #[serde(default)]
+    pub output_language: String,
+    #[serde(default)]
     pub summary_event_ids: Vec<String>,
     #[serde(default)]
     pub summary_mode: Option<String>,
@@ -234,6 +238,7 @@ pub fn replay_title(title: &str) -> String {
     format!("重播 · {}", title.trim_start_matches("重播 · "))
 }
 impl Job {
+    pub fn requires_output_language(&self) -> bool { self.kind != "speak" || !self.output_language.is_empty() }
     pub fn terminal(&self) -> bool {
         matches!(
             self.status.as_str(),
@@ -359,6 +364,8 @@ impl Default for Playback {
 pub struct Incoming {
     #[serde(skip)]
     pub mail_notice: Option<String>,
+    #[serde(skip)]
+    pub notice_language: String,
     pub text: String,
     pub title: String,
     pub body: String,
@@ -383,6 +390,7 @@ impl Default for Incoming {
             ttl_seconds: Some(86400),
             mail_identity: None,
             mail_notice: None,
+            notice_language: String::new(),
         }
     }
 }

@@ -23,7 +23,7 @@ fn policy(source:&Source)->String{encode(&(source.enabled,source.summary_enabled
 fn virtual_job(c:&Connection,id:&str)->Result<Job,String>{
     let (source,first,due,state):(String,i64,i64,String)=c.query_row("SELECT source_json,first_at,due_at,state FROM external_batches WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(error)?;
     let source:Source=decode(source)?;
-    Ok(Job{summary_event_ids:Vec::new(),summary_mode:None,archived:false,deleted:false,id:id.into(),source_id:source.id,source_name:source.name,kind:"webhook_batch".into(),title:"消息暂存中".into(),text:String::new(),original_text:String::new(),event_ids:Vec::new(),status:match state.as_str(){"filtered"=>"skipped","cancelled"=>"cancelled","expired"=>"expired","done"=>"completed",_=>"buffered"}.into(),wait_reason:Some("等待同来源后续消息".into()),error:None,priority:"normal".into(),sensitivity:"normal".into(),created_at:first,updated_at:first,ready_at:due,merge_until:due,expires_at:None,handled:false})
+    Ok(Job{ output_language: String::new(),summary_event_ids:Vec::new(),summary_mode:None,archived:false,deleted:false,id:id.into(),source_id:source.id,source_name:source.name,kind:"webhook_batch".into(),title:"消息暂存中".into(),text:String::new(),original_text:String::new(),event_ids:Vec::new(),status:match state.as_str(){"filtered"=>"skipped","cancelled"=>"cancelled","expired"=>"expired","done"=>"completed",_=>"buffered"}.into(),wait_reason:Some("等待同来源后续消息".into()),error:None,priority:"normal".into(),sensitivity:"normal".into(),created_at:first,updated_at:first,ready_at:due,merge_until:due,expires_at:None,handled:false})
 }
 pub(super) fn receipt(c:&Connection,id:&str)->Result<Job,String>{virtual_job(c,id)}
 
@@ -53,15 +53,14 @@ pub(super) fn stage(c:&Connection,source:&Source,event:EventRecord,key:Option<St
     if let Some(key)=key{c.execute("INSERT INTO receipts(source_id,key,fingerprint,job_id,created_at) VALUES(?1,?2,?3,?4,?5)",params![source.id,key,fingerprint,id,now]).map_err(error)?;}
     virtual_job(c,&id)
 }
-fn contents(c:&Connection,id:&str,now:i64)->Result<(Vec<EventRecord>,String,String),String>{
+fn contents(c:&Connection,id:&str,now:i64)->Result<(Vec<EventRecord>,String),String>{
     let mut q=c.prepare("SELECT e.data,m.repetitions FROM external_batch_members m JOIN events e ON e.id=m.event_id WHERE m.batch_id=?1 AND (m.expires_at IS NULL OR m.expires_at>?2) ORDER BY e.created_at,e.id").map_err(error)?;
     let rows=q.query_map(params![id,now],|r|Ok((r.get::<_,String>(0)?,r.get::<_,usize>(1)?))).map_err(error)?.collect::<Result<Vec<_>,_>>().map_err(error)?;
-    let mut events=Vec::new();let mut lines=Vec::new();let mut speech=Vec::new();
+    let mut events=Vec::new();let mut lines=Vec::new();
     for (raw,count) in rows{let mut event:EventRecord=decode(raw)?;if event.source_kind.is_empty(){event.source_kind=c.query_row("SELECT json_extract(source_json,'$.kind') FROM external_batches WHERE id=?1",[id],|r|r.get(0)).map_err(error)?;}let suffix=if count>1{format!("\n（相同消息共收到{count}次）")}else{String::new()};
-        speech.push(crate::domain::spoken::original_event(&event));
         lines.push(format!("{}\n{}{suffix}",event.title,event.body));event.body.push_str(&suffix);events.push(event);
     }
-    let original=lines.join("\n\n");let fallback=crate::domain::spoken::bounded(speech.join("\n\n"));Ok((events,original,fallback))
+    let original=lines.join("\n\n");Ok((events,original))
 }
 impl Database {
     pub async fn recover_external_batches(&self)->Result<(),String>{self.call(|c|c.execute("UPDATE external_batches SET state='recovering',claim=NULL,due_at=?1 WHERE state='processing'",[now_ms()]).map(|_|()).map_err(error)).await}
@@ -74,7 +73,7 @@ impl Database {
             let Some(raw)=raw else{tx.execute("UPDATE external_batches SET state='cancelled' WHERE id=?1",[id]).map_err(error)?;continue};
             let source:Source=decode(raw)?;
             if state=="collecting"&&due>now&&policy(&source)==policy(&decode::<Source>(old)?){continue;}
-            let (events,_,_)=contents(&tx,&id,now)?;
+            let (events,_)=contents(&tx,&id,now)?;
             if events.is_empty(){tx.execute("UPDATE external_batches SET state='expired' WHERE id=?1",[id]).map_err(error)?;continue;}
             let claim=uuid::Uuid::new_v4().to_string();tx.execute("UPDATE external_batches SET state='processing',claim=?2 WHERE id=?1",params![id,claim]).map_err(error)?;
             let batch=ExternalBatch{id,claim,events,use_ai:state!="recovering"&&source.enabled&&source.summary_enabled,interrupted:state=="recovering",source};tx.commit().map_err(error)?;return Ok(Some(batch));
@@ -87,17 +86,18 @@ impl Database {
         let Some((state,claim,first,priority))=held else{return Ok(None)};if state!="processing"||claim.as_deref()!=Some(&batch.claim){return Ok(None);}
         let raw:Option<String>=tx.query_row("SELECT data FROM sources WHERE id=?1",[&batch.source.id],|r|r.get(0)).optional().map_err(error)?;
         let Some(raw)=raw else{tx.execute("UPDATE external_batches SET state='cancelled',claim=NULL WHERE id=?1",[batch.id]).map_err(error)?;tx.commit().map_err(error)?;return Ok(None)};
-        let source:Source=decode(raw)?;let now=now_ms();let (events,original,fallback)=contents(&tx,&batch.id,now)?;
+        let source:Source=decode(raw)?;let now=now_ms();let (events,original)=contents(&tx,&batch.id,now)?;
         if events.is_empty(){tx.execute("UPDATE external_batches SET state='expired',claim=NULL WHERE id=?1",[batch.id]).map_err(error)?;tx.commit().map_err(error)?;return Ok(None);}
-        let ids:Vec<String>=events.iter().map(|e|e.id.clone()).collect();let mut ai_used=false;let mut text=fallback;let mut failure=if batch.interrupted{Some("上次合并处理中断，已按合并原文恢复".into())}else{None};
+        let ids:Vec<String>=events.iter().map(|e|e.id.clone()).collect();let mut output_language=String::new();let mut ai_used=false;let mut text=String::new();let mut failure=if batch.interrupted{Some("上次合并处理中断，消息已保留，等待重新整理".into())}else{None};
         if batch.use_ai&&source.summary_enabled&&source.enabled {match result {
-            Some(Ok(value)) if !value.text.trim().is_empty() && value.text.chars().count()<=1200 && value.covered_event_ids.len()==ids.len() && ids.iter().all(|id|value.covered_event_ids.contains(id))=>{text=value.text;ai_used=true;},
-            Some(Err(error))=>failure=Some(format!("AI整理失败，已按合并原文入队：{error}")),
-            _=>failure=Some("AI整理未覆盖全部有效消息，已按合并原文入队".into()),
+            Some(Ok(value)) if !value.text.trim().is_empty() && value.text.chars().count()<=1200 && value.covered_event_ids.len()==ids.len() && ids.iter().all(|id|value.covered_event_ids.contains(id))=>{output_language=value.output_language;text=value.text;ai_used=true;},
+            Some(Err(error))=>failure=Some(format!("AI整理失败，未播报原文，等待重新整理：{error}")),
+            _=>failure=Some("AI整理未覆盖全部有效消息，未播报原文，等待重新整理".into()),
         }}
-        if batch.use_ai && (!source.summary_enabled || !source.enabled) { failure=Some("来源设置已更改，未采用 AI 结果，已按合并原文入队".into()); }
-        let mode=if ai_used {"ai"} else if failure.is_some() {"fallback"} else {"original"};
-        let job=Job{summary_event_ids:Vec::new(),summary_mode:Some(mode.into()),archived:false,deleted:false,id:batch.id.clone(),source_id:source.id,source_name:source.name.clone(),kind:"webhook_batch".into(),title:format!("{} · {}",source.name,if ai_used {"合并摘要"}else{"合并原文"}),text,original_text:failure.as_ref().map(|reason|format!("{reason}\n\n{original}")).unwrap_or(original),event_ids:ids,status:"queued".into(),wait_reason:if source.enabled{None}else{Some("来源已停用，消息已保留".into())},error:failure,priority,sensitivity:"normal".into(),created_at:first,updated_at:now,ready_at:now,merge_until:now,expires_at:None,handled:false};
+        if batch.use_ai && (!source.summary_enabled || !source.enabled) { failure=Some("来源设置已更改，未采用 AI 结果，未播报原文，等待重新整理".into()); }
+        let mode=if ai_used {"ai"} else {"pending"};
+        if !ai_used {text.clear();}
+        let job=Job{ output_language,summary_event_ids:Vec::new(),summary_mode:Some(mode.into()),archived:false,deleted:false,id:batch.id.clone(),source_id:source.id,source_name:source.name.clone(),kind:"webhook_batch".into(),title:format!("{} · {}",source.name,if ai_used {"合并摘要"}else{"等待整理"}),text,original_text:failure.as_ref().map(|reason|format!("{reason}\n\n{original}")).unwrap_or(original),event_ids:ids,status:if ai_used {"queued"} else {"pending_summary"}.into(),wait_reason:if source.enabled{None}else{Some("来源已停用，消息已保留".into())},error:failure,priority,sensitivity:"normal".into(),created_at:first,updated_at:now,ready_at:now,merge_until:now,expires_at:None,handled:false};
         write_job(&tx,&job)?;tx.execute("UPDATE external_batches SET state='done',claim=NULL WHERE id=?1",[&batch.id]).map_err(error)?;tx.commit().map_err(error)?;Ok(Some(job))
     }).await}
 }
@@ -121,7 +121,7 @@ mod tests {
         let dir=tempfile::tempdir().unwrap();let db=Database::open(&dir.path().join("db")).unwrap();let s=source("batch-ai",true,true);db.save_source(&s,None).await.unwrap();
         add(&db,&s,"one","Codex 本轮处理已结束").await;add(&db,&s,"two","另一个会话收到完成提醒").await;
         let batch=db.claim_external_batch(now_ms()+6000).await.unwrap().unwrap();assert!(batch.use_ai);assert_eq!(batch.events.len(),2);
-        let result=SummaryResult{text:"收到 Codex 会话的处理结束提醒，请查看结果。".into(),covered_event_ids:batch.events.iter().map(|e|e.id.clone()).collect()};
+        let result=SummaryResult{ output_language: "zh".into(),text:"收到 Codex 会话的处理结束提醒，请查看结果。".into(),covered_event_ids:batch.events.iter().map(|e|e.id.clone()).collect()};
         let job=db.finish_external_batch(batch,Some(Ok(result))).await.unwrap().unwrap();
         assert_eq!(job.summary_mode.as_deref(),Some("ai"));assert_eq!(job.text,"收到 Codex 会话的处理结束提醒，请查看结果。");assert_ne!(job.text,job.original_text);
         db.begin_backlog().await.unwrap();assert!(db.prepare_briefings().await.unwrap().is_empty());assert_eq!(db.pending_jobs().await.unwrap().len(),1);
@@ -131,7 +131,7 @@ mod tests {
         let dir=tempfile::tempdir().unwrap();let db=Database::open(&dir.path().join("db")).unwrap();let s=source("batch",true,false);db.save_source(&s,None).await.unwrap();
         let (first,_)=add(&db,&s,"a","one").await;let (duplicate,fresh)=add(&db,&s,"a","one").await;assert_eq!(first.id,duplicate.id);assert!(!fresh);let (repeat,_)=add(&db,&s,"b","one").await;assert_eq!(repeat.id,first.id);let (different,_)=add(&db,&s,"c","two").await;assert_eq!(different.id,first.id);assert_eq!(first.status,"buffered");assert!(db.jobs().await.unwrap().is_empty());assert_eq!(db.unspoken_count().await.unwrap(),0);
         assert!(db.claim_external_batch(now_ms()).await.unwrap().is_none());let batch=db.claim_external_batch(now_ms()+6000).await.unwrap().unwrap();assert_eq!(batch.events.len(),2);assert!(batch.events.iter().any(|e|e.body.contains("共收到2次")));
-        let job=db.finish_external_batch(batch.clone(),None).await.unwrap().unwrap();assert!(job.text.contains("one"));assert!(job.text.contains("two"));assert!(!job.text.contains("共收到2次"));assert!(job.original_text.contains("共收到2次"));assert!(job.text.contains("收到一条消息"));assert_eq!(db.jobs().await.unwrap().len(),1);assert_eq!(job.event_ids.len(),2);assert_eq!(job.summary_mode.as_deref(),Some("original"));assert!(db.finish_external_batch(batch,None).await.unwrap().is_none());
+        let job=db.finish_external_batch(batch.clone(),None).await.unwrap().unwrap();assert!(job.text.is_empty());assert!(job.original_text.contains("one"));assert!(job.original_text.contains("two"));assert!(!job.text.contains("共收到2次"));assert!(job.original_text.contains("共收到2次"));assert_eq!(job.status,"pending_summary");assert_eq!(db.jobs().await.unwrap().len(),1);assert_eq!(job.event_ids.len(),2);assert_eq!(job.summary_mode.as_deref(),Some("pending"));assert!(db.finish_external_batch(batch,None).await.unwrap().is_none());
         let (retried,new)=add(&db,&s,"a","one").await;assert!(!new);assert_eq!(retried.id,job.id);
         assert!(db.ingest(s,Incoming{title:"Fixture".into(),body:"different".into(),..Default::default()},"event".into(),Some("a".into()),0).await.unwrap_err().contains("IDEMPOTENCY_CONFLICT"));
     }
@@ -141,7 +141,7 @@ mod tests {
         let (first,_)=add(&db,&a,"a1","A").await;let (second,_)=add(&db,&b,"b1","B").await;assert_ne!(first.id,second.id);
         let claimed=db.claim_external_batch(now_ms()+6000).await.unwrap().unwrap();let (new,_)=add(&db,&claimed.source,"new","next").await;assert_ne!(new.id,claimed.id);
         let restarted=Database::open(&path).unwrap();restarted.recover_external_batches().await.unwrap();assert!(db.finish_external_batch(claimed.clone(),None).await.unwrap().is_none());
-        let resumed=restarted.claim_external_batch(now_ms()+6000).await.unwrap().unwrap();assert_ne!(resumed.claim,claimed.claim);assert!(!resumed.use_ai);let job=restarted.finish_external_batch(resumed,Some(Err("fixture service unavailable".into()))).await.unwrap().unwrap();assert_eq!(job.status,"queued");if job.source_id=="a"{assert!(job.error.as_deref().unwrap().contains("已按合并原文"));assert!(job.original_text.contains("上次合并处理中断"));}
+        let resumed=restarted.claim_external_batch(now_ms()+6000).await.unwrap().unwrap();assert_ne!(resumed.claim,claimed.claim);assert!(!resumed.use_ai);let job=restarted.finish_external_batch(resumed,Some(Err("fixture service unavailable".into()))).await.unwrap().unwrap();assert_eq!(job.status,"pending_summary");if job.source_id=="a"{assert!(job.error.as_deref().unwrap().contains("等待重新整理"));assert!(job.original_text.contains("上次合并处理中断"));}
         assert_eq!(restarted.jobs().await.unwrap().len(),1);
     }
     #[tokio::test]
@@ -149,7 +149,7 @@ mod tests {
         let dir=tempfile::tempdir().unwrap();let db=Database::open(&dir.path().join("db")).unwrap();let mut s=source("toggle",false,false);db.save_source(&s,None).await.unwrap();add(&db,&s,"plain1","one").await;add(&db,&s,"plain2","two").await;assert_eq!(db.jobs().await.unwrap().len(),2);
         s.config["debounce_enabled"]=serde_json::json!(true);db.save_source(&s,None).await.unwrap();let (held,_)=add(&db,&s,"held","held body").await;assert_eq!(db.jobs().await.unwrap().len(),2);
         s.config["debounce_enabled"]=serde_json::json!(false);db.save_source(&s,None).await.unwrap();let batch=db.claim_external_batch(now_ms()).await.unwrap().unwrap();assert_eq!(batch.id,held.id);db.finish_external_batch(batch,None).await.unwrap();assert_eq!(db.jobs().await.unwrap().len(),3);
-        s.config["debounce_enabled"]=serde_json::json!(true);db.save_source(&s,None).await.unwrap();add(&db,&s,"disabled","retained").await;s.enabled=false;db.save_source(&s,None).await.unwrap();let batch=db.claim_external_batch(now_ms()).await.unwrap().unwrap();let job=db.finish_external_batch(batch,None).await.unwrap().unwrap();assert_eq!(job.status,"queued");assert!(job.wait_reason.unwrap().contains("已停用"));
+        s.config["debounce_enabled"]=serde_json::json!(true);db.save_source(&s,None).await.unwrap();add(&db,&s,"disabled","retained").await;s.enabled=false;db.save_source(&s,None).await.unwrap();let batch=db.claim_external_batch(now_ms()).await.unwrap().unwrap();let job=db.finish_external_batch(batch,None).await.unwrap().unwrap();assert_eq!(job.status,"pending_summary");assert!(job.wait_reason.unwrap().contains("已停用"));
     }
     #[tokio::test]
     async fn maximum_wait_and_capacity_seal_batches_without_truncation(){
@@ -162,15 +162,15 @@ mod tests {
     #[tokio::test]
     async fn incomplete_ai_coverage_falls_back_and_cleared_or_expired_batches_never_reappear(){
         let dir=tempfile::tempdir().unwrap();let db=Database::open(&dir.path().join("db")).unwrap();let s=source("ai",true,true);db.save_source(&s,None).await.unwrap();add(&db,&s,"one","first original").await;add(&db,&s,"two","second original").await;
-        let batch=db.claim_external_batch(now_ms()+6000).await.unwrap().unwrap();let result=SummaryResult{text:"incomplete".into(),covered_event_ids:vec![batch.events[0].id.clone()]};let job=db.finish_external_batch(batch,Some(Ok(result))).await.unwrap().unwrap();assert!(job.text.contains("first original"));assert!(job.text.contains("second original"));assert!(job.error.unwrap().contains("未覆盖全部"));
+        let batch=db.claim_external_batch(now_ms()+6000).await.unwrap().unwrap();let result=SummaryResult{ output_language: "zh".into(),text:"incomplete".into(),covered_event_ids:vec![batch.events[0].id.clone()]};let job=db.finish_external_batch(batch,Some(Ok(result))).await.unwrap().unwrap();assert!(job.text.is_empty());assert!(job.original_text.contains("first original"));assert!(job.original_text.contains("second original"));assert!(job.error.unwrap().contains("未覆盖全部"));
         add(&db,&s,"clear","clear me").await;let batch=db.claim_external_batch(now_ms()+6000).await.unwrap().unwrap();db.clear_history().await.unwrap();assert!(db.finish_external_batch(batch,None).await.unwrap().is_none());assert!(db.jobs().await.unwrap().is_empty());
         db.ingest(s,Incoming{body:"expired".into(),ttl_seconds:Some(0),..Default::default()},"event".into(),Some("ttl".into()),0).await.unwrap();assert!(db.claim_external_batch(now_ms()+6000).await.unwrap().is_none());assert!(db.jobs().await.unwrap().is_empty());
     }
     #[tokio::test]
     async fn successful_ai_batch_produces_one_summary_and_retains_all_originals(){
         let dir=tempfile::tempdir().unwrap();let db=Database::open(&dir.path().join("db")).unwrap();let s=source("success",true,true);db.save_source(&s,None).await.unwrap();add(&db,&s,"one","first body").await;add(&db,&s,"two","second body").await;
-        let batch=db.claim_external_batch(now_ms()+6000).await.unwrap().unwrap();assert!(batch.use_ai);let result=SummaryResult{text:"合成批次摘要".into(),covered_event_ids:batch.events.iter().map(|e|e.id.clone()).collect()};let job=db.finish_external_batch(batch,Some(Ok(result))).await.unwrap().unwrap();assert_eq!(job.text,"合成批次摘要");assert!(job.error.is_none());assert!(job.original_text.contains("first body"));assert!(job.original_text.contains("second body"));assert_eq!(db.jobs().await.unwrap().len(),1);assert_eq!(job.event_ids.len(),2);
-        add(&db,&s,"error","preserved on service error").await;let failed=db.claim_external_batch(now_ms()+6000).await.unwrap().unwrap();assert!(failed.use_ai);let fallback=db.finish_external_batch(failed,Some(Err("fixture service unavailable".into()))).await.unwrap().unwrap();assert!(fallback.text.contains("preserved on service error"));assert!(fallback.original_text.contains("fixture service unavailable"));assert_eq!(fallback.summary_mode.as_deref(),Some("fallback"));assert!(fallback.error.unwrap().contains("已按合并原文"));
+        let batch=db.claim_external_batch(now_ms()+6000).await.unwrap().unwrap();assert!(batch.use_ai);let result=SummaryResult{ output_language: "zh".into(),text:"合成批次摘要".into(),covered_event_ids:batch.events.iter().map(|e|e.id.clone()).collect()};let job=db.finish_external_batch(batch,Some(Ok(result))).await.unwrap().unwrap();assert_eq!(job.text,"合成批次摘要");assert!(job.error.is_none());assert!(job.original_text.contains("first body"));assert!(job.original_text.contains("second body"));assert_eq!(db.jobs().await.unwrap().len(),1);assert_eq!(job.event_ids.len(),2);
+        add(&db,&s,"error","preserved on service error").await;let failed=db.claim_external_batch(now_ms()+6000).await.unwrap().unwrap();assert!(failed.use_ai);let fallback=db.finish_external_batch(failed,Some(Err("fixture service unavailable".into()))).await.unwrap().unwrap();assert!(fallback.text.is_empty());assert!(fallback.original_text.contains("preserved on service error"));assert!(fallback.original_text.contains("fixture service unavailable"));assert_eq!(fallback.summary_mode.as_deref(),Some("pending"));assert!(fallback.error.unwrap().contains("等待重新整理"));
 
     }
 

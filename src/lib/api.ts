@@ -75,6 +75,7 @@ export interface PermissionReport {
   full_disk_detail: string
 }
 export interface Settings {
+  output_language: "zh" | "en"
   theme: "light" | "dark" | "system"
   show_in_dock: boolean
   salutation: string
@@ -145,6 +146,7 @@ export interface EventRecord {
   handled: boolean
 }
 export interface Job {
+  output_language?: "zh" | "en" | ""
   summary_mode?: "ai" | "original" | "fallback" | "filtered" | "notice" | null
   archived?: boolean
   deleted?: boolean
@@ -263,6 +265,7 @@ export interface Snapshot {
 }
 export const desktopAvailable = () => isTauri()
 export const defaultSettings: Settings = {
+  output_language: "zh",
   theme: "system",
   show_in_dock: true,
   salutation: "先生",

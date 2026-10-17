@@ -26,7 +26,7 @@ pub async fn plan(
     let index = mail::history_index(&config, &from, &through).await?;
     let headers = mail::history_headers(&config, index.uid_validity, index.uids.clone()).await?;
     core.require_history_unlocked().await?;
-    let run = ReviewRun {
+    let run = ReviewRun { output_language: core.settings.read().await.output_language.clone(),
         id: uuid::Uuid::new_v4().to_string(),
         source_id,
         source_name: source.name,
@@ -142,7 +142,7 @@ async fn work(
                 run.state = "cancelled".into();
                 return Ok(());
             }
-            let item = core.db.review_item(key).await?;
+            let item = core.db.localized_review_item(key, &run.id).await?;
             if matches!(item.state.as_str(), "done" | "expired") {
                 continue;
             }
@@ -153,8 +153,14 @@ async fn work(
                 continue;
             };
             let mut service_failure=None;
-            if core.db.claim_mail(key, &run.id).await? {
-                let analysis = services::analyze_mail(settings, &message).await;
+            let canonical=core.db.review_item(key).await?;
+            if canonical.state == "done" {
+                if let Some(canonical)=core.db.canonical_mail_analysis(key).await? {
+                    let localized=services::localize_mail(settings,&run.output_language,&message,&canonical).await.map_err(|error|error.message)?;
+                    if !core.db.cache_localized_analysis(key,&canonical,&message,localized).await? { return Err("邮件内容已更新，请重试整理".into()); }
+                }
+            } else if core.db.claim_mail(key, &run.id).await? {
+                let analysis = services::analyze_mail(settings, &run.output_language, &message).await;
                 if analysis.is_err() {
                     consecutive_failures += 1;
                 } else {
@@ -224,7 +230,7 @@ pub async fn load_body(
     if !core.db.review_contains(&id, &key).await? {
         return Err("邮件不在本次回顾范围中".into());
     }
-    let item = core.db.review_item(&key).await?;
+    let item = core.db.localized_review_item(&key,&id).await?;
     if matches!(
         item.body_state.as_str(),
         "loaded" | "no_text" | "unreadable"
@@ -242,5 +248,5 @@ pub async fn load_body(
     if item.message.as_ref().is_some_and(|m|mail::suspect_encoded_body(&m.body)){if let Err(error)=&result{return Err(format!("旧正文编码不可读，重新读取失败：{error}"));}}
     core.db.set_review_body(&id, &key, result).await?;
     core.require_history_unlocked().await?;
-    core.db.review_item(&key).await
+    core.db.localized_review_item(&key,&id).await
 }

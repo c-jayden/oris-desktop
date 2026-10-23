@@ -1,54 +1,31 @@
 // Load app settings, apply environment values, and check allowed ranges.
 use crate::domain::model::*;
-use std::path::PathBuf;
-#[cfg(any(target_os = "windows", all(debug_assertions, not(feature = "isolated-release"))))]
-use std::path::Path;
 
-// Find the optional .env file without copying it into the packaged app.
-pub fn load_environment() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    #[cfg(not(all(target_os = "macos", feature = "isolated-release")))]
-    if let Ok(path) = std::env::var("ORIS_ENV_FILE") {
-        candidates.push(PathBuf::from(path));
-    }
-    #[cfg(not(feature = "isolated-release"))]
-    if let Ok(path) = std::env::current_dir() {
-        candidates.push(path.join(".env"));
-    }
-    #[cfg(target_os = "macos")]
-    if let Ok(directory) = crate::storage::paths::mac_data_dir() {
-        candidates.push(directory.join(".env"));
-    }
-    #[cfg(target_os = "windows")]
-    if let Ok(app_data) = std::env::var("APPDATA") {
-        candidates.push(Path::new(&app_data).join(crate::instance::IDENTIFIER).join(".env"));
-    }
-    #[cfg(all(debug_assertions, not(feature = "isolated-release")))]
-    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.env"));
-    for path in candidates {
-        if path.is_file() {
-            match dotenvy::from_path(&path) {
-                Ok(()) => return Some(path),
-                Err(_) => {
-                    eprintln!("ORIS .env could not be parsed; check its syntax. Secret values are not logged.");
-                    return None;
-                }
-            }
-        }
-    }
-    None
-}
 fn value(key: &str) -> Option<String> {
     environment_value(key).filter(|v| !v.trim().is_empty())
 }
 pub fn environment_value(key: &str) -> Option<String> {
-    #[cfg(all(target_os = "macos", feature = "isolated-release"))]
-    { super::env_file::global().ok()?.get(key) }
-    #[cfg(not(all(target_os = "macos", feature = "isolated-release")))]
-    { std::env::var(key).ok() }
+    #[cfg(all(
+        any(target_os = "macos", target_os = "windows"),
+        feature = "isolated-release"
+    ))]
+    {
+        super::env_file::global().ok()?.get(key)
+    }
+    #[cfg(not(all(
+        any(target_os = "macos", target_os = "windows"),
+        feature = "isolated-release"
+    )))]
+    {
+        std::env::var(key).ok()
+    }
 }
 // Environment values override saved settings when the app starts.
 pub fn apply_environment(s: &mut Settings) {
+    apply_environment_from(s, &environment_value);
+}
+pub fn apply_environment_from(s: &mut Settings, resolve: &impl Fn(&str) -> Option<String>) {
+    let value = |key: &str| resolve(key).filter(|value| !value.trim().is_empty());
     if let Some(v) = value("ORIS_MINIMAX_BASE_URL") {
         s.speech.base_url = v;
     }
@@ -81,34 +58,50 @@ pub fn apply_environment(s: &mut Settings) {
     }
 }
 
-#[cfg(all(target_os = "macos", feature = "isolated-release"))]
-const ENV_FIELDS: &[(&str, &[&str])] = &[
-    ("ORIS_MINIMAX_BASE_URL", &["speech", "base_url"]), ("ORIS_MINIMAX_MODEL", &["speech", "model"]),
-    ("ORIS_MINIMAX_VOICE_ID", &["speech", "voice_id"]), ("ORIS_MINIMAX_SPEED", &["speech", "speed"]),
-    ("ORIS_MINIMAX_PITCH", &["speech", "pitch"]), ("ORIS_SUMMARY_BASE_URL", &["summary", "base_url"]),
-    ("ORIS_SUMMARY_MODEL", &["summary", "model"]), ("ORIS_API_HOST", &["server", "host"]),
-    ("ORIS_API_PORT", &["server", "port"]), ("ORIS_API_ENABLED", &["server", "enabled"]),
+pub(crate) const ENV_FIELDS: &[(&str, &[&str])] = &[
+    ("ORIS_MINIMAX_BASE_URL", &["speech", "base_url"]),
+    ("ORIS_MINIMAX_MODEL", &["speech", "model"]),
+    ("ORIS_MINIMAX_VOICE_ID", &["speech", "voice_id"]),
+    ("ORIS_MINIMAX_SPEED", &["speech", "speed"]),
+    ("ORIS_MINIMAX_PITCH", &["speech", "pitch"]),
+    ("ORIS_SUMMARY_BASE_URL", &["summary", "base_url"]),
+    ("ORIS_SUMMARY_MODEL", &["summary", "model"]),
+    ("ORIS_API_HOST", &["server", "host"]),
+    ("ORIS_API_PORT", &["server", "port"]),
+    ("ORIS_API_ENABLED", &["server", "enabled"]),
 ];
 
-#[cfg(all(target_os = "macos", feature = "isolated-release"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "windows"),
+    feature = "isolated-release"
+))]
 pub fn validate_environment() -> Result<(), String> {
     for key in ["ORIS_MINIMAX_SPEED", "ORIS_MINIMAX_PITCH", "ORIS_API_PORT"] {
         if let Some(value) = value(key) {
             let valid = match key {
-                "ORIS_MINIMAX_SPEED" => value.parse::<f32>().is_ok_and(|v| v.is_finite() && (0.5..=2.0).contains(&v)),
+                "ORIS_MINIMAX_SPEED" => value
+                    .parse::<f32>()
+                    .is_ok_and(|v| v.is_finite() && (0.5..=2.0).contains(&v)),
                 "ORIS_MINIMAX_PITCH" => value.parse::<i32>().is_ok_and(|v| (-12..=12).contains(&v)),
                 _ => value.parse::<u16>().is_ok_and(|v| v > 0),
             };
-            if !valid { return Err(format!("环境变量 {key} 的类型或范围无效；值未显示")); }
+            if !valid {
+                return Err(format!("环境变量 {key} 的类型或范围无效；值未显示"));
+            }
         }
     }
-    if value("ORIS_API_ENABLED").is_some_and(|v| !matches!(v.as_str(), "true" | "false" | "1" | "0")) {
+    if value("ORIS_API_ENABLED")
+        .is_some_and(|v| !matches!(v.as_str(), "true" | "false" | "1" | "0"))
+    {
         return Err("ORIS_API_ENABLED 必须为 true/false 或 1/0".into());
     }
     Ok(())
 }
 
-#[cfg(all(target_os = "macos", feature = "isolated-release"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "windows"),
+    feature = "isolated-release"
+))]
 pub fn environment_overrides() -> Vec<serde_json::Value> {
     ENV_FIELDS.iter().filter_map(|(key, path)| {
         value(key)?;
@@ -116,32 +109,63 @@ pub fn environment_overrides() -> Vec<serde_json::Value> {
     }).collect()
 }
 
-#[cfg(all(target_os = "macos", feature = "isolated-release"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "windows"),
+    feature = "isolated-release"
+))]
 pub fn filter_settings_patch(patch: serde_json::Value) -> Result<serde_json::Value, String> {
-    let mut effective = Settings::default(); apply_environment(&mut effective);
+    let mut effective = Settings::default();
+    apply_environment(&mut effective);
     let effective = serde_json::to_value(effective).map_err(|_| "无法校验环境覆盖")?;
-    let overrides: Vec<_> = ENV_FIELDS.iter().filter(|(key, _)| value(key).is_some())
-        .map(|(key, path)| (*key, *path)).collect();
+    let overrides: Vec<_> = ENV_FIELDS
+        .iter()
+        .filter(|(key, _)| value(key).is_some())
+        .map(|(key, path)| (*key, *path))
+        .collect();
     strip_overrides(patch, &effective, &overrides)
 }
-#[cfg(all(target_os = "macos", feature = "isolated-release"))]
+#[cfg(all(
+    any(target_os = "macos", target_os = "windows"),
+    feature = "isolated-release"
+))]
 pub fn clear_file_override(variable: &str) -> Result<super::env_file::Undo, String> {
-    if !ENV_FIELDS.iter().any(|(key, _)| *key == variable) { return Err("不支持移除此覆盖项".into()); }
+    if !ENV_FIELDS.iter().any(|(key, _)| *key == variable) {
+        return Err("不支持移除此覆盖项".into());
+    }
     let env = super::env_file::global()?;
-    if env.origin(variable) == Some("process_env") { return Err("此项由启动进程提供，不能通过修改 .env 覆盖".into()); }
+    if env.origin(variable) == Some("process_env") {
+        return Err("此项由启动进程提供，不能通过修改 .env 覆盖".into());
+    }
     env.change_with_undo(variable, None)
 }
 
-#[cfg(all(target_os = "macos", feature = "isolated-release"))]
-fn strip_overrides(mut patch: serde_json::Value, effective: &serde_json::Value, fields: &[(&str, &[&str])]) -> Result<serde_json::Value, String> {
+#[cfg(all(
+    any(target_os = "macos", target_os = "windows"),
+    feature = "isolated-release"
+))]
+fn strip_overrides(
+    mut patch: serde_json::Value,
+    effective: &serde_json::Value,
+    fields: &[(&str, &[&str])],
+) -> Result<serde_json::Value, String> {
     for (variable, path) in fields {
         let pointer = format!("/{}", path.join("/"));
         if let Some(requested) = patch.pointer(&pointer) {
             if Some(requested) != effective.pointer(&pointer) {
-                return Err(format!("{} 由环境变量 {variable} 覆盖；未写入 config.toml。请调整对应环境变量", path.join(".")));
+                return Err(format!(
+                    "{} 由环境变量 {variable} 覆盖；未写入 config.toml。请调整对应环境变量",
+                    path.join(".")
+                ));
             }
-            let parent = if path.len() == 1 { String::new() } else { format!("/{}", path[..path.len() - 1].join("/")) };
-            if let Some(object) = patch.pointer_mut(&parent).and_then(serde_json::Value::as_object_mut) {
+            let parent = if path.len() == 1 {
+                String::new()
+            } else {
+                format!("/{}", path[..path.len() - 1].join("/"))
+            };
+            if let Some(object) = patch
+                .pointer_mut(&parent)
+                .and_then(serde_json::Value::as_object_mut)
+            {
                 object.remove(path[path.len() - 1]);
             }
         }
@@ -150,8 +174,15 @@ fn strip_overrides(mut patch: serde_json::Value, effective: &serde_json::Value, 
 }
 // Reject invalid settings before they can change runtime behavior.
 pub fn validate(s: &Settings) -> Result<(), String> {
-    if !matches!(s.output_language.as_str(), "zh" | "en") { return Err("摘要与播报语言无效".into()); }
-    if !matches!(s.theme.as_str(), "light" | "dark" | "system") { return Err("外观设置无效".into()); }
+    if !(4096..=262144).contains(&s.summary.context_tokens) {
+        return Err("模型上下文预算须为4096至262144 tokens".into());
+    }
+    if !matches!(s.output_language.as_str(), "zh" | "en") {
+        return Err("摘要与播报语言无效".into());
+    }
+    if !matches!(s.theme.as_str(), "light" | "dark" | "system") {
+        return Err("外观设置无效".into());
+    }
     if s.salutation.chars().count() > 40 || s.salutation.chars().any(char::is_control) {
         return Err("称呼最多 40 个字符，不能包含换行或控制字符".into());
     }
@@ -236,8 +267,12 @@ pub fn mail_fingerprint(config: &MailConfig) -> String {
 // Older clients may still send the retired switches. Keep one authoritative mute bit.
 pub fn normalize_mute_patch(mut patch: serde_json::Value) -> serde_json::Value {
     if let Some(object) = patch.as_object_mut() {
-        if !object.contains_key("muted") && (object.contains_key("paused") || object.contains_key("quiet")) {
-            let muted = ["paused", "quiet"].iter().any(|key| object.get(*key).and_then(serde_json::Value::as_bool) == Some(true));
+        if !object.contains_key("muted")
+            && (object.contains_key("paused") || object.contains_key("quiet"))
+        {
+            let muted = ["paused", "quiet"]
+                .iter()
+                .any(|key| object.get(*key).and_then(serde_json::Value::as_bool) == Some(true));
             object.insert("muted".into(), serde_json::json!(muted));
         }
         object.insert("paused".into(), serde_json::json!(false));
@@ -250,19 +285,36 @@ pub fn normalize_mute_patch(mut patch: serde_json::Value) -> serde_json::Value {
 mod mute_compatibility_tests {
     use super::*;
     use serde_json::json;
-    #[cfg(all(target_os = "macos", feature = "isolated-release"))]
+    #[cfg(all(
+        any(target_os = "macos", target_os = "windows"),
+        feature = "isolated-release"
+    ))]
     #[test]
     fn overridden_fields_never_leak_into_base_settings() {
         let effective = json!({"theme":"dark","speech":{"speed":1.5}});
-        let fields: &[(&str, &[&str])] = &[("ORIS_THEME", &["theme"]), ("ORIS_SPEED", &["speech", "speed"])];
-        let patch = strip_overrides(json!({"theme":"dark","speech":{"speed":1.5,"voice_id":"fixture"}}), &effective, fields).unwrap();
+        let fields: &[(&str, &[&str])] = &[
+            ("ORIS_THEME", &["theme"]),
+            ("ORIS_SPEED", &["speech", "speed"]),
+        ];
+        let patch = strip_overrides(
+            json!({"theme":"dark","speech":{"speed":1.5,"voice_id":"fixture"}}),
+            &effective,
+            fields,
+        )
+        .unwrap();
         assert_eq!(patch, json!({"speech":{"voice_id":"fixture"}}));
         assert!(strip_overrides(json!({"theme":"light"}), &effective, fields).is_err());
     }
     #[test]
     fn retention_accepts_unlimited_and_legacy_days_but_rejects_out_of_range() {
-        for days in [0,1,3,7,14,30,180,42,365] { let mut settings=Settings::default();settings.retention_days=days;assert!(validate(&settings).is_ok()); }
-        let mut settings=Settings::default();settings.retention_days=366;assert!(validate(&settings).is_err());
+        for days in [0, 1, 3, 7, 14, 30, 180, 42, 365] {
+            let mut settings = Settings::default();
+            settings.retention_days = days;
+            assert!(validate(&settings).is_ok());
+        }
+        let mut settings = Settings::default();
+        settings.retention_days = 366;
+        assert!(validate(&settings).is_err());
     }
     #[test]
     fn legacy_mute_and_explicit_resume_share_one_state() {
@@ -270,7 +322,9 @@ mod mute_compatibility_tests {
         assert_eq!(normalize_mute_patch(json!({"paused":true}))["muted"], true);
         let resumed = normalize_mute_patch(json!({"muted":false,"paused":true,"quiet":true}));
         assert_eq!(resumed, json!({"muted":false,"paused":false,"quiet":false}));
-        assert!(normalize_mute_patch(json!({"quiet_schedule_enabled":true})).get("muted").is_none());
+        assert!(normalize_mute_patch(json!({"quiet_schedule_enabled":true}))
+            .get("muted")
+            .is_none());
     }
 }
 
@@ -279,10 +333,19 @@ mod output_language_tests {
     use super::*;
     #[test]
     fn old_settings_default_to_chinese_and_only_two_languages_round_trip() {
-        let old:Settings=serde_json::from_str("{}").unwrap();assert_eq!(old.output_language,"zh");
-        let old_toml:Settings=toml::from_str("").unwrap();assert_eq!(old_toml.output_language,"zh");
-        let mut settings=old;settings.output_language="en".into();assert!(validate(&settings).is_ok());
-        let saved=toml::to_string(&settings).unwrap();assert_eq!(toml::from_str::<Settings>(&saved).unwrap().output_language,"en");
-        settings.output_language="ja".into();assert!(validate(&settings).is_err());
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.output_language, "zh");
+        let old_toml: Settings = toml::from_str("").unwrap();
+        assert_eq!(old_toml.output_language, "zh");
+        let mut settings = old;
+        settings.output_language = "en".into();
+        assert!(validate(&settings).is_ok());
+        let saved = toml::to_string(&settings).unwrap();
+        assert_eq!(
+            toml::from_str::<Settings>(&saved).unwrap().output_language,
+            "en"
+        );
+        settings.output_language = "ja".into();
+        assert!(validate(&settings).is_err());
     }
 }

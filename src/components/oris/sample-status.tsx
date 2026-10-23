@@ -35,7 +35,17 @@ export function SampleStatus() {
         {systemText(job.error) ||
           (job.wait_reason
             ? reasonLabel(job.wait_reason)
-            : ({completed:t("试听已结束。"),skipped:t("试听已跳过。"),cancelled:t("试听已取消。"),expired:t("试听已过期。"),playing:t("正在播放试听。"),synthesizing:t("正在准备试听。"),interrupted:t("试听已中断。")} as Record<string,string>)[job.status] || t("已加入队列，等待播放。"))}
+            : (
+                {
+                  completed: t("试听已结束。"),
+                  skipped: t("试听已跳过。"),
+                  cancelled: t("试听已取消。"),
+                  expired: t("试听已过期。"),
+                  playing: t("正在播放试听。"),
+                  synthesizing: t("正在准备试听。"),
+                  interrupted: t("试听已中断。"),
+                } as Record<string, string>
+              )[job.status] || t("已加入队列，等待播放。"))}
       </p>
       {!ended && (
         <div className="flex flex-wrap gap-2">
@@ -48,7 +58,8 @@ export function SampleStatus() {
                 void perform(`sample:${job.id}`, () => api.job(job.id, "retry"))
               }
             >
-              {t("重试试听")}</Button>
+              {t("重试试听")}
+            </Button>
           ) : (
             <Button
               size="sm"
@@ -62,7 +73,8 @@ export function SampleStatus() {
               }
               onClick={play}
             >
-              {t("现在播放")}</Button>
+              {t("现在播放")}
+            </Button>
           )}
           <Button
             size="sm"
@@ -72,7 +84,8 @@ export function SampleStatus() {
               void perform(`sample:${job.id}`, () => api.job(job.id, "skip"))
             }
           >
-            {t("结束试听")}</Button>
+            {t("结束试听")}
+          </Button>
         </div>
       )}
     </div>

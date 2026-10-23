@@ -18,7 +18,10 @@ if (process.platform === "darwin" && args[0] === "build") {
   env.APPLE_SIGNING_IDENTITY = signingIdentity()
 }
 const require = createRequire(import.meta.url)
-const cli = path.join(path.dirname(require.resolve("@tauri-apps/cli/package.json")), "tauri.js")
+const cli = path.join(
+  path.dirname(require.resolve("@tauri-apps/cli/package.json")),
+  "tauri.js"
+)
 const child = spawn(process.execPath, [cli, ...args], {
   cwd: root,
   env,

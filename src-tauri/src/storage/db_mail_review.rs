@@ -78,12 +78,12 @@ fn item(row: &rusqlite::Row) -> rusqlite::Result<ItemRow> {
     ))
 }
 fn decoded(row: ItemRow) -> Result<ReviewItem, String> {
-    let mut item=ReviewItem {
+    let mut item = ReviewItem {
         key: row.0,
         uid: row.1,
         state: row.2,
         message: row.3.map(decode).transpose()?,
-        analysis: row.4.and_then(|raw|decode(raw).ok()),
+        analysis: row.4.and_then(|raw| decode(raw).ok()),
         error: row.5,
         summary_owner: row.6,
         notification_job: row.7,
@@ -92,10 +92,23 @@ fn decoded(row: ItemRow) -> Result<ReviewItem, String> {
         body_state: row.10,
         body_error: row.11,
     };
-    if let Some(analysis)=&mut item.analysis {
-        if crate::domain::mail_policy::is_verification_mail(analysis,item.message.as_ref().or(item.header.as_ref())) {
-            analysis.category="low".into();analysis.summary=if analysis.output_language=="en" {"Historical verification code notification; it will not be copied automatically."}else{"历史验证码通知，不会自动复制。"}.into();
-            analysis.purpose=Some(crate::domain::mail_policy::Purpose{kind:"verification_code".into(),evidence:analysis.evidence.clone(),substantive_notice:false});
+    if let Some(analysis) = &mut item.analysis {
+        if crate::domain::mail_policy::is_verification_mail(
+            analysis,
+            item.message.as_ref().or(item.header.as_ref()),
+        ) {
+            analysis.category = "low".into();
+            analysis.summary = if analysis.output_language == "en" {
+                "Historical verification code notification; it will not be copied automatically."
+            } else {
+                "历史验证码通知，不会自动复制。"
+            }
+            .into();
+            analysis.purpose = Some(crate::domain::mail_policy::Purpose {
+                kind: "verification_code".into(),
+                evidence: analysis.evidence.clone(),
+                substantive_notice: false,
+            });
         }
     }
     Ok(item)
@@ -280,7 +293,8 @@ impl Database {
 mod tests {
     use super::*;
     fn run(id: &str, account: &str, validity: u32, total: usize) -> ReviewRun {
-        ReviewRun { output_language: "zh".into(),
+        ReviewRun {
+            output_language: "zh".into(),
             id: id.into(),
             source_id: "mail".into(),
             source_name: "Fixture".into(),
@@ -311,9 +325,18 @@ mod tests {
         }
     }
     fn analysis() -> Analysis {
-        Analysis { output_language: "zh".into(),
-            purpose: None, verification: None,
-            basis:"body".into(),fallback_reason:None,
+        Analysis {
+            presentation: Some(crate::domain::model::MailPresentation {
+                event_id: String::new(),
+                title: "Fixture".into(),
+                sender: "Fixture sender".into(),
+                body: "Fixture body".into(),
+            }),
+            output_language: "zh".into(),
+            purpose: None,
+            verification: None,
+            basis: "body".into(),
+            fallback_reason: None,
             category: "action".into(),
             summary: "请回复".into(),
             reason: "原文请求回复".into(),
@@ -413,6 +436,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let db = Database::open(&root.path().join("db")).unwrap();
         let make = |id: &str| Source {
+            revision: 0,
             id: id.into(),
             name: id.into(),
             kind: "mail".into(),
@@ -481,6 +505,7 @@ mod legacy_receipt_tests {
         let root = tempfile::tempdir().unwrap();
         let db = Database::open(&root.path().join("db")).unwrap();
         let source = Source {
+            revision: 0,
             id: "mail".into(),
             name: "Fixture".into(),
             kind: "mail".into(),
@@ -549,6 +574,7 @@ mod filtered_receipt_tests {
         let root = tempfile::tempdir().unwrap();
         let db = Database::open(&root.path().join("db")).unwrap();
         let make = |id: &str| Source {
+            revision: 0,
             id: id.into(),
             name: id.into(),
             kind: "mail".into(),
@@ -676,7 +702,8 @@ mod body_loading_tests {
     async fn metadata_and_on_demand_body_are_independent_of_analysis_and_cursor() {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open(&dir.path().join("db")).unwrap();
-        let run = ReviewRun { output_language: "zh".into(),
+        let run = ReviewRun {
+            output_language: "zh".into(),
             id: "body-run".into(),
             source_id: "mail".into(),
             source_name: "Fixture".into(),
@@ -750,16 +777,29 @@ mod body_migration_tests {
     use super::*;
     #[test]
     fn upgrades_existing_ledger_without_losing_cached_mail_or_analysis() {
-        let conn=Connection::open_in_memory().unwrap();
+        let conn = Connection::open_in_memory().unwrap();
         initialize(&conn).unwrap();
         conn.execute_batch("DROP VIEW mail_review_localized; DROP TABLE mail_language_cache; ALTER TABLE mail_ledger DROP COLUMN header_json; ALTER TABLE mail_ledger DROP COLUMN body_state; ALTER TABLE mail_ledger DROP COLUMN body_error;").unwrap();
-        let message=MailMessage{uid:7,subject:"Previous title".into(),from:"fixture@example.test".into(),date:"fixture".into(),body:"Cached original".into()};
+        let message = MailMessage {
+            uid: 7,
+            subject: "Previous title".into(),
+            from: "fixture@example.test".into(),
+            date: "fixture".into(),
+            body: "Cached original".into(),
+        };
         conn.execute("INSERT INTO mail_ledger(key,account,mailbox,uid_validity,uid,message_json,analysis_state) VALUES ('legacy','fixture','INBOX',1,7,?1,'done')",[serde_json::to_string(&message).unwrap()]).unwrap();
-        initialize(&conn).unwrap();initialize(&conn).unwrap();
+        initialize(&conn).unwrap();
+        initialize(&conn).unwrap();
         let (header,body,state):(String,String,String)=conn.query_row("SELECT header_json,message_json,analysis_state FROM mail_ledger WHERE key='legacy'",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
-        assert_eq!(serde_json::from_str::<MailMessage>(&header).unwrap().body,"");
-        assert_eq!(serde_json::from_str::<MailMessage>(&body).unwrap().body,"Cached original");
-        assert_eq!(state,"done");
+        assert_eq!(
+            serde_json::from_str::<MailMessage>(&header).unwrap().body,
+            ""
+        );
+        assert_eq!(
+            serde_json::from_str::<MailMessage>(&body).unwrap().body,
+            "Cached original"
+        );
+        assert_eq!(state, "done");
     }
 }
 
@@ -775,28 +815,43 @@ fn initialize_language_cache(c: &Connection) -> Result<(), String> {
         l.message_json,l.header_json,l.body_state,l.body_error,l.summary_owner,l.claimed_run,
         l.notification_job,l.reminded_at,l.error,
         CASE WHEN l.analysis_state='done' AND c.analysis_json IS NULL
-          AND (COALESCE(json_extract(l.analysis_json,'$.output_language'),'zh') != COALESCE(json_extract(r.data,'$.output_language'),'zh') OR length(json_extract(l.analysis_json,'$.summary')) > CASE WHEN COALESCE(json_extract(r.data,'$.output_language'),'zh')='en' THEN 500 ELSE 180 END)
+          AND (COALESCE(json_extract(l.analysis_json,'$.output_language'),'zh') != COALESCE(json_extract(r.data,'$.output_language'),'zh') OR json_extract(l.analysis_json,'$.presentation') IS NULL OR length(json_extract(l.analysis_json,'$.summary')) > CASE WHEN COALESCE(json_extract(r.data,'$.output_language'),'zh')='en' THEN 500 ELSE 180 END)
           THEN 'pending' ELSE l.analysis_state END AS analysis_state,
         CASE WHEN c.analysis_json IS NOT NULL THEN c.analysis_json
-          WHEN COALESCE(json_extract(l.analysis_json,'$.output_language'),'zh') = COALESCE(json_extract(r.data,'$.output_language'),'zh') AND length(json_extract(l.analysis_json,'$.summary')) <= CASE WHEN COALESCE(json_extract(r.data,'$.output_language'),'zh')='en' THEN 500 ELSE 180 END THEN l.analysis_json
+          WHEN COALESCE(json_extract(l.analysis_json,'$.output_language'),'zh') = COALESCE(json_extract(r.data,'$.output_language'),'zh') AND json_extract(l.analysis_json,'$.presentation') IS NOT NULL AND length(json_extract(l.analysis_json,'$.summary')) <= CASE WHEN COALESCE(json_extract(r.data,'$.output_language'),'zh')='en' THEN 500 ELSE 180 END THEN l.analysis_json
           ELSE NULL END AS analysis_json
       FROM mail_review_members m JOIN mail_reviews r ON r.id=m.run_id JOIN mail_ledger l ON l.key=m.key
       LEFT JOIN mail_language_cache c ON c.key=l.key
+        AND json_extract(c.analysis_json,'$.presentation') IS NOT NULL
         AND c.language=COALESCE(json_extract(r.data,'$.output_language'),'zh')
         AND c.base_analysis=l.analysis_json AND c.base_message IS COALESCE(l.message_json,l.header_json);") .map_err(error)
 }
 impl Database {
-    pub async fn localized_review_item(&self, key:&str, run:&str) -> Result<ReviewItem,String> {
-        let key=key.to_owned();let run=run.to_owned();self.call(move |c| {
+    pub async fn localized_review_item(&self, key: &str, run: &str) -> Result<ReviewItem, String> {
+        let key = key.to_owned();
+        let run = run.to_owned();
+        self.call(move |c| {
             decoded(c.query_row(&format!("SELECT {COLUMNS} FROM mail_review_localized l WHERE l.key=?1 AND l.run_id=?2"),params![key,run],item).map_err(error)?)
         }).await
     }
-    pub async fn cache_localized_analysis(&self,key:&str,canonical:&Analysis,message:&MailMessage,mut localized:Analysis)->Result<bool,String>{
-        let key=key.to_owned();let expected=encode(canonical)?;let message=encode(message)?;
+    pub async fn cache_localized_analysis(
+        &self,
+        key: &str,
+        canonical: &Analysis,
+        message: &MailMessage,
+        mut localized: Analysis,
+    ) -> Result<bool, String> {
+        let key = key.to_owned();
+        let expected = encode(canonical)?;
+        let message = encode(message)?;
         // Classification and exact evidence remain canonical; only prose is localized.
-        localized.category=canonical.category.clone();localized.purpose=canonical.purpose.clone();
-        localized.verification=None;localized.evidence=canonical.evidence.clone();localized.deadline=canonical.deadline.clone();
-        localized.basis=canonical.basis.clone();localized.fallback_reason=canonical.fallback_reason.clone();
+        localized.category = canonical.category.clone();
+        localized.purpose = canonical.purpose.clone();
+        localized.verification = None;
+        localized.evidence = canonical.evidence.clone();
+        localized.deadline = canonical.deadline.clone();
+        localized.basis = canonical.basis.clone();
+        localized.fallback_reason = canonical.fallback_reason.clone();
         self.call(move|c|{
             let (raw,body):(String,Option<String>)=c.query_row("SELECT analysis_json,COALESCE(message_json,header_json) FROM mail_ledger WHERE key=?1",[&key],|r|Ok((r.get(0)?,r.get(1)?))).map_err(error)?;
             let current:Analysis=decode(raw.clone())?;
@@ -807,21 +862,33 @@ impl Database {
 }
 
 impl Database {
-    pub async fn cached_live_summary(&self,event:&EventRecord,language:&str)->Result<Option<crate::integrations::services::SummaryResult>,String>{
-        let event=event.clone();let language=language.to_owned();self.call(move|c|{
-            let Some((analysis,mail))=mail_visibility::event_analysis(c,&event)? else{return Ok(None)};
-            if analysis.output_language!=language || crate::domain::spoken::validate_length(&analysis.summary,&language,1).is_err(){return Ok(None);}
-            if crate::domain::mail_policy::potential_code(&mail){return Ok(None);}
-            Ok(Some(crate::integrations::services::SummaryResult{output_language:language.clone(),text:crate::domain::spoken::mail_notice_in(&language,&mail.from,&analysis.summary),covered_event_ids:vec![event.id]}))
-        }).await
+    pub async fn canonical_mail_analysis(&self, key: &str) -> Result<Option<Analysis>, String> {
+        let key = key.to_owned();
+        self.call(move |c| {
+            let raw: Option<String> = c
+                .query_row(
+                    "SELECT analysis_json FROM mail_ledger WHERE key=?1",
+                    [key],
+                    |r| r.get(0),
+                )
+                .map_err(error)?;
+            raw.map(decode).transpose()
+        })
+        .await
     }
 }
 
 impl Database {
-    pub async fn canonical_mail_analysis(&self,key:&str)->Result<Option<Analysis>,String>{
-        let key=key.to_owned();self.call(move|c|{
-            let raw:Option<String>=c.query_row("SELECT analysis_json FROM mail_ledger WHERE key=?1",[key],|r|r.get(0)).map_err(error)?;
-            raw.map(decode).transpose()
-        }).await
+    pub async fn mail_location(&self, key: &str) -> Result<(String, String, u32, u32), String> {
+        let key = key.to_owned();
+        self.call(move |c| {
+            c.query_row(
+                "SELECT account,mailbox,uid_validity,uid FROM mail_ledger WHERE key=?1",
+                [key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .map_err(error)
+        })
+        .await
     }
 }

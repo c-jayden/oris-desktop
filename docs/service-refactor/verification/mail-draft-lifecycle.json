@@ -1,0 +1,18 @@
+{
+  "checks": {
+    "failed_probe_never_enables_a_source": true,
+    "latest_failed_draft_retains_its_private_value": true,
+    "superseded_failed_value_is_collected": true,
+    "draft_query_never_returns_authorization_code": true,
+    "same_request_key_does_not_allocate_another_credential": true,
+    "stale_discard_cannot_remove_newer_draft": true,
+    "restart_marks_interrupted_probe_without_replaying_it": true,
+    "retry_reuses_saved_value_without_plaintext_retrieval": true,
+    "explicit_discard_collects_last_unreferenced_value": true
+  },
+  "limits": [
+    "Synthetic private dataset; source/device workers disabled.",
+    "Only a loopback TLS-closing peer is contacted; no real mailbox or user credential used.",
+    "Concurrency/live-session/commit-failure behavior is covered by injected-reader/storage tests separately."
+  ]
+}

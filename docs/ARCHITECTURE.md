@@ -1,8 +1,9 @@
 # Code map
 
-ORIS Desktop is one Rust crate and one React UI sharing a durable queue. The
-personal assistant can run elsewhere; this process handles local reception,
-availability, synthesis, playback and history.
+ORIS is one Rust crate with three executable roles and one React UI. The Service
+solely owns reception, business storage, credentials, scheduling and playback.
+The CLI and GUI use the authenticated local control protocol. Closing the GUI
+does not stop the Service. Source integrations retain their separate HTTP API.
 
 ## Frontend
 
@@ -16,7 +17,9 @@ src/
   index.css               Shared colors and layout
 ```
 
-React calls `lib/api.ts` and reads Rust snapshots through `lib/workspace.tsx`.
+React calls `lib/api.ts` through the GUI Rust bridge. `lib/workspace.tsx` maintains
+metadata and invalidation state; `lib/message-pages.ts` loads paged message rows
+and content is fetched on demand.
 It does not own a second queue. Permission state describes individual features;
 history protection controls access to content, not message reception.
 
@@ -24,9 +27,16 @@ history protection controls access to content, not message reception.
 
 ```text
 src-tauri/src/
-  lib.rs                  Tauri commands, tray, shortcuts and background startup
+  lib.rs                  Optional desktop feature and executable exports
+  service.rs              Independent Service startup and shutdown
+  desktop.rs              GUI window lifecycle and client bridge
+  cli.rs                  CLI parsing and protocol adapter
+  control/                Authentication, revisions, leases, framing and events
   app/
-    commands.rs           React command entry points
+    commands.rs           GUI-only command wrappers
+    actions.rs            Shared Service action entry points
+    gui_client.rs         Persistent GUI-to-Service connections
+    context.rs            Per-connection authority and request context
     core.rs               Shared app actions and runtime state
     scheduler.rs          Presence, summary, collection and playback loops
     history.rs            Optional password/face history unlock
@@ -58,7 +68,8 @@ src-tauri/src/
 ```
 
 `pub(crate)` exposes modules inside the app, not as network APIs. Both the UI
-and HTTP endpoints share Core and the database worker.
+and CLI call the Service; only the Service and its HTTP endpoints own Core and
+the database worker.
 
 ## Follow a message
 
@@ -75,8 +86,9 @@ and HTTP endpoints share Core and the database worker.
    permissions decide whether sound is allowed.
 7. Audio preparation is silent. The scheduler rechecks state and generation
    before sound. Completion atomically finishes a briefing and its members.
-8. Rust emits `oris:changed`; the UI fetches a new snapshot. A protected history
-   snapshot redacts message content independently of background playback.
+8. The Service emits bounded resource invalidations; clients refresh metadata
+   and visible pages. History grants are connection-bound and revoked on lock,
+   disconnect or expiry, independently of background ingestion.
 
 The single database worker and SQL transactions serialize claims with incoming
 merges, cancellation, expiry and completion. No timestamp-only cutoff or in-memory
@@ -105,3 +117,15 @@ Tests are kept beside the behavior they describe. New test source is not a
 passing result: this implementation pass permits source edits and static review
 only. New Windows/native/packaging paths and cross-platform playback behavior
 remain uncompiled and unaccepted on devices.
+
+## Maintenance hotspots
+
+Core and the scheduler still coordinate many features. The Inbox, Connections and
+mail review screens also contain large component bodies. These are candidates
+for behavior-preserving extraction by feature, not evidence that the Service
+boundary failed. Action names currently appear in several adapter tables;
+`scripts/audit-action-contracts.py` checks their coverage.
+
+Windows installation and native modules remain gated at runtime contract zero.
+See [TODO.md](service-refactor/TODO.md) for the unresolved native and lifecycle
+audits before enabling production execution.

@@ -1,7 +1,8 @@
 # Release packaging is explicit and uses a certificate already trusted by recipients.
 [CmdletBinding()]
-param([Parameter(Mandatory = $true)][string]$CertificateThumbprint, [string]$Publisher = 'CN=Jayden H')
+param([string]$CertificateThumbprint, [string]$Publisher = 'CN=Jayden H')
 $ErrorActionPreference = 'Stop'
+throw 'GUI-only Windows installers are disabled during the independent Service refactor. Use build-service-dev.py for isolated development artifacts; the installed Service/migration package is not implemented yet.'
 $projectRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $configuration = Get-Content -LiteralPath (Join-Path $projectRoot 'src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json
 $version = "$($configuration.version).0"

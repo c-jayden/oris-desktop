@@ -61,29 +61,47 @@ fn open_readonly(path: &Path) -> Result<Connection, String> {
 }
 
 // Report what this Mac can read, including unsupported or unavailable cases.
-pub fn access_status() -> Value { cached_access(Duration::from_secs(15)) }
-pub fn refresh_access_status() -> Value { cached_access(Duration::from_secs(2)) }
-fn cached_access(age:Duration)->Value {
-    static CACHE:OnceLock<Mutex<Option<(Instant,Value)>>>=OnceLock::new();
-    let mut cache=CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e|e.into_inner());
-    if let Some((at,status))=&*cache {if at.elapsed()<age{return status.clone();}}
-    let status=probe_access_status();*cache=Some((Instant::now(),status.clone()));status
+pub fn access_status() -> Value {
+    cached_access(Duration::from_secs(15))
+}
+pub fn refresh_access_status() -> Value {
+    cached_access(Duration::from_secs(2))
+}
+fn cached_access(age: Duration) -> Value {
+    static CACHE: OnceLock<Mutex<Option<(Instant, Value)>>> = OnceLock::new();
+    let mut cache = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some((at, status)) = &*cache {
+        if at.elapsed() < age {
+            return status.clone();
+        }
+    }
+    let status = probe_access_status();
+    *cache = Some((Instant::now(), status.clone()));
+    status
 }
 fn probe_access_status() -> Value {
     #[cfg(target_os = "windows")]
-    { return super::windows_notifications::access_status(); }
+    {
+        return super::windows_notifications::access_status();
+    }
     #[cfg(not(target_os = "windows"))]
     {
-    let accessibility = crate::platform::native::snapshot()
-        .get("accessibility")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    inspect_paths(&candidates(), accessibility)
+        let accessibility = crate::platform::native::snapshot()
+            .get("accessibility")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        inspect_paths(&candidates(), accessibility)
     }
 }
 
 fn inspect_paths(paths: &[PathBuf], accessibility: bool) -> Value {
-    let mut denied = false; let mut readable = false; let mut unsupported = false; let mut failed = false;
+    let mut denied = false;
+    let mut readable = false;
+    let mut unsupported = false;
+    let mut failed = false;
     for path in paths {
         // Probe file access, then schema metadata only; do not query notification bodies.
         match std::fs::File::open(path) {
@@ -91,7 +109,10 @@ fn inspect_paths(paths: &[PathBuf], accessibility: bool) -> Value {
                 readable = true;
                 match open_readonly(path).and_then(|connection| {
                     let fields = columns(&connection, "record")?;
-                    Ok(fields.contains("data") && ["delivered_date", "presented_date", "date"].iter().any(|key| fields.contains(*key)))
+                    Ok(fields.contains("data")
+                        && ["delivered_date", "presented_date", "date"]
+                            .iter()
+                            .any(|key| fields.contains(*key)))
                 }) {
                     Ok(true) => return diagnostic("readable", accessibility, true),
                     Ok(false) => unsupported = true,
@@ -103,7 +124,15 @@ fn inspect_paths(paths: &[PathBuf], accessibility: bool) -> Value {
             _ => {}
         }
     }
-    let reason = if unsupported { "unsupported_schema" } else if failed || readable { "read_error" } else if denied { "permission_required" } else { "not_found" };
+    let reason = if unsupported {
+        "unsupported_schema"
+    } else if failed || readable {
+        "read_error"
+    } else if denied {
+        "permission_required"
+    } else {
+        "not_found"
+    };
     diagnostic(reason, accessibility, readable)
 }
 
@@ -122,50 +151,53 @@ fn diagnostic(reason: &str, accessibility: bool, readable: bool) -> Value {
 
 pub fn collect_since(timestamp_ms: i64) -> Result<Vec<CapturedNotification>, String> {
     #[cfg(target_os = "windows")]
-    { return super::windows_notifications::collect_since(timestamp_ms); }
+    {
+        return super::windows_notifications::collect_since(timestamp_ms);
+    }
     #[cfg(not(target_os = "windows"))]
     {
-    crate::platform::native::set_notifications_enabled(true);
-    let mut output = Vec::new();
-    let mut database_errors = Vec::new();
-    let mut database_read = false;
-    for path in candidates() {
-        if !path.exists() {
-            continue;
-        }
-        match read_database(&path, timestamp_ms) {
-            Ok(items) => {
-                output.extend(items);
-                database_read = true;
-                break;
+        crate::platform::native::set_notifications_enabled(true);
+        let mut output = Vec::new();
+        let mut database_errors = Vec::new();
+        let mut database_read = false;
+        for path in candidates() {
+            if !path.exists() {
+                continue;
             }
-            Err(error) => database_errors.push(error),
-        }
-    }
-    #[cfg(target_os = "macos")]
-    unsafe {
-        if let Ok(value) = crate::platform::native::ffi::take_json(
-            crate::platform::native::ffi::oris_notifications_drain(),
-        ) {
-            if let Ok(items) = serde_json::from_value::<Vec<CapturedNotification>>(value) {
-                output.extend(
-                    items
-                        .into_iter()
-                        .filter(|item| item.timestamp > timestamp_ms),
-                );
+            match read_database(&path, timestamp_ms) {
+                Ok(items) => {
+                    output.extend(items);
+                    database_read = true;
+                    break;
+                }
+                Err(error) => database_errors.push(error),
             }
         }
-    }
-    let accessibility = crate::platform::native::snapshot()
-        .get("accessibility")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if !database_read && !accessibility && output.is_empty() {
-        return Err(database_errors.first().cloned().unwrap_or_else(||
-            "通知历史暂不可读取，请重新检测。系统权限、存储路径和格式都可能影响读取。".into()));
-    }
-    output.sort_by_key(|item| item.timestamp);
-    Ok(deduplicate(output))
+        #[cfg(target_os = "macos")]
+        unsafe {
+            if let Ok(value) = crate::platform::native::ffi::take_json(
+                crate::platform::native::ffi::oris_notifications_drain(),
+            ) {
+                if let Ok(items) = serde_json::from_value::<Vec<CapturedNotification>>(value) {
+                    output.extend(
+                        items
+                            .into_iter()
+                            .filter(|item| item.timestamp > timestamp_ms),
+                    );
+                }
+            }
+        }
+        let accessibility = crate::platform::native::snapshot()
+            .get("accessibility")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !database_read && !accessibility && output.is_empty() {
+            return Err(database_errors.first().cloned().unwrap_or_else(|| {
+                "通知历史暂不可读取，请重新检测。系统权限、存储路径和格式都可能影响读取。".into()
+            }));
+        }
+        output.sort_by_key(|item| item.timestamp);
+        Ok(deduplicate(output))
     }
 }
 
@@ -607,17 +639,31 @@ mod access_tests {
     use super::*;
     #[test]
     fn access_probe_distinguishes_missing_invalid_and_supported_storage() {
-        let root=tempfile::tempdir().unwrap(); let path=root.path().join("db");
-        assert_eq!(inspect_paths(&[path.clone()],false)["database_status"],"not_found");
-        std::fs::write(&path,b"not sqlite").unwrap();
-        assert_eq!(inspect_paths(&[path.clone()],false)["database_status"],"read_error");
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("db");
+        assert_eq!(
+            inspect_paths(&[path.clone()], false)["database_status"],
+            "not_found"
+        );
+        std::fs::write(&path, b"not sqlite").unwrap();
+        assert_eq!(
+            inspect_paths(&[path.clone()], false)["database_status"],
+            "read_error"
+        );
         std::fs::remove_file(&path).unwrap();
-        let db=Connection::open(&path).unwrap(); db.execute_batch("CREATE TABLE other (value TEXT);").unwrap();
-        assert_eq!(inspect_paths(&[path.clone()],false)["database_status"],"unsupported_schema");
-        db.execute_batch("CREATE TABLE record (data BLOB, delivered_date REAL);").unwrap();
-        assert_eq!(inspect_paths(&[path],false)["database_status"],"readable");
-        let denied=diagnostic("permission_required",true,false);
-        assert_eq!(denied["status"],"banner_only");assert_eq!(denied["database_status"],"permission_required");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE other (value TEXT);")
+            .unwrap();
+        assert_eq!(
+            inspect_paths(&[path.clone()], false)["database_status"],
+            "unsupported_schema"
+        );
+        db.execute_batch("CREATE TABLE record (data BLOB, delivered_date REAL);")
+            .unwrap();
+        assert_eq!(inspect_paths(&[path], false)["database_status"], "readable");
+        let denied = diagnostic("permission_required", true, false);
+        assert_eq!(denied["status"], "banner_only");
+        assert_eq!(denied["database_status"], "permission_required");
     }
 }
 

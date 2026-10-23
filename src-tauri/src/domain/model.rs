@@ -63,12 +63,14 @@ impl Settings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SummarySettings {
+    pub context_tokens: u32,
     pub base_url: String,
     pub model: String,
 }
 impl Default for SummarySettings {
     fn default() -> Self {
         Self {
+            context_tokens: 16384,
             base_url: "https://api.openai.com/v1".into(),
             model: String::new(),
         }
@@ -98,7 +100,10 @@ pub struct ShortcutSettings {
 }
 impl Default for ShortcutSettings {
     fn default() -> Self {
-        Self { check_and_speak: None, toggle_mute: None }
+        Self {
+            check_and_speak: None,
+            toggle_mute: None,
+        }
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -168,6 +173,8 @@ impl Default for Settings {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Source {
+    #[serde(default)]
+    pub revision: u64,
     pub id: String,
     pub name: String,
     pub kind: String,
@@ -181,6 +188,8 @@ pub struct Source {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 // The original message. Keep it even when a job uses a shorter summary.
 pub struct EventRecord {
+    #[serde(default)]
+    pub mail_date: Option<String>,
     #[serde(default)]
     pub mail_identity: Option<String>,
     #[serde(default)]
@@ -196,9 +205,34 @@ pub struct EventRecord {
     pub created_at: i64,
     pub handled: bool,
 }
+// Localized presentation is separate from immutable email evidence.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MailPresentation {
+    #[serde(default)]
+    pub event_id: String,
+    pub title: String,
+    pub sender: String,
+    pub body: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 // One unit of queued speech. It may refer to several original messages.
 pub struct Job {
+    #[serde(default)]
+    pub replay_of: Option<String>,
+    #[serde(default)]
+    pub playback_run_id: String,
+    #[serde(default)]
+    pub playback_history: PlaybackHistory,
+    #[serde(default)]
+    pub content: super::content::ContentState,
+    #[serde(default)]
+    pub speech: super::content::SpeechProgress,
+    #[serde(default)]
+    pub summary_retry: super::summary_retry::SummaryRetry,
+    #[serde(default)]
+    pub mail_presentations: Vec<MailPresentation>,
     #[serde(default)]
     pub output_language: String,
     #[serde(default)]
@@ -233,12 +267,24 @@ pub struct Job {
     pub expires_at: Option<i64>,
     pub handled: bool,
 }
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlaybackHistory {
+    pub successes: u64,
+    pub earlier_unknown: bool,
+    pub last_success: Option<i64>,
+    pub completed_times: Vec<i64>,
+    pub active_state: Option<String>,
+    pub active_error: Option<String>,
+}
 // Replaying a replay keeps one marker instead of growing the title each time.
 pub fn replay_title(title: &str) -> String {
     format!("重播 · {}", title.trim_start_matches("重播 · "))
 }
 impl Job {
-    pub fn requires_output_language(&self) -> bool { self.kind != "speak" || !self.output_language.is_empty() }
+    pub fn requires_output_language(&self) -> bool {
+        self.kind != "speak" || !self.output_language.is_empty()
+    }
     pub fn terminal(&self) -> bool {
         matches!(
             self.status.as_str(),
@@ -256,7 +302,7 @@ pub struct MailConfig {
     pub mailbox: String,
     pub secret_env: String,
     pub credential_mode: String,
-    #[serde(skip_serializing_if="String::is_empty")]
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub credential_id: String,
 }
 impl Default for MailConfig {
@@ -275,6 +321,8 @@ impl Default for MailConfig {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AutomationRule {
+    #[serde(default)]
+    pub revision: u64,
     pub id: String,
     pub name: String,
     pub trigger: String,
@@ -287,6 +335,14 @@ pub struct AutomationRule {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AutomationRun {
     pub id: String,
+    #[serde(default)]
+    pub operation_id: Option<String>,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub event_id: Option<String>,
+    #[serde(default)]
+    pub rule_version: Option<String>,
     pub rule_id: String,
     pub rule_name: String,
     pub event: String,
@@ -363,6 +419,8 @@ impl Default for Playback {
 // Input from an external caller. Validate it and apply source rules before saving.
 pub struct Incoming {
     #[serde(skip)]
+    pub mail_date: Option<String>,
+    #[serde(skip)]
     pub mail_notice: Option<String>,
     #[serde(skip)]
     pub notice_language: String,
@@ -374,12 +432,13 @@ pub struct Incoming {
     pub sensitivity: String,
     pub event_id: Option<String>,
     pub ttl_seconds: Option<u64>,
-    #[serde(skip_deserializing,skip_serializing_if="Option::is_none")]
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub mail_identity: Option<String>,
 }
 impl Default for Incoming {
     fn default() -> Self {
         Self {
+            mail_date: None,
             text: String::new(),
             title: String::new(),
             body: String::new(),

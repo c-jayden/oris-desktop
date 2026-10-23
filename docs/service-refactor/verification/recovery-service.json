@@ -1,0 +1,18 @@
+{
+  "checks": {
+    "running_executor_refused_before_backup": true,
+    "offline_backup_and_preparation_complete": true,
+    "acknowledgement_advances_external_fence": true,
+    "stale_database_cannot_start_workers_or_control": true,
+    "latest_data_and_request_deduplication_preserved": true,
+    "legacy_copy_preserves_original_and_message_ids": true,
+    "legacy_lock_retained_for_migrated_service_lifetime": true,
+    "either_executor_refuses_a_live_peer": true,
+    "reconciliation_retains_legacy_lock_binding": true
+  },
+  "limits": [
+    "Disposable synthetic data; native/source/device workers disabled.",
+    "Test-only stale/latest database copies, never a production rollback.",
+    "Application bundle replacement, launchd registration and signed upgrade acceptance remain separate."
+  ]
+}

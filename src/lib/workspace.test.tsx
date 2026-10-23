@@ -48,23 +48,48 @@ beforeEach(() => {
 
 it("clears the previous page error and suppresses a late failure from that page", async () => {
   vi.mocked(api.settings).mockRejectedValueOnce(new Error("旧页面错误"))
-  const view = render(<WorkspaceProvider><Controls /></WorkspaceProvider>)
+  const view = render(
+    <WorkspaceProvider>
+      <Controls />
+    </WorkspaceProvider>
+  )
   fireEvent.click(screen.getByText("切换"))
-  await waitFor(() => expect(document.querySelector(".feedback-toast")).toHaveTextContent("旧页面错误"))
+  await waitFor(() =>
+    expect(document.querySelector(".feedback-toast")).toHaveTextContent(
+      "旧页面错误"
+    )
+  )
   fireEvent.click(screen.getByText("换页"))
-  await waitFor(() => expect(document.querySelector(".feedback-toast")).toBeNull())
+  await waitFor(() =>
+    expect(document.querySelector(".feedback-toast")).toBeNull()
+  )
   view.unmount()
 
   let rejectRequest!: (error: Error) => void
-  vi.mocked(api.settings).mockImplementationOnce(() => new Promise((_, reject) => { rejectRequest = reject }))
-  render(<WorkspaceProvider><Controls /></WorkspaceProvider>)
+  vi.mocked(api.settings).mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        rejectRequest = reject
+      })
+  )
+  render(
+    <WorkspaceProvider>
+      <Controls />
+    </WorkspaceProvider>
+  )
   fireEvent.click(screen.getByText("切换"))
   fireEvent.click(screen.getByText("换页"))
-  await act(async () => { rejectRequest(new Error("晚到的旧页面错误")) })
+  await act(async () => {
+    rejectRequest(new Error("晚到的旧页面错误"))
+  })
   expect(document.querySelector(".feedback-toast")).toBeNull()
   vi.mocked(api.settings).mockRejectedValueOnce(new Error("新页面错误"))
   fireEvent.click(screen.getByText("切换"))
-  await waitFor(() => expect(document.querySelector(".feedback-toast")).toHaveTextContent("新页面错误"))
+  await waitFor(() =>
+    expect(document.querySelector(".feedback-toast")).toHaveTextContent(
+      "新页面错误"
+    )
+  )
 })
 afterEach(() => {
   cleanup()
@@ -117,26 +142,151 @@ it("still reports switch failures", async () => {
   )
 })
 
-function Preferences(){const {snapshot,saveSettings,ready}=useWorkspace();return <><output data-testid="prefs">{ready?`${snapshot.settings.theme}|${snapshot.settings.salutation}`:"loading"}</output><button onClick={()=>void saveSettings({theme:"dark"})}>Dark</button><button onClick={()=>void saveSettings({theme:"light"})}>Light</button><button onClick={()=>void saveSettings({salutation:"Jayden"})}>Name</button></>}
-it("serializes optimistic writes, keeps newer intent and rolls back a failed field only",async()=>{
- let stored:typeof previewSnapshot.settings={...previewSnapshot.settings,theme:"system",salutation:"Original"}
- vi.mocked(api.snapshot).mockImplementation(async()=>({...previewSnapshot,settings:stored}))
- const settle:Array<{resolve:(value:typeof stored)=>void;reject:(error:Error)=>void}>=[]
- vi.mocked(api.settings).mockImplementation(()=>new Promise((resolve,reject)=>settle.push({resolve,reject})))
- render(<WorkspaceProvider><Preferences /></WorkspaceProvider>)
- await waitFor(()=>expect(screen.getByTestId("prefs")).toHaveTextContent("system|Original"))
- fireEvent.click(screen.getByText("Dark"));fireEvent.click(screen.getByText("Light"));fireEvent.click(screen.getByText("Name"))
- expect(screen.getByTestId("prefs")).toHaveTextContent("light|Jayden")
- await waitFor(()=>expect(api.settings).toHaveBeenCalledTimes(1))
- await act(async()=>settle[0].reject(new Error("first failed")))
- expect(screen.getByTestId("prefs")).toHaveTextContent("light|Jayden")
- await waitFor(()=>expect(api.settings).toHaveBeenCalledTimes(2))
- // The committed server response is followed by the latest snapshot.
- stored={...stored,theme:"light"}
- await act(async()=>settle[1].resolve(stored))
- await waitFor(()=>expect(api.settings).toHaveBeenCalledTimes(3))
- await act(async()=>settle[2].reject(new Error("name failed")))
- expect(screen.getByTestId("prefs")).toHaveTextContent("light|Original")
- expect(document.querySelector(".feedback-toast")).toHaveTextContent("偏好未保存")
- expect(vi.mocked(api.settings).mock.calls.map(call=>call[0])).toEqual([{theme:"dark"},{theme:"light"},{salutation:"Jayden"}])
+function Preferences() {
+  const { snapshot, saveSettings, ready } = useWorkspace()
+  return (
+    <>
+      <output data-testid="prefs">
+        {ready
+          ? `${snapshot.settings.theme}|${snapshot.settings.salutation}`
+          : "loading"}
+      </output>
+      <button onClick={() => void saveSettings({ theme: "dark" })}>Dark</button>
+      <button onClick={() => void saveSettings({ theme: "light" })}>
+        Light
+      </button>
+      <button onClick={() => void saveSettings({ salutation: "Jayden" })}>
+        Name
+      </button>
+    </>
+  )
+}
+it("serializes optimistic writes, keeps newer intent and rolls back a failed field only", async () => {
+  let stored: typeof previewSnapshot.settings = {
+    ...previewSnapshot.settings,
+    theme: "system",
+    salutation: "Original",
+  }
+  vi.mocked(api.snapshot).mockImplementation(async () => ({
+    ...previewSnapshot,
+    settings: stored,
+  }))
+  const settle: Array<{
+    resolve: (value: typeof stored) => void
+    reject: (error: Error) => void
+  }> = []
+  vi.mocked(api.settings).mockImplementation(
+    () => new Promise((resolve, reject) => settle.push({ resolve, reject }))
+  )
+  render(
+    <WorkspaceProvider>
+      <Preferences />
+    </WorkspaceProvider>
+  )
+  await waitFor(() =>
+    expect(screen.getByTestId("prefs")).toHaveTextContent("system|Original")
+  )
+  fireEvent.click(screen.getByText("Dark"))
+  fireEvent.click(screen.getByText("Light"))
+  fireEvent.click(screen.getByText("Name"))
+  expect(screen.getByTestId("prefs")).toHaveTextContent("light|Jayden")
+  await waitFor(() => expect(api.settings).toHaveBeenCalledTimes(1))
+  await act(async () => settle[0].reject(new Error("first failed")))
+  expect(screen.getByTestId("prefs")).toHaveTextContent("light|Jayden")
+  await waitFor(() => expect(api.settings).toHaveBeenCalledTimes(2))
+  // The committed server response is followed by the latest snapshot.
+  stored = { ...stored, theme: "light" }
+  await act(async () => settle[1].resolve(stored))
+  await waitFor(() => expect(api.settings).toHaveBeenCalledTimes(3))
+  await act(async () => settle[2].reject(new Error("name failed")))
+  expect(screen.getByTestId("prefs")).toHaveTextContent("light|Original")
+  expect(document.querySelector(".feedback-toast")).toHaveTextContent(
+    "偏好未保存"
+  )
+  expect(vi.mocked(api.settings).mock.calls.map((call) => call[0])).toEqual([
+    { theme: "dark" },
+    { theme: "light" },
+    { salutation: "Jayden" },
+  ])
+})
+
+function ConnectionProbe() {
+  const { snapshot, ready, refresh } = useWorkspace()
+  return (
+    <>
+      <output data-testid="connection">{`${ready}|${snapshot.jobs.length}|${snapshot.sources.length}`}</output>
+      <button onClick={() => void refresh()}>Reload connection</button>
+    </>
+  )
+}
+it("clears cached business content when an unprotected service connection fails", async () => {
+  const fixture = {
+    ...previewSnapshot,
+    history_lock: {
+      ...previewSnapshot.history_lock,
+      enabled: false,
+      locked: false,
+    },
+    jobs: [{ id: "private-evidence" } as (typeof previewSnapshot.jobs)[number]],
+    sources: [
+      { id: "private-source" } as (typeof previewSnapshot.sources)[number],
+    ],
+  }
+  vi.mocked(api.snapshot).mockResolvedValueOnce(fixture)
+  render(
+    <WorkspaceProvider>
+      <ConnectionProbe />
+    </WorkspaceProvider>
+  )
+  await waitFor(() =>
+    expect(screen.getByTestId("connection")).toHaveTextContent("true|1|1")
+  )
+  vi.mocked(api.snapshot).mockRejectedValueOnce(
+    new Error("Service unavailable")
+  )
+  fireEvent.click(screen.getByText("Reload connection"))
+  await waitFor(() =>
+    expect(screen.getByTestId("connection")).toHaveTextContent("false|0|0")
+  )
+})
+
+it("subscribes before the initial query so startup invalidations cannot be lost", async () => {
+  let subscribed!: (remove: () => void) => void
+  vi.mocked(api.onChanged).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        subscribed = resolve
+      })
+  )
+  render(
+    <WorkspaceProvider>
+      <ConnectionProbe />
+    </WorkspaceProvider>
+  )
+  expect(api.snapshot).not.toHaveBeenCalled()
+  await act(async () => {
+    subscribed(() => {})
+  })
+  await waitFor(() => expect(api.snapshot).toHaveBeenCalledTimes(1))
+})
+
+it("coalesces a burst of resource invalidations without losing the content change", async () => {
+  let changed!: (event?: { resource?: string }) => void
+  vi.mocked(api.onChanged).mockImplementationOnce((callback) => {
+    changed = callback
+    return Promise.resolve(() => {})
+  })
+  render(
+    <WorkspaceProvider>
+      <ConnectionProbe />
+    </WorkspaceProvider>
+  )
+  await waitFor(() => expect(api.snapshot).toHaveBeenCalledTimes(1))
+  await act(async () => {
+    changed({ resource: "runtime" })
+    changed({ resource: "workspace" })
+    changed({ resource: "runtime" })
+    await new Promise((resolve) => setTimeout(resolve, 150))
+  })
+  expect(api.snapshot).toHaveBeenCalledTimes(2)
 })

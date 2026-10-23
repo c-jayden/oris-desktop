@@ -1,21 +1,58 @@
-# Standalone macOS release
+# macOS Service package (refactor in progress)
 
-Run `pnpm release:mac` on this Mac to build an optimized, signed `.app` and `.dmg`.
+This records the older release workflow. Current Service installation and
+acceptance are described in [HANDOFF.md](service-refactor/HANDOFF.md) and
+[MAC_CUTOVER.md](service-refactor/MAC_CUTOVER.md).
+
+Run `pnpm release:mac` on this Mac to build an optimized, signed Service `.app`
+with a nested embedded GUI client and a separate headless CLI, then create and
+verify a DMG and record its SHA-256 in `release-artifact.json`. Native installed
+cutover remains a separate, authorized operation.
 The command does not install or launch the application. It uses the existing
 signing identity selection in `scripts/signing.mjs` and never exports keys.
 
 Each invocation creates a unique `.release-builds/mac-*/` source snapshot and
 archives successful bundles under its `artifacts/` directory. Cargo dependencies
-reuse `.release-builds/release-target`, protected by a build lock; this cache is
-separate from development. Old archived app/DMG files are not overwritten. It includes current working source changes but excludes
+reuse `src-tauri/target`, with separate Cargo debug/release profile directories
+and a release orchestration lock. The shared build policy enforces one Cargo
+worker, disabled incremental builds and at least 12 GiB free before creating a
+snapshot. It overrides inherited target/job settings. No separate release cache
+is created. Old archived package files are not overwritten. It includes current working source changes but excludes
 Git-ignored environment files, user databases, credentials and existing build
 outputs. Native libraries and frontend assets are built inside the snapshot;
 existing development executables, `dist`, native resources and archived release
 bundles are preserved. Completed old build caches may be reclaimed after checking
 for active builds/open handles; keep archived bundles, source, and user data. Rust uses release optimization, thin LTO, one codegen unit
-and symbol stripping. DMG compression is handled by the existing Tauri bundler.
+and symbol stripping. Tauri builds the embedded client first; the headless
+Service/CLI are rebuilt last, then the native package assembler validates roles,
+build identities, library closure and inner/outer signatures.
 
-## Installation and isolation
+The selected identity may be Apple Development; signing alone does not make this
+a Developer ID/notarized public release. This command does not submit anything
+to Apple or establish Gatekeeper/permission continuity. The DMG has installation
+notes instead of a drag-to-Applications shortcut. Failed image verification
+retains the app/snapshot for diagnosis and does not write a success record.
+`node --test scripts/release-mac.check.mjs` checks orchestration with disposable
+tool stubs; those results are not a signed optimized-build acceptance run.
+
+## Current installation boundary
+
+Production startup requires a prepared dataset and a ready signed installation
+binding. Package assembly/read-only inspection do not install the app or load a
+supervisor. The native CLI installer/cutover is documented separately and has only
+synthetic fixture acceptance; no real installed upgrade was performed. Use the isolated
+commands in [the development runbook](service-refactor/DEVELOPMENT.md) and follow
+[the installation contract](service-refactor/INSTALLATION.md) for the new layout,
+offline data preparation and replay protection. The command-by-command
+[cutover runbook](service-refactor/MAC_CUTOVER.md) covers data selection, stopped
+publication, forward reconciliation and latest-data compatible rollback. Do not replace the installed app
+as a substitute for the pending installer and signed-host acceptance.
+
+The following installation/storage notes describe the **previous GUI-hosted
+standalone release**. They are historical compatibility context and are not an
+installation procedure for this Service branch.
+
+## Previous GUI-hosted installation and isolation (historical)
 
 Open the DMG and install **ORIS.app**, then launch it manually. If Applications
 already contains an `ORIS.app`, keep the new app in a separate folder such as
@@ -115,6 +152,13 @@ the retired flags. Resume cannot be blocked by those hidden legacy switches.
 Scheduled quiet hours, meeting protection, presence/lock/camera rules and the
 player's pause-current-audio action remain independent.
 
+Database schema v4 also enables AI organization for legacy mail sources once.
+The file-backed release records the same one-time upgrade with
+`mail_ai_default_migrated` in `config.toml`. Later explicit opt-outs remain saved.
+New mail editors enable AI organization by default. Translation and greeting
+checks for the October 19 update are recorded in
+the historical `verification-2026-10-19/REPORT.md` in the original checkout.
+
 ## Verification boundary
 
 Building, tests, code-signature verification, DMG verification and inspection of
@@ -137,3 +181,26 @@ navigation suppresses stale and late results without erasing source status.
 
 See [IMAP_DIAGNOSTICS.md](IMAP_DIAGNOSTICS.md) for real authorized protocol
 evidence and the remaining packaged-application acceptance boundary.
+
+## Reading and playback schema v6 (October 21)
+
+Schema v6 adds lazy semantic reading-point cache steps and canonical playback
+runs. A replay uses a hidden executor linked to its original visible record.
+Successful full playback updates the original count and completion times without
+changing its business state. Older completed records have an explicit unknown
+prior-count baseline. Deleted legacy replay rows are never restored or inferred
+from titles. Existing valid signed audio can be reused; missing old caches cannot.
+
+Startup backs up the SQLite database, including committed WAL, before upgrading.
+A v5 binary refuses a v6 database. A before-v6 backup is historical recovery
+evidence, not permission to restore stale data and resume production: that would
+lose newer receipts, cursors, credentials and unknown execution intents. Keep
+current business state and use compatible app rollback or forward reconciliation
+with execution stopped. Packaging itself does not open or upgrade the installed
+database.
+
+The automatic camera resource gate now requires useful foreground or speech-work
+context in addition to existing idle/profile/permission/lock rules. Manual camera
+verification and preview remain independent. No camera hardware acceptance is
+implied by tests or packaging. See
+the historical `verification-2026-10-21/replay-reading-v6/REPORT.md` in the original checkout.

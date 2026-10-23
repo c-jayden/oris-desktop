@@ -8,11 +8,15 @@ it("keeps mixed selection distinct and transitions uncontrolled state correctly"
   render(<Checkbox aria-label="Selection" defaultChecked="indeterminate" />)
   const control = screen.getByRole("checkbox")
   expect(control).toHaveAttribute("aria-checked", "mixed")
-  expect(control.querySelector('span[data-state="indeterminate"] .lucide-minus')).not.toBeNull()
+  expect(
+    control.querySelector('span[data-state="indeterminate"] .lucide-minus')
+  ).not.toBeNull()
   fireEvent.click(control)
   expect(control).toHaveAttribute("aria-checked", "true")
-  expect(control.querySelector('span[data-state="checked"] .lucide-check')).not.toBeNull()
+  expect(
+    control.querySelector('span[data-state="checked"] .lucide-check')
+  ).not.toBeNull()
   fireEvent.click(control)
   expect(control).toHaveAttribute("aria-checked", "false")
-  expect(control.querySelector('svg')).toBeNull()
+  expect(control.querySelector("svg")).toBeNull()
 })

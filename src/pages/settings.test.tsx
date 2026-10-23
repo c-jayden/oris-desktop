@@ -71,12 +71,26 @@ it("allows explicit Windows camera access when permission has not been determine
     ...snapshot,
     settings: { ...snapshot.settings, camera_assist_enabled: true },
     capabilities: { platform: "windows", camera_assist: true },
-    presence: { ...snapshot.presence, enrolled: false, identity_storage_error: null },
+    presence: {
+      ...snapshot.presence,
+      enrolled: false,
+      identity_storage_error: null,
+    },
   }
-  vi.mocked(api.cameraDevices).mockResolvedValue([{ id: "usb", name: "USB camera", is_default: true }])
-  render(<WorkspaceProvider><SettingsPage initialSection="presence" /></WorkspaceProvider>)
-  expect(await screen.findByRole("button", { name: "录入本人身份" })).toBeEnabled()
-  await waitFor(() => expect(screen.getByRole("button", { name: "测试摄像头" })).toBeEnabled())
+  vi.mocked(api.cameraDevices).mockResolvedValue([
+    { id: "usb", name: "USB camera", is_default: true },
+  ])
+  render(
+    <WorkspaceProvider>
+      <SettingsPage initialSection="presence" />
+    </WorkspaceProvider>
+  )
+  expect(
+    await screen.findByRole("button", { name: "录入本人身份" })
+  ).toBeEnabled()
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "测试摄像头" })).toBeEnabled()
+  )
   expect(screen.queryByRole("button", { name: "允许使用摄像头" })).toBeNull()
 })
 it("offers credential recovery without asking for the old API key again", async () => {
@@ -85,7 +99,9 @@ it("offers credential recovery without asking for the old API key again", async 
       <SettingsPage initialSection="voice" />
     </WorkspaceProvider>
   )
-  fireEvent.click(await screen.findByRole("button", { name: "恢复系统凭据库访问" }))
+  fireEvent.click(
+    await screen.findByRole("button", { name: "恢复系统凭据库访问" })
+  )
   await waitFor(() =>
     expect(api.authorizeSecret).toHaveBeenCalledWith("minimax")
   )
@@ -114,7 +130,7 @@ it("keeps default voice identifiers out of the main form", async () => {
   expect(await screen.findByLabelText("音色")).toHaveTextContent("温润男声")
   expect(screen.queryByLabelText("音色 ID")).not.toBeInTheDocument()
   expect(screen.queryByLabelText("请求地址")).toBeNull()
-  fireEvent.click(screen.getByRole("button",{name:"声音参数"}))
+  fireEvent.click(screen.getByRole("button", { name: "声音参数" }))
   expect(await screen.findByLabelText("请求地址")).toBeVisible()
 })
 
@@ -137,19 +153,105 @@ it("starts with general settings and saves an empty salutation", async () => {
 })
 
 it("uses automatic window Dock visibility and preserves login startup", async () => {
-  render(<WorkspaceProvider><SettingsPage /></WorkspaceProvider>)
+  render(
+    <WorkspaceProvider>
+      <SettingsPage />
+    </WorkspaceProvider>
+  )
   expect(await screen.findByRole("heading", { name: "通用设置" })).toBeVisible()
   expect(screen.queryByRole("switch", { name: "在 Dock 中显示" })).toBeNull()
   expect(screen.getByRole("switch", { name: "登录时启动" })).toBeVisible()
 })
 
 it("opens general connection settings before scrolling and highlighting the exact group", async () => {
-  const original=HTMLElement.prototype.scrollTo
-  const scroll=vi.fn();HTMLElement.prototype.scrollTo=scroll
+  const original = HTMLElement.prototype.scrollTo
+  const scroll = vi.fn()
+  HTMLElement.prototype.scrollTo = scroll
   try {
-    render(<StrictMode><WorkspaceProvider><SettingsPage initialSection="connection" /></WorkspaceProvider></StrictMode>)
+    render(
+      <StrictMode>
+        <WorkspaceProvider>
+          <SettingsPage initialSection="connection" />
+        </WorkspaceProvider>
+      </StrictMode>
+    )
     expect(await screen.findByLabelText("监听范围")).toBeVisible()
-    await waitFor(()=>expect(scroll).toHaveBeenCalledWith(expect.objectContaining({behavior:"auto"})))
-    expect(screen.getByLabelText("连接设置")).toHaveAttribute("data-highlight","true")
-  } finally {HTMLElement.prototype.scrollTo=original}
+    await waitFor(() =>
+      expect(scroll).toHaveBeenCalledWith(
+        expect.objectContaining({ behavior: "auto" })
+      )
+    )
+    expect(screen.getByLabelText("连接设置")).toHaveAttribute(
+      "data-highlight",
+      "true"
+    )
+  } finally {
+    HTMLElement.prototype.scrollTo = original
+  }
+})
+
+it("saves a valid idle threshold immediately without a save button", async () => {
+  render(
+    <WorkspaceProvider>
+      <SettingsPage initialSection="presence" />
+    </WorkspaceProvider>
+  )
+  const input = await screen.findByLabelText("空闲多久后视为离开（秒）")
+  expect(screen.queryByRole("button", { name: "保存离开判断时间" })).toBeNull()
+  fireEvent.change(input, { target: { value: "300" } })
+  await waitFor(() =>
+    expect(api.settings).toHaveBeenCalledWith({ idle_seconds: 300 })
+  )
+  fireEvent.change(input, { target: { value: "3" } })
+  await waitFor(() => expect(api.settings).toHaveBeenCalledTimes(1))
+})
+
+it("discards manual-save drafts on category changes and page remounts", async () => {
+  const view = render(
+    <WorkspaceProvider>
+      <SettingsPage />
+    </WorkspaceProvider>
+  )
+  fireEvent.change(await screen.findByLabelText("称呼"), {
+    target: { value: "Unsaved name" },
+  })
+  fireEvent.change(screen.getByLabelText("端口"), {
+    target: { value: "19000" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "AI 摘要" }))
+  const model = screen.getByLabelText("模型")
+  const savedModel = snapshot.settings.summary.model
+  fireEvent.change(model, { target: { value: "unsaved-model" } })
+  fireEvent.click(screen.getByRole("button", { name: "通用" }))
+  expect(screen.getByLabelText("称呼")).toHaveValue(
+    snapshot.settings.salutation
+  )
+  expect(screen.getByLabelText("端口")).toHaveValue(
+    snapshot.settings.server.port
+  )
+  fireEvent.click(screen.getByRole("button", { name: "AI 摘要" }))
+  expect(screen.getByLabelText("模型")).toHaveValue(savedModel)
+  fireEvent.click(screen.getByRole("button", { name: "打扰规则" }))
+  fireEvent.change(screen.getByLabelText("勿扰开始"), {
+    target: { value: "18:00" },
+  })
+  fireEvent.change(screen.getByLabelText("普通消息合并等待（秒）"), {
+    target: { value: "25" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "通用" }))
+  fireEvent.click(screen.getByRole("button", { name: "打扰规则" }))
+  expect(screen.getByLabelText("勿扰开始")).toHaveValue(
+    snapshot.settings.quiet_start
+  )
+  expect(screen.getByLabelText("普通消息合并等待（秒）")).toHaveValue(
+    snapshot.settings.merge_window_seconds
+  )
+  expect(api.settings).not.toHaveBeenCalled()
+  view.unmount()
+  render(
+    <WorkspaceProvider>
+      <SettingsPage initialSection="summary" />
+    </WorkspaceProvider>
+  )
+  expect(await screen.findByLabelText("模型")).toHaveValue(savedModel)
 })

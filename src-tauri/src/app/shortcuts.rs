@@ -1,78 +1,158 @@
-// Register shortcuts in Rust so they work while the window is closed.
-use crate::{app::core::Core, domain::model::ShortcutSettings};
-use std::{collections::HashSet, sync::{Arc, LazyLock, Mutex}};
-use tauri::Manager;
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+//! Native global shortcuts. The manager and all OS mutations stay on the host's
+//! event-loop thread; no GUI process or Tauri state is involved.
+use crate::domain::model::ShortcutSettings;
+use global_hotkey::{
+    hotkey::{HotKey, Modifiers},
+    GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
+};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
-static PRESSED: LazyLock<Mutex<HashSet<u32>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
-
-fn bindings(settings: &ShortcutSettings) -> Result<Vec<(Shortcut, &'static str)>, String> {
-    let mut result: Vec<(Shortcut, &'static str)> = Vec::new();
-    for (value, action) in [(&settings.check_and_speak, "check"), (&settings.toggle_mute, "mute")] {
-        if let Some(value) = value {
-            let shortcut = value.parse::<Shortcut>().map_err(|_| "热键格式无效".to_string())?;
-            if result.iter().any(|(existing, _)| existing.id() == shortcut.id()) {
-                return Err("两个操作不能使用同一个热键".into());
-            }
-            result.push((shortcut, action));
-        }
-    }
-    Ok(result)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Check,
+    Mute,
 }
-
-pub fn replace(app: &tauri::AppHandle, old: &ShortcutSettings, new: &ShortcutSettings) -> Result<(), String> {
-    let old = bindings(old)?;
-    let new = bindings(new)?;
-    if let Ok(mut pressed) = PRESSED.lock() { pressed.clear(); }
-    let manager = app.global_shortcut();
-    let mut added = Vec::new();
-    for (shortcut, _) in &new {
-        if !manager.is_registered(shortcut.clone()) {
-            if let Err(error) = manager.register(shortcut.clone()) {
-                for value in added { let _ = manager.unregister(value); }
-                return Err(format!("热键无法注册，可能已被占用：{error}"));
-            }
-            added.push(shortcut.clone());
-        }
-    }
-    for (shortcut, _) in &old {
-        if !new.iter().any(|(value, _)| value.id() == shortcut.id()) && manager.is_registered(shortcut.clone()) {
-            if let Err(error) = manager.unregister(shortcut.clone()) {
-                for value in added { let _ = manager.unregister(value); }
-                for (value, _) in &old {
-                    if !manager.is_registered(value.clone()) { let _ = manager.register(value.clone()); }
-                }
-                return Err(format!("无法更新热键：{error}"));
-            }
-        }
-    }
-    Ok(())
+struct Bindings {
+    manager: GlobalHotKeyManager,
+    keys: Vec<(HotKey, Action)>,
+    pressed: HashSet<u32>,
 }
+thread_local! {static STATE:RefCell<Option<Bindings>>=const{RefCell::new(None)};}
 
-pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
-    tauri_plugin_global_shortcut::Builder::new()
-        .with_handler(|app, shortcut, event| {
-            if let Ok(mut pressed) = PRESSED.lock() {
-                if event.state() == ShortcutState::Released { pressed.remove(&shortcut.id()); return; }
-                if !pressed.insert(shortcut.id()) { return; }
-            } else { return; }
-            let Some(state) = app.try_state::<Arc<Core>>() else { return; };
-            let core = state.inner().clone();
-            let id = shortcut.id();
-            tauri::async_runtime::spawn(async move {
-                let settings = core.settings.read().await.shortcuts.clone();
-                let action = bindings(&settings).ok().and_then(|values| {
-                    values.into_iter().find(|(value, _)| value.id() == id).map(|(_, action)| action)
-                });
-                let result = match action {
-                    Some("check") => core.check_and_speak().await,
-                    Some("mute") => core.toggle_muted().await,
-                    _ => Ok(()),
-                };
-                if let Err(error) = result {
-                    core.runtime.lock().await.shortcut_error = Some(error);
-                    core.changed();
-                }
+pub fn bindings(settings: &ShortcutSettings) -> Result<Vec<(HotKey, Action)>, String> {
+    let mut keys: Vec<(HotKey, Action)> = Vec::new();
+    for (raw, action) in [
+        (&settings.check_and_speak, Action::Check),
+        (&settings.toggle_mute, Action::Mute),
+    ] {
+        if let Some(raw) = raw {
+            let key = raw
+                .parse::<HotKey>()
+                .map_err(|_| "Invalid global shortcut")?;
+            if !key.mods.intersects(
+                Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER | Modifiers::META,
+            ) {
+                return Err("A global shortcut requires Control, Command or Alt".into());
+            }
+            if keys.iter().any(|(existing, _)| existing.id() == key.id()) {
+                return Err("Global shortcuts must be distinct".into());
+            }
+            keys.push((key, action));
+        }
+    }
+    Ok(keys)
+}
+/// Must run on the native event-loop thread, after it starts.
+pub fn initialize(callback: Arc<dyn Fn(Action) + Send + Sync>) -> Result<(), String> {
+    GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
+        let action = STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            let state = state.as_mut()?;
+            if event.state == HotKeyState::Released {
+                state.pressed.remove(&event.id);
+                return None;
+            }
+            if !state.pressed.insert(event.id) {
+                return None;
+            }
+            state
+                .keys
+                .iter()
+                .find(|(key, _)| key.id() == event.id)
+                .map(|(_, action)| *action)
+        });
+        if let Some(action) = action {
+            callback(action);
+        }
+    }));
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.is_none() {
+            *state = Some(Bindings {
+                manager: GlobalHotKeyManager::new()
+                    .map_err(|_| "Native shortcut manager unavailable")?,
+                keys: Vec::new(),
+                pressed: HashSet::new(),
             });
-        }).build()
+        }
+        Ok(())
+    })
+}
+/// Returns the previous actual bindings so a caller can compensate a lost reply.
+pub fn replace(keys: Vec<(HotKey, Action)>) -> Result<Vec<(HotKey, Action)>, String> {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let state = state
+            .as_mut()
+            .ok_or("Native shortcut manager is not ready")?;
+        let old = state.keys.clone();
+        let previous: HashMap<_, _> = old.iter().map(|(key, _)| (key.id(), *key)).collect();
+        let mut added = Vec::new();
+        for (key, _) in &keys {
+            if !previous.contains_key(&key.id()) {
+                if state.manager.register(*key).is_err() {
+                    for key in added {
+                        let _ = state.manager.unregister(key);
+                    }
+                    return Err(
+                        "Shortcut is unavailable or already registered by another application"
+                            .into(),
+                    );
+                }
+                added.push(*key);
+            }
+        }
+        for (key, _) in &old {
+            if !keys.iter().any(|(next, _)| next.id() == key.id()) {
+                if state.manager.unregister(*key).is_err() {
+                    for key in added {
+                        let _ = state.manager.unregister(key);
+                    }
+                    for (key, _) in &old {
+                        let _ = state.manager.register(*key);
+                    }
+                    return Err(
+                        "Shortcut update failed; previous bindings were restored where possible"
+                            .into(),
+                    );
+                }
+            }
+        }
+        state.keys = keys;
+        state.pressed.clear();
+        Ok(old)
+    })
+}
+pub fn shutdown() {
+    STATE.with(|state| {
+        state.borrow_mut().take();
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn validates_equivalent_combinations_and_preserves_supported_key_syntax() {
+        let keys = bindings(&ShortcutSettings {
+            check_and_speak: Some("CommandOrControl+Shift+Space".into()),
+            toggle_mute: Some("Alt+Shift+F18".into()),
+        })
+        .unwrap();
+        assert_eq!(keys.len(), 2);
+        assert!(bindings(&ShortcutSettings {
+            check_and_speak: Some("Ctrl+Shift+KeyK".into()),
+            toggle_mute: Some("Shift+Ctrl+KeyK".into())
+        })
+        .is_err());
+        assert!(bindings(&ShortcutSettings {
+            check_and_speak: Some("KeyA".into()),
+            toggle_mute: None
+        })
+        .is_err());
+    }
 }

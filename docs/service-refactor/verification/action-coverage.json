@@ -1,0 +1,18 @@
+{
+  "checks": {
+    "all_imported_gui_entry_names_retained": true,
+    "all_imported_entries_have_explicit_effect_audit": true,
+    "all_current_dispatch_entries_classified_without_default_fallback": true,
+    "all_audit_evidence_paths_exist": true
+  },
+  "counts": {
+    "baseline_entries": 61,
+    "current_gui_entries": 68,
+    "service_dispatch_entries": 58,
+    "audit_entries": 64
+  },
+  "limits": [
+    "Coverage of a manually reviewed action/effect register, not runtime proof for every native/provider action.",
+    "Atomicity/resource-lineage failure cases are tested separately; paid model/device/session/permission acceptance remains separate."
+  ]
+}

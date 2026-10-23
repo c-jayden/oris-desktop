@@ -1,0 +1,25 @@
+{
+  "checks": {
+    "actual_windows_pipe_module_typechecks": true,
+    "actual_cli_client_and_gui_multiplexer_typecheck": true,
+    "same_actual_framing_and_writer_typecheck": true,
+    "actual_user_acl_file_and_dpapi_modules_typecheck": true
+  },
+  "target": "x86_64-pc-windows-msvc",
+  "modules": [
+    "protocol",
+    "framed_writer",
+    "windows_pipe",
+    "client",
+    "shared_client",
+    "windows_security",
+    "windows_files",
+    "windows_credentials"
+  ],
+  "limits": [
+    "Cross-typecheck only: no Windows execution, ACL/session denial or pipe runtime accepted.",
+    "Actual Rust DPAPI/ACL adapters typecheck; Windows execution, legacy blob interoperability and file/credential runtime behavior remain unverified.",
+    "Full Service host/lifecycle/CLI integration and Windows packaging remain unfinished; installation capability stays disabled."
+  ],
+  "rust_sources_sha256": "42ad7c11c6df0758975d7f12b10a6028d15731e51dc0d368714ba59c3be35663"
+}

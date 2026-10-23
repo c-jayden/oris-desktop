@@ -57,10 +57,7 @@ export function AppPicker({
         if (active) setApps(items)
       })
       .catch(() => {
-        if (active)
-          setError(
-            t("无法读取系统应用列表，请重试。")
-          )
+        if (active) setError(t("无法读取系统应用列表，请重试。"))
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -81,7 +78,8 @@ export function AppPicker({
     }))
     .filter(({ rank }) => Number.isFinite(rank))
     .sort(
-      (a, b) => a.rank - b.rank || a.app.name.localeCompare(b.app.name, appLocale())
+      (a, b) =>
+        a.rank - b.rank || a.app.name.localeCompare(b.app.name, appLocale())
     )
     .map(({ app }) => app)
   return (
@@ -106,7 +104,9 @@ export function AppPicker({
           >
             <AppIcon app={app} />
             <span className="truncate">{app.name}</span>
-            {selected.includes(app.bundle_id) && <Check className="ml-auto size-4" aria-hidden="true" />}
+            {selected.includes(app.bundle_id) && (
+              <Check className="ml-auto size-4" aria-hidden="true" />
+            )}
             {excluded.includes(app.bundle_id) && (
               <span className="ml-auto text-xs">{t("已添加")}</span>
             )}
@@ -120,15 +120,38 @@ export function AppPicker({
           </p>
         )}
       </div>
-      {values && <p className="form-hint">{t("已选择 {0} 个应用，可多选。", [values.length])}</p>}
+      {values && (
+        <p className="form-hint">
+          {t("已选择 {0} 个应用，可多选。", [values.length])}
+        </p>
+      )}
       {!values && value && (
         <p className="form-hint">
-          {t("已选择：")}{apps.find((app) => app.bundle_id === value)?.name ||
+          {t("已选择：")}
+          {apps.find((app) => app.bundle_id === value)?.name ||
             (selectedApp?.bundle_id === value ? selectedApp.name : undefined) ||
             value}
         </p>
       )}
-      {error && <div><p className="form-hint" role="alert">{systemText(error)}</p><Button type="button" variant="outline" size="sm" onClick={() => { setLoading(true); setError(""); setAttempt((n) => n + 1) }}>{t("重新读取应用列表")}</Button></div>}
+      {error && (
+        <div>
+          <p className="form-hint" role="alert">
+            {systemText(error)}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setLoading(true)
+              setError("")
+              setAttempt((n) => n + 1)
+            }}
+          >
+            {t("重新读取应用列表")}
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

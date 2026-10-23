@@ -40,3 +40,6 @@ src-tauri/resources/oris-native-*/
 __pycache__/
 *.py[cod]
 codex-hook.json
+
+# Local formatter cache
+.ruff_cache/

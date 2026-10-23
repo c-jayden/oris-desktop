@@ -101,7 +101,9 @@ export function CameraPanel({
           lastFrame = Date.now()
           setImage(frame.image)
         } else if (Date.now() - lastFrame > 5000) {
-          throw new Error(t("未收到新的摄像头画面，请检查设备是否被占用或断开。"))
+          throw new Error(
+            t("未收到新的摄像头画面，请检查设备是否被占用或断开。")
+          )
         }
         // Poll only one frame at a time. This also keeps the native preview lease alive.
         timer = setTimeout(() => {
@@ -183,15 +185,18 @@ export function CameraPanel({
       <div className="camera-panel-controls">
         <ChoiceField
           label={t("摄像头设备")}
-          action={<BusyButton
-            variant="outline"
-            busy={loading}
-            onClick={() => {
-              void loadDevices()
-            }}
-          >
-            <RefreshCw data-icon="inline-start" />
-            {t("刷新设备")}</BusyButton>}
+          action={
+            <BusyButton
+              variant="outline"
+              busy={loading}
+              onClick={() => {
+                void loadDevices()
+              }}
+            >
+              <RefreshCw data-icon="inline-start" />
+              {t("刷新设备")}
+            </BusyButton>
+          }
           value={deviceId}
           options={options}
           onChange={(id) => {
@@ -199,9 +204,7 @@ export function CameraPanel({
           }}
           disabled={busy || starting || changing}
           description={
-            preview
-              ? t("正在使用：{0}", [preview.device_name])
-              : undefined
+            preview ? t("正在使用：{0}", [preview.device_name]) : undefined
           }
         />
         <div className="flex flex-wrap gap-2">
@@ -213,7 +216,8 @@ export function CameraPanel({
               }}
             >
               <Square data-icon="inline-start" />
-              {t("停止预览")}</Button>
+              {t("停止预览")}
+            </Button>
           ) : (
             <BusyButton
               busy={starting}
@@ -223,11 +227,13 @@ export function CameraPanel({
               }}
             >
               <Camera data-icon="inline-start" />
-              {t("测试摄像头")}</BusyButton>
+              {t("测试摄像头")}
+            </BusyButton>
           )}
         </div>
         <p className="form-hint">
-          {t("录入前请确保画面清晰且只有你一人。离开页面或锁屏后关闭预览。")}</p>
+          {t("录入前请确保画面清晰且只有你一人。离开页面或锁屏后关闭预览。")}
+        </p>
         {error && (
           <p className="camera-error" role="alert">
             {systemText(error)}

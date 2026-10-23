@@ -63,7 +63,12 @@ impl AudioPlayer {
         std::thread::Builder::new()
             .name("oris-audio".into())
             .spawn(move || {
-                audio_worker(receiver, worker_generation, worker_muted, worker_playback_gate)
+                audio_worker(
+                    receiver,
+                    worker_generation,
+                    worker_muted,
+                    worker_playback_gate,
+                )
             })
             .map_err(|error| format!("Could not start audio worker: {error}"))?;
         Ok(Self {
@@ -72,11 +77,6 @@ impl AudioPlayer {
             muted,
             playback_gate,
         })
-    }
-
-    pub fn play(&self, bytes: Vec<u8>, device: Option<String>, volume: f32) -> Result<(), String> {
-        let generation = self.prepare_request(bytes, device, volume)?;
-        self.resume_generation(generation)
     }
 
     /// Decode and initialize the output device without emitting sound. The
@@ -110,7 +110,9 @@ impl AudioPlayer {
             if self.muted.load(Ordering::SeqCst) {
                 return Err("Audio playback is muted".into());
             }
-            self.generation.fetch_add(1, Ordering::SeqCst).wrapping_add(1)
+            self.generation
+                .fetch_add(1, Ordering::SeqCst)
+                .wrapping_add(1)
         };
         let result =
             self.request(|reply| Command::Prepare(bytes, device, volume, generation, reply));
@@ -169,7 +171,9 @@ impl AudioPlayer {
                 .playback_gate
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
-            self.generation.fetch_add(1, Ordering::SeqCst).wrapping_add(1)
+            self.generation
+                .fetch_add(1, Ordering::SeqCst)
+                .wrapping_add(1)
         };
         self.request(|reply| Command::Stop(generation, reply))
     }
@@ -357,11 +361,13 @@ fn audio_worker(
                     active.sink.stop();
                 }
                 match start_playback(bytes, device, volume, requested_generation) {
-                    Ok(active) if playback_authorized(
-                        requested_generation,
-                        generation.load(Ordering::SeqCst),
-                        muted.load(Ordering::SeqCst),
-                    ) => {
+                    Ok(active)
+                        if playback_authorized(
+                            requested_generation,
+                            generation.load(Ordering::SeqCst),
+                            muted.load(Ordering::SeqCst),
+                        ) =>
+                    {
                         if reply.send(Ok(())).is_ok()
                             && playback_authorized(
                                 requested_generation,
@@ -492,7 +498,11 @@ mod tests {
 
         other.set_muted(false);
         assert!(!player.muted.load(Ordering::SeqCst));
-        assert!(!playback_authorized(7, player.generation.load(Ordering::SeqCst), false));
+        assert!(!playback_authorized(
+            7,
+            player.generation.load(Ordering::SeqCst),
+            false
+        ));
         assert_eq!(player.generation.load(Ordering::SeqCst), 8);
         assert!(receiver.try_recv().is_err());
     }

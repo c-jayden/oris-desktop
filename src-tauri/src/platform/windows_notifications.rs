@@ -11,9 +11,11 @@ extern "C" {
 static COLLECTING: Mutex<()> = Mutex::new(());
 
 pub fn access_status() -> Value {
-    unsafe { super::windows::take_json(oris_win_notifications_status()) }.unwrap_or_else(|error| json!({
-        "available":false,"status":"unknown","state":"unknown","detail":error,"apps":[]
-    }))
+    unsafe { super::windows::take_json(oris_win_notifications_status()) }.unwrap_or_else(|error| {
+        json!({
+            "available":false,"status":"unknown","state":"unknown","detail":error,"apps":[]
+        })
+    })
 }
 
 // Dispatch this function onto the Tauri UI thread; it starts an asynchronous OS prompt.
@@ -22,16 +24,25 @@ pub fn request_permission() -> Result<(), String> {
     match code {
         0 => Ok(()),
         15700 => Err("Notification listening requires the signed Windows identity package".into()),
-        code => Err(format!("Could not request notification access (code {code})")),
+        code => Err(format!(
+            "Could not request notification access (code {code})"
+        )),
     }
 }
 
 pub fn collect_since(since: i64) -> Result<Vec<CapturedNotification>, String> {
-    let _guard = COLLECTING.try_lock().map_err(|_| "Notification synchronization is already running")?;
+    let _guard = COLLECTING
+        .try_lock()
+        .map_err(|_| "Notification synchronization is already running")?;
     // The WinRT async result is awaited on an MTA worker, never on the UI thread.
     std::thread::spawn(move || {
         let value = unsafe { super::windows::take_json(oris_win_notifications_collect(since)) }?;
-        if let Some(error) = value["error"].as_str() { return Err(error.to_owned()); }
-        serde_json::from_value(value).map_err(|error| format!("Invalid Windows notification data: {error}"))
-    }).join().map_err(|_| "Windows notification worker stopped".to_string())?
+        if let Some(error) = value["error"].as_str() {
+            return Err(error.to_owned());
+        }
+        serde_json::from_value(value)
+            .map_err(|error| format!("Invalid Windows notification data: {error}"))
+    })
+    .join()
+    .map_err(|_| "Windows notification worker stopped".to_string())?
 }

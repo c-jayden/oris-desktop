@@ -1,0 +1,28 @@
+{
+  "checks": {
+    "actual_config_env_and_full_db_modules_typecheck": true,
+    "actual_guarded_mail_ownership_cleanup_and_leases_typecheck": true,
+    "actual_windows_dpapi_and_private_files_typecheck": true,
+    "test_bodies_compile_without_platform_success_stubs": true,
+    "actual_headless_core_actions_workers_and_control_typecheck": true,
+    "actual_windows_service_session_loop_and_cli_lifecycle_typecheck": true,
+    "actual_windows_catalog_msix_and_package_contract_typecheck": true,
+    "shared_windows_offline_prepare_backup_and_startup_fence_typecheck": true,
+    "windows_legacy_image_fence_import_and_copy_migration_typecheck": true,
+    "windows_installed_binding_journal_tasks_and_dev_installer_typecheck": true,
+    "windows_exact_legacy_run_value_transaction_typecheck": true,
+    "windows_sparse_identity_transition_native_deployment_and_host_gate_typecheck": true,
+    "windows_known_folder_default_publication_cli_and_primary_launcher_typecheck": true,
+    "windows_journaled_uninstall_exact_identity_and_resumable_code_cleanup_typecheck": true,
+    "windows_offline_production_preparation_migration_and_publication_orchestration_typecheck": true,
+    "windows_owned_shell_launcher_streams_and_shared_folder_acl_preservation_typecheck": true,
+    "windows_exact_arp_ui_helper_and_deployed_legacy_guard_handoff_typecheck": true
+  },
+  "target": "x86_64-pc-windows-msvc",
+  "limits": [
+    "Typecheck only; no Windows test body or native runtime was executed.",
+    "SQLite has no bundled C/link in this harness; provider HTTP code has no TLS backend here. Product SQLite/TLS linkage and provider execution are not accepted.",
+    "Actual headless Rust library/test bodies compile. Native C++/SDK/link, Tauri GUI, live execution and install/legacy migration remain unverified; Windows installation capability stays disabled."
+  ],
+  "rust_sources_sha256": "8be5da387897b5f506c5dbfb3dc226bf592bc1129a9c9d919137c9a44e1d359a"
+}

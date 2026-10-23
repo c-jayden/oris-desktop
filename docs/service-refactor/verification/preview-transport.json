@@ -1,0 +1,17 @@
+{
+  "checks": {
+    "headless_preview_authority_and_epoch_tests": true,
+    "primary_controls_complete_while_large_frame_is_withheld": true,
+    "secondary_frame_connection_is_exclusive": true,
+    "capability_not_forwarded_to_webview": true,
+    "window_hiding_closes_frame_transport": true,
+    "control_connection_remains_usable": true
+  },
+  "synthetic_frame_bytes": 500000,
+  "test": "app::gui_client::tests::preview_uses_an_independent_connection_and_never_returns_its_capability_to_webview",
+  "limits": [
+    "Synthetic Unix-socket peer and generated data only.",
+    "No physical camera, permission prompt, saved message or provider used.",
+    "Final signed-host camera/sleep-wake acceptance remains unverified."
+  ]
+}

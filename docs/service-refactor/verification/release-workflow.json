@@ -1,0 +1,17 @@
+{
+  "date": "2026-10-23",
+  "checks": {
+    "release_orchestration_stub_tests": 3,
+    "existing_signing_stub_tests": 3,
+    "low_disk_policy_refuses_before_work": true,
+    "inherited_target_and_jobs_are_overridden": true,
+    "policy_output_excludes_inherited_credentials": true,
+    "unapproved_apple_environment_options_not_forwarded": true
+  },
+  "limits": [
+    "Release/signing workflow checks use disposable tool stubs; no real signing identity or optimized build was used.",
+    "The policy probes inspect managed environment overrides and a mocked disk boundary, not worst-case release disk consumption.",
+    "Real Developer ID/notarization/Gatekeeper and production cutover remain unverified.",
+    "The live optimized build started before this environment-filter adjustment; its inherited Apple options were separately checked and absent."
+  ]
+}

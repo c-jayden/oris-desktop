@@ -1,0 +1,37 @@
+{
+  "checks": {
+    "no_gui_required_for_native_host": true,
+    "native_tray_and_shortcut_manager_ready": true,
+    "degraded_listener_preserves_control_and_recovers": true,
+    "native_shortcut_bindings_registered": true,
+    "shortcut_event_delivery": null,
+    "source_http_receipt_is_idempotent": true,
+    "fixed_script_executes_once": true,
+    "stdin_is_data_not_shell": true,
+    "normal_stop_cleans_running_process_group": true,
+    "requested_script_stop_reports_unknown": true,
+    "restart_does_not_repeat_unknown_script": true,
+    "termination_signal_drains_service": true,
+    "slow_http_body_does_not_hold_shutdown": true,
+    "cli_start_has_independent_process_group": true,
+    "private_shortcuts_seeded_before_native_workers": true
+  },
+  "stop_seconds": 0.164,
+  "limits": [
+    "Synthetic isolated sources/scripts only.",
+    "Muted; no model credentials, camera capture, real message collection or provider calls.",
+    "Global shortcut delivery is unverified unless shortcut_event_delivery is true; null means not exercised in this run.",
+    "Final signed identity and real human/device/session acceptance remain separate gates."
+  ],
+  "fixture_dir": "/private/tmp/oris-native-fixture-69me9qjo",
+  "binary_role": {
+    "build_id": "mac-jVGCQm",
+    "contract": 1,
+    "desktop": false,
+    "installation_contract": 1,
+    "package_version": "0.1.0",
+    "product": "ORIS",
+    "role": "cli",
+    "standalone": true
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "date": "2026-10-23",
+  "build_id": "mac-QnigFH",
+  "owned_processes_absent": true,
+  "owned_job_unloaded": true,
+  "temporary_app_registrations_absent": true,
+  "removed_synthetic_fixtures": [
+    "oris-installed-fixture-ptdnspik",
+    "oris-native-fixture-sd45a6jm",
+    "oris-native-fixture-x3hqtnn2"
+  ],
+  "candidate_app_and_dmg_retained": true,
+  "real_user_app_or_data_removed": false
+}

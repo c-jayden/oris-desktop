@@ -107,7 +107,41 @@ pub fn run() {
             commands::open_external_link,
             commands::open_minimax_console
         ])
+        .on_menu_event(|handle, event| {
+            #[cfg(target_os = "macos")]
+            if event.id().as_ref() == "quit-oris" {
+                handle.exit(0);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (handle, event);
+        })
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::menu::{Menu, MenuItem};
+                let menu = Menu::default(app.handle())?;
+                let items = menu.items()?;
+                let app_menu = items
+                    .first()
+                    .and_then(|item| item.as_submenu())
+                    .ok_or("Native application menu is unavailable")?;
+                // Tauri's default macOS app menu ends with the native terminate:
+                // item, which bypasses ExitRequested. Keep its other standard items.
+                let index = app_menu
+                    .items()?
+                    .len()
+                    .checked_sub(1)
+                    .ok_or("Native application menu is empty")?;
+                app_menu.remove_at(index)?;
+                app_menu.append(&MenuItem::with_id(
+                    app,
+                    "quit-oris",
+                    "Quit ORIS",
+                    true,
+                    Some("CmdOrCtrl+Q"),
+                )?)?;
+                app.set_menu(menu)?;
+            }
             #[cfg(all(windows, feature = "isolated-release"))]
             let data = crate::platform::windows_discovery::client_directory(
                 std::env::var_os("ORIS_SERVICE_DATA_DIR").map(PathBuf::from),
@@ -170,7 +204,19 @@ pub fn run() {
     };
     #[cfg(target_os = "macos")]
     let quitting = Arc::new(AtomicBool::new(false));
+    #[cfg(target_os = "macos")]
+    let quit_confirmed = Arc::new(AtomicBool::new(false));
     app.run(move |_handle, _event| {
+        // OS-level termination (for example the Dock's Quit action) bypasses
+        // ExitRequested too. Finish the same bounded graceful stop before exit.
+        #[cfg(target_os = "macos")]
+        if matches!(_event, tauri::RunEvent::Exit) && !quit_confirmed.load(Ordering::SeqCst) {
+            let directory = _handle.state::<Arc<GuiClient>>().data_dir.clone();
+            if tauri::async_runtime::block_on(crate::control::lifecycle::stop(&directory)).is_err()
+            {
+                log::error!("Service stop could not be confirmed during OS termination");
+            }
+        }
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Reopen { .. } = _event {
             if let Some(window) = _handle.get_webview_window("main") {
@@ -179,20 +225,24 @@ pub fn run() {
             }
         }
         #[cfg(target_os = "macos")]
-        if let tauri::RunEvent::ExitRequested {
-            code: None, api, ..
-        } = _event
-        {
+        if let tauri::RunEvent::ExitRequested { api, .. } = _event {
+            if quit_confirmed.load(Ordering::SeqCst) {
+                return;
+            }
             api.prevent_exit();
             if quitting.swap(true, Ordering::SeqCst) {
                 return;
             }
             let handle = _handle.clone();
             let quitting = quitting.clone();
+            let quit_confirmed = quit_confirmed.clone();
             let directory = handle.state::<Arc<GuiClient>>().data_dir.clone();
             tauri::async_runtime::spawn(async move {
                 match crate::control::lifecycle::stop(&directory).await {
-                    Ok(_) => handle.exit(0),
+                    Ok(_) => {
+                        quit_confirmed.store(true, Ordering::SeqCst);
+                        handle.exit(0);
+                    }
                     Err(error) => {
                         quitting.store(false, Ordering::SeqCst);
                         if let Some(window) = handle.get_webview_window("main") {

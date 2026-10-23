@@ -1,0 +1,207 @@
+//! Mail worker and its local policy.
+use super::*;
+
+pub(super) async fn mail_manager(core: Arc<Core>) {
+    let running = Arc::new(tokio::sync::Mutex::new(HashSet::<String>::new()));
+    let mut children = tokio::task::JoinSet::new();
+    loop {
+        if core.is_stopping() {
+            break;
+        }
+        while children.try_join_next().is_some() {}
+
+        for source in core.db.sources().await.unwrap_or_default() {
+            if source.kind != "mail" || !source.enabled {
+                continue;
+            }
+            let mut set = running.lock().await;
+            if !set.insert(source.id.clone()) {
+                continue;
+            }
+            drop(set);
+            let c = core.clone();
+            let r = running.clone();
+            core.tasks.spawn_in(&mut children, async move {
+                let id = source.id.clone();
+                mail_worker(c, &id).await;
+                r.lock().await.remove(&id);
+            });
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+}
+// Resume from the last saved email ID. Retry failed reads without losing the saved position.
+async fn mail_worker(core: Arc<Core>, id: &str) {
+    let mut backoff = 5u64;
+    loop {
+        let observed_epoch = core.refresh_epoch.load(Ordering::SeqCst);
+
+        let source = match core.db.source(id).await {
+            Ok(s) if s.enabled => s,
+            _ => break,
+        };
+        let cfg: MailConfig = match serde_json::from_value(source.config.clone()) {
+            Ok(c) => c,
+            Err(e) => {
+                core.runtime
+                    .lock()
+                    .await
+                    .mail
+                    .insert(id.into(), e.to_string());
+                core.finish_refresh(id, format!("邮箱配置无效：{e}"), true, observed_epoch)
+                    .await;
+                break;
+            }
+        };
+        let fingerprint = crate::storage::config::mail_fingerprint(&cfg);
+        let key = format!("mail_cursor:{id}:{fingerprint}");
+        let cursor = core
+            .db
+            .meta(&key)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<mail::MailCursor>(&raw).ok());
+        let result = mail::poll(&cfg, cursor.as_ref()).await;
+
+        match result {
+            Ok(batch) => {
+                let validity = batch.cursor.uid_validity;
+                let mut ingest_failed = false;
+                for message in batch.messages {
+                    let identity = match core
+                        .db
+                        .cache_mail(
+                            &crate::domain::mail_review::account(&cfg),
+                            &cfg.mailbox,
+                            validity,
+                            message.clone(),
+                        )
+                        .await
+                    {
+                        Ok(key) => key,
+                        Err(_) => {
+                            ingest_failed = true;
+                            break;
+                        }
+                    };
+                    let delivery = match crate::app::live_mail::classify(
+                        &core, &source, &cfg, &identity, &message,
+                    )
+                    .await
+                    {
+                        Ok(value) => value,
+                        Err(_) => {
+                            ingest_failed = true;
+                            break;
+                        }
+                    };
+                    if matches!(delivery, crate::app::live_mail::Delivery::Consumed) {
+                        continue;
+                    }
+                    let (notice, notice_language) = match delivery {
+                        crate::app::live_mail::Delivery::Notice(text, language) => {
+                            (Some(text), language)
+                        }
+                        _ => (None, String::new()),
+                    };
+                    let input = Incoming {
+                        mail_notice: notice,
+                        notice_language,
+                        mail_identity: Some(identity),
+                        mail_date: Some(message.date.clone()),
+                        title: message.subject,
+                        body: format!("发件人：{}\n{}", message.from, message.body),
+                        conversation_id: format!("{id}:{fingerprint}:{}", message.uid),
+                        event_id: Some(format!("{fingerprint}:{validity}:{}", message.uid)),
+                        ..Default::default()
+                    };
+                    if core
+                        .ingest(source.clone(), input, "event", None)
+                        .await
+                        .is_err()
+                    {
+                        ingest_failed = true;
+                        break;
+                    }
+                }
+                if ingest_failed {
+                    core.runtime
+                        .lock()
+                        .await
+                        .mail
+                        .insert(id.into(), "消息保存失败，将重试；邮箱游标未推进".into());
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                    continue;
+                }
+                if let Ok(raw) = serde_json::to_string(&batch.cursor) {
+                    if let Err(e) = core.db.set_meta(&key, &raw).await {
+                        core.runtime
+                            .lock()
+                            .await
+                            .mail
+                            .insert(id.into(), format!("游标保存失败：{e}"));
+                        tokio::time::sleep(Duration::from_secs(10)).await;
+                        continue;
+                    }
+                }
+                let warning = batch.warning.is_some();
+                let status = batch.warning.unwrap_or_else(|| {
+                    if batch.initialized {
+                        "已建立新邮件监听，历史邮件不播报".into()
+                    } else {
+                        "已连接，等待新邮件".into()
+                    }
+                });
+                core.runtime
+                    .lock()
+                    .await
+                    .mail
+                    .insert(id.into(), status.clone());
+                core.changed();
+                backoff = 5;
+                if batch.has_more {
+                    continue;
+                }
+                if core.refresh_epoch.load(Ordering::SeqCst) != observed_epoch {
+                    continue;
+                }
+                core.finish_refresh(id, status, warning, observed_epoch)
+                    .await;
+                let _ = mail::wait_for_change(
+                    &cfg,
+                    60,
+                    core.mail_interrupts.clone(),
+                    core.refresh_epoch.clone(),
+                    observed_epoch,
+                )
+                .await;
+            }
+            Err(e) => {
+                core.runtime
+                    .lock()
+                    .await
+                    .mail
+                    .insert(id.into(), format!("连接失败：{e}；{backoff} 秒后重试"));
+                core.changed();
+                if core.refresh_epoch.load(Ordering::SeqCst) != observed_epoch {
+                    continue;
+                }
+                core.finish_refresh(id, format!("检查失败：{e}"), true, observed_epoch)
+                    .await;
+                let wake = core.refresh_changed.notified();
+                tokio::pin!(wake);
+                wake.as_mut().enable();
+                if core.refresh_epoch.load(Ordering::SeqCst) != observed_epoch {
+                    continue;
+                }
+                tokio::select! {
+                    _ = wake => {},
+                    _ = tokio::time::sleep(Duration::from_secs(backoff)) => {},
+                }
+                backoff = (backoff * 2).min(300);
+            }
+        }
+    }
+}
+// Apply the data retention setting at a slow interval.

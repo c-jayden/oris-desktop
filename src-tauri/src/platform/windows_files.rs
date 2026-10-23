@@ -455,52 +455,6 @@ pub fn remove_shared_metadata(path: &Path, expected: &[u8]) -> Result<(), String
     }
     delete_held(&file)
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn only_normalized_local_drive_paths_are_accepted() {
-        for valid in [r"C:\fixture\file", r"\\?\C:\fixture\file"] {
-            assert!(validate(Path::new(valid)).is_ok());
-        }
-        for invalid in [
-            r"\\server\share\file",
-            r"C:\fixture\..\file",
-            r"C:\fixture\file:stream",
-            r"C:\fixture\NUL",
-            r"C:\fixture\COM1.txt",
-            r"C:\fixture\file.",
-            r"C:relative",
-        ] {
-            assert!(validate(Path::new(invalid)).is_err(), "{invalid}");
-        }
-    }
-    #[test]
-    #[ignore = "requires real interactive Windows NTFS ACL/rename execution"]
-    fn private_files_reject_stale_replacement_and_reparse_points() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("private");
-        directory(&dir).unwrap();
-        let path = dir.join("value");
-        write(&path, b"first", None).unwrap();
-        assert!(write(&path, b"second", None).is_err());
-        assert!(write(&path, b"second", Some(b"stale")).is_err());
-        assert_eq!(read(&path, 10).unwrap().unwrap(), b"first");
-        write(&path, b"second", Some(b"first")).unwrap();
-        assert_eq!(read(&path, 10).unwrap().unwrap(), b"second");
-        assert!(remove(&path, b"first").is_err());
-        remove(&path, b"second").unwrap();
-        assert!(read(&path, 10).unwrap().is_none());
-        let target = dir.join("target");
-        write(&target, b"keep", None).unwrap();
-        let link = dir.join("link");
-        if std::os::windows::fs::symlink_file(&target, &link).is_ok() {
-            assert!(read(&link, 10).is_err());
-            assert!(write(&link, b"bad", Some(b"keep")).is_err());
-            assert_eq!(read(&target, 10).unwrap().unwrap(), b"keep");
-        }
-    }
-}
 
 /// The open lock file and every ancestor stay unrenamable until this owner exits.
 /// No inherited handle, truncation or unlink is used to claim an existing owner.
@@ -582,22 +536,6 @@ pub fn inspect_data_path(path: &Path, is_directory: bool) -> Result<(), String> 
         info(&file, is_directory)?;
     }
     Ok(())
-}
-#[cfg(test)]
-mod owner_lock_tests {
-    use super::*;
-    #[test]
-    #[ignore = "requires real Windows sharing/ACL semantics in an isolated interactive logon"]
-    fn owner_lock_prevents_a_second_executor_and_directory_or_lock_replacement() {
-        let root = tempfile::tempdir().unwrap();
-        let data = root.path().join("data");
-        let first = exclusive_lock(&data).unwrap();
-        assert!(exclusive_lock(&data).is_err());
-        assert!(std::fs::rename(&data, root.path().join("moved")).is_err());
-        assert!(std::fs::remove_file(data.join("instance.lock")).is_err());
-        drop(first);
-        assert!(exclusive_lock(&data).is_ok());
-    }
 }
 
 /// Recovery ownership/type checks do not change the existing source ACL.
@@ -722,3 +660,11 @@ pub fn remove_hashed_code(
     }
     delete_held(&file)
 }
+
+#[cfg(test)]
+#[path = "windows_files/tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "windows_files/owner_lock_tests.rs"]
+mod owner_lock_tests;

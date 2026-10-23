@@ -49,13 +49,13 @@ pub fn start(core: Arc<Core>) -> Workers {
 
 // Camera observations are only needed after the common input-idle threshold.
 fn camera_probe_due(settings: &Settings, rt: &crate::app::core::Runtime, now: Instant) -> bool {
-    rt.camera_auto_allowed
+    rt.camera.auto_allowed
         && settings.presence_enabled
         && settings.camera_assist_enabled
         && rt.presence.enrolled
         && !rt.presence.locked
-        && !rt.camera_checking
-        && !rt.camera_preview_active
+        && !rt.camera.checking
+        && !rt.camera.preview_active
         && rt.presence.identity_storage_error.is_none()
         && matches!(
             rt.presence.camera_permission.as_str(),
@@ -159,7 +159,7 @@ async fn presence_loop(core: Arc<Core>) {
             !locked && idle + 0.1 < previous_idle + now.duration_since(previous_tick).as_secs_f64();
         if input_changed {
             rt.input_generation = rt.input_generation.wrapping_add(1);
-            rt.camera_observation = None;
+            rt.camera.observation = None;
             rt.identity_checked_at = None;
         }
         rt.presence.locked = locked;
@@ -167,7 +167,7 @@ async fn presence_loop(core: Arc<Core>) {
         rt.presence.camera_permission = permissions.camera;
         rt.presence.accessibility = permissions.accessibility;
         rt.presence.input_monitoring = permissions.input_monitoring;
-        rt.camera_preview_active = rt.camera_manual_preview_pending
+        rt.camera.preview_active = rt.camera.manual_preview_pending
             || snapshot["camera_preview_active"].as_bool().unwrap_or(false);
         rt.presence.camera_busy = snapshot["camera_busy"].as_bool().unwrap_or(false);
         rt.presence.microphone_busy = snapshot["microphone_busy"].as_bool().unwrap_or(false);
@@ -189,13 +189,13 @@ async fn presence_loop(core: Arc<Core>) {
         let has_work = candidates.iter().any(|job| {
             camera_work_eligible(&settings, &rt, job, now_ms(), summary_ready, speech_ready)
         });
-        rt.camera_has_work = has_work;
+        rt.camera.has_work = has_work;
         let allowed = camera_context_useful(&settings, &rt, has_work)
             && settings.presence_enabled
             && settings.camera_assist_enabled
             && rt.presence.enrolled
             && !locked
-            && !rt.camera_preview_active
+            && !rt.camera.preview_active
             && idle.is_finite()
             && idle >= settings.idle_seconds as f64
             && matches!(
@@ -203,10 +203,10 @@ async fn presence_loop(core: Arc<Core>) {
                 "authorized" | "granted"
             )
             && rt.presence.identity_storage_error.is_none();
-        if allowed && !rt.camera_auto_allowed {
+        if allowed && !rt.camera.auto_allowed {
             rt.identity_checked_at = None;
         }
-        rt.camera_auto_allowed = allowed;
+        rt.camera.auto_allowed = allowed;
         if !allowed && rt.cancel_automatic_camera() {
             let _ = crate::platform::camera::stop_preview(None);
         }
@@ -215,7 +215,7 @@ async fn presence_loop(core: Arc<Core>) {
             if !was_locked || previous_state != "locked" {
                 invalidate(&mut rt, "locked", "电脑已锁屏或休眠");
                 rt.history.lock();
-                rt.camera_observation = None;
+                rt.camera.observation = None;
             }
             rt.presence_basis = "system_lock".into();
         } else if idle < settings.idle_seconds as f64 {
@@ -223,7 +223,7 @@ async fn presence_loop(core: Arc<Core>) {
             rt.presence_basis = "input".into();
             rt.presence.reason = "最近有键鼠活动".into();
         } else if settings.camera_assist_enabled
-            && rt.camera_observation.is_some_and(|(at, owner)| {
+            && rt.camera.observation.is_some_and(|(at, owner)| {
                 owner
                     && now.saturating_duration_since(at)
                         < Duration::from_secs(settings.idle_seconds)
@@ -232,7 +232,7 @@ async fn presence_loop(core: Arc<Core>) {
             rt.presence.state = "present".into();
             rt.presence_basis = "camera".into();
             rt.presence.reason = "摄像头确认你仍在电脑前".into();
-        } else if (should_probe || rt.camera_checking) && previous_state == "present" {
+        } else if (should_probe || rt.camera.checking) && previous_state == "present" {
             // Keep the preceding observation until the bounded camera check finishes.
             rt.presence.reason = "键鼠已空闲，正在检查是否仍在场".into();
         } else {
@@ -318,7 +318,7 @@ mod presence_schedule_tests {
         settings.camera_assist_enabled = true;
         let mut rt = crate::app::core::Runtime::default();
         rt.presence.enrolled = true;
-        rt.camera_auto_allowed = true;
+        rt.camera.auto_allowed = true;
         rt.presence.camera_permission = "authorized".into();
         let now = Instant::now();
         rt.presence.idle_seconds = 119.0;
@@ -666,19 +666,21 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
     let settings = core.settings.read().await.clone();
     {
         let mut rt = core.runtime.lock().await;
-        if rt.refresh_running
+        if rt.refresh.running
             && rt
-                .refresh_started_at
+                .refresh
+                .started_at
                 .is_some_and(|at| at.elapsed() >= Duration::from_secs(60))
         {
-            let pending: Vec<_> = rt.refresh_pending.drain().collect();
+            let pending: Vec<_> = rt.refresh.pending.drain().collect();
             for id in pending {
-                rt.refresh_errors.insert(id.clone());
-                rt.refresh_results
+                rt.refresh.errors.insert(id.clone());
+                rt.refresh
+                    .results
                     .insert(id, "刷新超时，后台会继续重试".into());
             }
-            rt.refresh_completed_at = Some(now_ms());
-            rt.refresh_running = false;
+            rt.refresh.completed_at = Some(now_ms());
+            rt.refresh.running = false;
         }
         let available = super::core::automatic_block_reason(&settings, &rt).is_none()
             || (rt.manual_batch && !rt.muted && !rt.presence.locked && !rt.user_paused);
@@ -689,13 +691,13 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         }
         // A new refresh cannot start between checking its state and freezing membership.
         if available
-            && !rt.refresh_running
+            && !rt.refresh.running
             && rt.manual_grant.is_none()
             && core.db.backlog_pending().await?
         {
             core.db.prepare_briefings().await?;
         }
-        if available && rt.manual_batch && !rt.refresh_running {
+        if available && rt.manual_batch && !rt.refresh.running {
             let ids = core
                 .db
                 .pending_jobs()
@@ -1642,7 +1644,7 @@ mod camera_resource_tests {
                     let (settings, mut rt) = available();
                     rt.window_focused = focused;
                     rt.presence.idle_seconds = idle;
-                    rt.camera_auto_allowed = camera_context_useful(&settings, &rt, pending);
+                    rt.camera.auto_allowed = camera_context_useful(&settings, &rt, pending);
                     let input = rt.input_generation;
                     assert_eq!(
                         camera_probe_due(&settings, &rt, Instant::now()),
@@ -1657,17 +1659,17 @@ mod camera_resource_tests {
     #[test]
     fn automatic_cancellation_is_scoped_and_late_results_cannot_own_a_new_manual_check() {
         let (_, mut rt) = available();
-        rt.camera_auto_allowed = true;
+        rt.camera.auto_allowed = true;
         let (epoch, permit) = rt.begin_camera(true).unwrap();
         assert!(rt.owns_camera(epoch, &permit));
         assert!(rt.cancel_automatic_camera());
         assert!(!rt.owns_camera(epoch, &permit));
         assert!(!permit.load(Ordering::SeqCst));
         assert!(!rt.cancel_automatic_camera());
-        rt.camera_auto_allowed = false;
+        rt.camera.auto_allowed = false;
         let (manual, manual_permit) = rt.begin_camera(false).unwrap();
         assert!(!rt.cancel_automatic_camera());
-        assert!(rt.camera_checking);
+        assert!(rt.camera.checking);
         assert!(rt.owns_camera(manual, &manual_permit));
         assert!(!rt.owns_camera(epoch, &permit));
     }
@@ -1675,7 +1677,7 @@ mod camera_resource_tests {
     fn mute_pause_lock_preview_and_permissions_keep_their_existing_constraints() {
         let (mut settings, mut rt) = available();
         rt.presence.idle_seconds = 120.0;
-        rt.camera_auto_allowed = true;
+        rt.camera.auto_allowed = true;
         rt.window_focused = false;
         rt.muted = true;
         assert!(!camera_context_useful(&settings, &rt, true));
@@ -1684,9 +1686,9 @@ mod camera_resource_tests {
         rt.presence.locked = true;
         assert!(!camera_probe_due(&settings, &rt, Instant::now()));
         rt.presence.locked = false;
-        rt.camera_preview_active = true;
+        rt.camera.preview_active = true;
         assert!(!camera_probe_due(&settings, &rt, Instant::now()));
-        rt.camera_preview_active = false;
+        rt.camera.preview_active = false;
         rt.presence.camera_permission = "not_determined".into();
         assert!(!camera_probe_due(&settings, &rt, Instant::now()));
         settings.camera_assist_enabled = false;
@@ -1768,22 +1770,22 @@ mod camera_focus_regressions {
         rt.presence.idle_seconds = 120.;
         rt.presence.state = "away".into();
         rt.window_focused = false;
-        rt.camera_auto_allowed = camera_context_useful(&settings, &rt, false);
+        rt.camera.auto_allowed = camera_context_useful(&settings, &rt, false);
         assert!(!camera_probe_due(&settings, &rt, Instant::now()));
         let input = rt.input_generation;
         rt.window_focused = true;
-        rt.camera_auto_allowed = camera_context_useful(&settings, &rt, false);
+        rt.camera.auto_allowed = camera_context_useful(&settings, &rt, false);
         assert!(camera_probe_due(&settings, &rt, Instant::now()));
         assert_eq!(rt.input_generation, input);
         assert_eq!(rt.presence.state, "away");
         let (old, permit) = rt.begin_camera(true).unwrap();
         rt.window_focused = false;
-        rt.camera_auto_allowed = camera_context_useful(&settings, &rt, false);
+        rt.camera.auto_allowed = camera_context_useful(&settings, &rt, false);
         assert!(rt.cancel_automatic_camera());
         assert!(!rt.owns_camera(old, &permit));
-        rt.camera_auto_allowed = camera_context_useful(&settings, &rt, true);
+        rt.camera.auto_allowed = camera_context_useful(&settings, &rt, true);
         let (new, permit) = rt.begin_camera(true).unwrap();
-        rt.camera_auto_allowed = camera_context_useful(&settings, &rt, false);
+        rt.camera.auto_allowed = camera_context_useful(&settings, &rt, false);
         assert!(rt.cancel_automatic_camera());
         assert!(!rt.owns_camera(new, &permit));
         assert!(rt.begin_camera(false).is_ok());

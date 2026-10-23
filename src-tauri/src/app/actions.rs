@@ -346,11 +346,11 @@ pub async fn start_camera_preview(core: App<'_>) -> Result<Value, String> {
         if rt.presence.locked {
             return Err("请先解锁电脑".into());
         }
-        if rt.camera_checking {
+        if rt.camera.checking {
             return Err("身份核验正在进行，请稍后开启预览".into());
         }
-        rt.camera_manual_preview_pending = true;
-        rt.camera_preview_active = true;
+        rt.camera.manual_preview_pending = true;
+        rt.camera.preview_active = true;
     }
     let device = core.settings.read().await.camera_device_id.clone();
     let result =
@@ -359,8 +359,8 @@ pub async fn start_camera_preview(core: App<'_>) -> Result<Value, String> {
             .map_err(|e| e.to_string())
             .and_then(|result| result);
     let mut rt = core.runtime.lock().await;
-    rt.camera_manual_preview_pending = false;
-    rt.camera_preview_active = result.is_ok();
+    rt.camera.manual_preview_pending = false;
+    rt.camera.preview_active = result.is_ok();
     drop(rt);
     core.changed();
     result

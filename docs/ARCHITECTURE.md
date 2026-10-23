@@ -37,7 +37,8 @@ src-tauri/src/
     actions.rs            Shared Service action entry points
     gui_client.rs         Persistent GUI-to-Service connections
     context.rs            Per-connection authority and request context
-    core.rs               Shared app actions and runtime state
+    core.rs               Core construction, lifetime and refresh coordination
+    core/                 Settings, sources, read models, presence and playback
     scheduler.rs          Presence, summary, collection and playback loops
     history.rs            Optional password/face history unlock
     shortcuts.rs          Native global shortcut registration
@@ -120,7 +121,9 @@ remain uncompiled and unaccepted on devices.
 
 ## Maintenance hotspots
 
-Core and the scheduler still coordinate many features. The Inbox, Connections and
+Core keeps one owner and one runtime lock. Its feature implementations live in
+`app/core/`; camera and refresh state are grouped inside Runtime without adding
+workers, storage or synchronization. The Inbox, Connections and
 mail review screens also contain large component bodies. These are candidates
 for behavior-preserving extraction by feature, not evidence that the Service
 boundary failed. Action names currently appear in several adapter tables;

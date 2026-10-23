@@ -1815,5 +1815,6 @@
   "配置已在其他窗口或命令中更新。请重新打开编辑项后核对再保存，当前草稿仍保留。": "Configuration changed in another window or command. Reopen the editor and review before saving; your draft has been retained.",
   "重新载入已保存的主题": "Reload saved topics",
   "请先重新载入要编辑的配置，再保存更改。": "Reload the configuration you want to edit before saving changes.",
-  "配置文件已被外部修改。请重启后台服务后重新载入，当前草稿仍保留。": "The configuration file changed externally. Restart the background service and reload; your draft has been retained."
+  "配置文件已被外部修改。请重启后台服务后重新载入，当前草稿仍保留。": "The configuration file changed externally. Restart the background service and reload; your draft has been retained.",
+  "正在准备语音": "Preparing speech"
 }

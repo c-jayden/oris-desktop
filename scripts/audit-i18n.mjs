@@ -20,6 +20,41 @@ for (const [key, value] of Object.entries(catalog)) {
   if (!value.trim() || indexes(key) !== indexes(value))
     failures.push(`Catalog placeholder mismatch: ${key}`)
 }
+// Conditional branches can each be a translation key; the condition is not a key.
+function translationCall(node, source) {
+  let value = node
+  while (value.parent) {
+    const parent = value.parent
+    if (
+      ts.isParenthesizedExpression(parent) ||
+      (ts.isConditionalExpression(parent) &&
+        (parent.whenTrue === value || parent.whenFalse === value))
+    ) {
+      value = parent
+      continue
+    }
+    return ts.isCallExpression(parent) &&
+      ["t", "systemText"].includes(parent.expression.getText(source)) &&
+      parent.arguments[0] === value
+      ? parent
+      : null
+  }
+  return null
+}
+
+// These existing producers return keys that their callers pass to t().
+function deferredKey(node, file, source) {
+  const parent = node.parent
+  if (file === "src/lib/automation-runs.ts" && ts.isPropertyAssignment(parent))
+    return ["label", "description"].includes(parent.name.getText(source))
+  if (file === "src/lib/presentation.ts") {
+    for (let owner = parent; owner; owner = owner.parent)
+      if (ts.isVariableDeclaration(owner))
+        return owner.name.getText(source) === "known"
+  }
+  return false
+}
+
 function walk(directory) {
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
     const file = path.join(directory, entry.name)
@@ -56,10 +91,14 @@ function walk(directory) {
         han(node.text)
       ) {
         const parent = node.parent
-        const catalogKey =
-          ts.isCallExpression(parent) &&
-          ["t", "systemText"].includes(parent.expression.getText(source)) &&
-          parent.arguments[0] === node
+        const translated = translationCall(node, source)
+        const deferred = deferredKey(node, file, source)
+        const catalogKey = Boolean(translated) || deferred
+        if (
+          (deferred || (translated && translated !== parent)) &&
+          !(node.text in catalog)
+        )
+          failures.push(`${file}: missing catalog entry ${node.text}`)
         const explicitData = reviewedDataFiles.has(file) || node.text === "先生"
         const languageSelfName =
           file === "src/components/oris/app-language-settings.tsx" &&

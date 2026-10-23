@@ -23,11 +23,12 @@ their existing style; no unverified formatter rewrites their quoting or commands
 ```sh
 pnpm lint
 pnpm lint:rust
+pnpm audit:i18n
 pnpm build
 pnpm test --maxWorkers=1
 uv tool run --from ruff==0.17.2 ruff check scripts --select F
 python3 -m unittest discover -s scripts/hooks -p 'test_*.py'
-node --test scripts/run-signed.check.mjs
+pnpm test:tooling
 ```
 
 Preserve regression tests. Synthetic test data, copied applications, compiler

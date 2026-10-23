@@ -298,3 +298,9 @@ pub fn set_secret(name: &str, value: &str) -> Result<(), String> {
     super::legacy_credentials::mark_replaced(name);
     Ok(())
 }
+
+#[cfg(all(target_os = "windows", feature = "isolated-release"))]
+pub fn authorize_secret(name: &str) -> Result<(), String> {
+    validate_name(name)?;
+    Err("Windows legacy credential import requires a verified migration adapter".into())
+}

@@ -11,7 +11,7 @@ does not stop the Service. Source integrations retain their separate HTTP API.
 src/
   App.tsx                 Navigation, history lock and persistent player controls
   pages/                  Inbox, connections, automations and settings
-  components/oris/        Camera, shortcut, history-lock and other ORIS controls
+  components/oris/        Feature forms, message detail, mail review and native controls
   components/ui/          Shared shadcn controls
   lib/                    Commands, snapshot state, permissions and presentation
   index.css               Shared colors and layout
@@ -123,10 +123,9 @@ remain uncompiled and unaccepted on devices.
 
 Core keeps one owner and one runtime lock. Its feature implementations live in
 `app/core/`; camera and refresh state are grouped inside Runtime without adding
-workers, storage or synchronization. The Inbox, Connections and
-mail review screens also contain large component bodies. These are candidates
-for behavior-preserving extraction by feature, not evidence that the Service
-boundary failed. Action names currently appear in several adapter tables;
+workers, storage or synchronization. The page modules compose the existing feature forms and message/review views
+from `components/oris/`. Their local state stays inside each original component;
+there is no additional controller layer or shared form framework. Action names currently appear in several adapter tables;
 `scripts/audit-action-contracts.py` checks their coverage.
 
 Windows installation and native modules remain gated at runtime contract zero.

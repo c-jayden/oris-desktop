@@ -1,4 +1,4 @@
-import { t, systemText, appLocale, getLanguage } from "@/lib/i18n"
+import { appLocale, getLanguage, systemText, t } from "@/lib/i18n"
 // Turn backend values into labels and times for display. Do not change app state here.
 import type { Job } from "./api"
 
@@ -280,3 +280,12 @@ export function sampleGreeting(salutation: string = ""): string {
     [address ? `${getLanguage() === "en" ? ", " : "，"}${address}` : ""]
   )
 }
+
+export const historyStates = new Set([
+  "completed",
+  "failed",
+  "interrupted",
+  "skipped",
+  "expired",
+  "cancelled",
+])

@@ -56,20 +56,30 @@ describe("desktop boundary", () => {
   })
 })
 
-it("queries available voices without passing credentials or draft URLs from the UI",async()=>{
- tauri.isTauri.mockReturnValue(true);tauri.invoke.mockResolvedValue([])
- expect(await api.voices()).toEqual([])
- expect(tauri.invoke).toHaveBeenCalledWith("get_available_voices",undefined)
+it("queries available voices without passing credentials or draft URLs from the UI", async () => {
+  tauri.isTauri.mockReturnValue(true)
+  tauri.invoke.mockResolvedValue([])
+  expect(await api.voices()).toEqual([])
+  expect(tauri.invoke).toHaveBeenCalledWith("get_available_voices", undefined)
+  await api.voices(true)
+  expect(tauri.invoke).toHaveBeenLastCalledWith("get_available_voices", {
+    refresh: true,
+  })
 })
 
-it("saves SMS topics as a partial update without sending stale source configuration",async()=>{
- tauri.isTauri.mockReturnValue(true);tauri.invoke.mockResolvedValue({})
- await api.saveSmsTopics("sms",["活动推广"])
- expect(tauri.invoke).toHaveBeenCalledWith("save_sms_topics",{source_id:"sms",topics:["活动推广"]})
+it("saves SMS topics as a partial update without sending stale source configuration", async () => {
+  tauri.isTauri.mockReturnValue(true)
+  tauri.invoke.mockResolvedValue({})
+  await api.saveSmsTopics("sms", ["活动推广"])
+  expect(tauri.invoke).toHaveBeenCalledWith("save_sms_topics", {
+    source_id: "sms",
+    topics: ["活动推广"],
+  })
 })
 
-it("opens the fixed MiniMax console without accepting a URL or credential argument",async()=>{
- tauri.isTauri.mockReturnValue(true);tauri.invoke.mockResolvedValue(undefined)
- await api.openMinimaxConsole()
- expect(tauri.invoke).toHaveBeenCalledWith("open_minimax_console",undefined)
+it("opens the fixed MiniMax console without accepting a URL or credential argument", async () => {
+  tauri.isTauri.mockReturnValue(true)
+  tauri.invoke.mockResolvedValue(undefined)
+  await api.openMinimaxConsole()
+  expect(tauri.invoke).toHaveBeenCalledWith("open_minimax_console", undefined)
 })

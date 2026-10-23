@@ -1,0 +1,83 @@
+{
+  "native_workers_enabled": false,
+  "checks": {
+    "invalid_cli_option_values_do_not_resolve_defaults_or_stop_service": true,
+    "unauthenticated_rejected": true,
+    "preview_rejects_missing_visibility_and_capability": true,
+    "slow_event_wait_does_not_block_control": true,
+    "stale_settings_write_rejected": true,
+    "allocated_source_intent_is_queryable_after_lost_reply": true,
+    "duplicate_does_not_rotate_or_redeliver_token": true,
+    "lost_response_operation_retains_source_identity": true,
+    "source_and_rule_drafts_reject_stale_changes": true,
+    "stale_rotation_keeps_current_token": true,
+    "retry_deduplicates_before_revision_check": true,
+    "override_removal_requires_current_settings_revision": true,
+    "same_reference_mail_change_invalidates_old_draft": true,
+    "credential_cas_and_legacy_null_result": true,
+    "restart_reconciles_settings_and_credential_versions": true,
+    "request_key_conflict_rejected": true,
+    "bounded_message_query": true,
+    "cancel_after_saved_effect_reports_unknown": true,
+    "operation_list_and_cli_follow": true,
+    "action_dispatch_count": 83,
+    "history_grant_is_private_and_hide_revokes_it": true,
+    "explicit_stop_clean": true,
+    "query_does_not_restart_service": true
+  },
+  "status": {
+    "acceptance": "unverified",
+    "capabilities": {
+      "camera_assist": {
+        "state": "disabled"
+      },
+      "notification_collection": {
+        "state": "disabled"
+      },
+      "shortcuts": {
+        "state": "disabled"
+      },
+      "sms_collection": {
+        "state": "disabled"
+      },
+      "source_http": {
+        "state": "disabled"
+      },
+      "tray": {
+        "state": "disabled"
+      }
+    },
+    "host": {
+      "installed": false,
+      "native_shell_enabled": false,
+      "parent_pid": 46690,
+      "pid": 46693,
+      "session_ready": false,
+      "shortcuts_ready": false,
+      "tray_ready": false
+    },
+    "installation": {
+      "bound": false
+    },
+    "protocol": 1,
+    "readiness": {
+      "control": true,
+      "storage": true
+    },
+    "state": "ready",
+    "unavailable": [
+      "windows_host"
+    ],
+    "unverified": [
+      "real_user_installation",
+      "signed_host_permissions",
+      "physical_devices",
+      "session_sleep_wake"
+    ],
+    "workers_enabled": false
+  },
+  "invalid_cli_value_cases": 39,
+  "limits": [
+    "No native worker, real device, installed application or production migration was exercised."
+  ]
+}

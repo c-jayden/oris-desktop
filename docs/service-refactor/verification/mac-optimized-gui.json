@@ -1,0 +1,27 @@
+{
+  "date": "2026-10-23",
+  "build_id": "mac-QnigFH",
+  "checks": {
+    "shipping_package_restored_before_gui_probe": true,
+    "messages_and_detail_observed": true,
+    "gui_mute_confirmed_in_service": true,
+    "backend_stopped_for_reconnect": true,
+    "gui_reconnect_did_not_start_service": true,
+    "gui_reconnected_and_restored_messages": true,
+    "gui_quit_observed_by_process_absence": true,
+    "backend_survived_gui_quit": true,
+    "primary_reopen_preserved_backend_pid": true,
+    "primary_reopened_messages_and_mute_observed": true,
+    "final_gui_stopped": true,
+    "final_service_stopped": true,
+    "owned_launchd_unloaded": true,
+    "temporary_app_registrations_removed": true,
+    "synthetic_fixtures_removed": true
+  },
+  "method": "Native accessibility observations with independent authenticated CLI and exact-process checks. No accessibility read after Quit because that API can relaunch the app.",
+  "limits": [
+    "Private installed HOME/data/app only; source/device workers disabled.",
+    "Exact shipping package restored before the GUI probe. Synthetic messages and fake fixture credentials only.",
+    "No real-user/Finder/old-GUI or physical permission/device/session acceptance."
+  ]
+}

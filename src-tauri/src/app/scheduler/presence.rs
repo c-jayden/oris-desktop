@@ -1,0 +1,242 @@
+//! Presence worker and its local policy.
+use super::*;
+
+// Camera observations are only needed after the common input-idle threshold.
+pub(super) fn camera_probe_due(
+    settings: &Settings,
+    rt: &crate::app::core::Runtime,
+    now: Instant,
+) -> bool {
+    rt.camera.auto_allowed
+        && settings.presence_enabled
+        && settings.camera_assist_enabled
+        && rt.presence.enrolled
+        && !rt.presence.locked
+        && !rt.camera.checking
+        && !rt.camera.preview_active
+        && rt.presence.identity_storage_error.is_none()
+        && matches!(
+            rt.presence.camera_permission.as_str(),
+            "authorized" | "granted"
+        )
+        && rt.presence.idle_seconds >= settings.idle_seconds as f64
+        && rt.identity_checked_at.is_none_or(|at| {
+            now.saturating_duration_since(at) >= Duration::from_secs(settings.idle_seconds)
+        })
+}
+
+pub(super) fn camera_work_eligible(
+    settings: &Settings,
+    rt: &crate::app::core::Runtime,
+    job: &Job,
+    now: i64,
+    summary_ready: bool,
+    speech_ready: bool,
+) -> bool {
+    if settings.muted
+        || rt.muted
+        || rt.user_paused
+        || job.deleted
+        || job.archived
+        || job.handled
+        || job.terminal()
+        || job.expires_at.is_some_and(|at| at <= now)
+    {
+        return false;
+    }
+    if job.replay_of.is_some() && rt.manual_grant.as_deref() != Some(&job.id) {
+        return false;
+    }
+    if job.requires_output_language()
+        && (job.output_language != settings.output_language
+            || matches!(job.summary_mode.as_deref(), Some("original" | "fallback")))
+        && job.status != "pending_summary"
+    {
+        return false;
+    }
+    match job.status.as_str() {
+        "pending_summary" => {
+            summary_ready
+                && (job.summary_retry.attempt_id.is_some()
+                    || (job.ready_at <= now
+                        && (job.error.is_none()
+                            || (job.wait_reason.as_deref() == Some("summary_retry_scheduled")
+                                && job.summary_retry.attempts < 3))))
+        }
+        "queued" => speech_ready && job.ready_at <= now && !job.text.trim().is_empty(),
+        "synthesizing" | "playing" | "paused" => {
+            speech_ready && rt.playback.job_id.as_deref() == Some(&job.id)
+        }
+        _ => false,
+    }
+}
+#[cfg(test)]
+pub(super) fn main_window_focused(
+    visible: bool,
+    minimized: bool,
+    focused: bool,
+    active_app: bool,
+) -> bool {
+    visible && !minimized && focused && active_app
+}
+pub(super) fn camera_context_useful(
+    settings: &Settings,
+    rt: &crate::app::core::Runtime,
+    has_work: bool,
+) -> bool {
+    rt.window_focused || (!settings.muted && !rt.muted && !rt.user_paused && has_work)
+}
+pub(super) async fn presence_loop(core: Arc<Core>) {
+    let mut previous_idle = f64::INFINITY;
+    let mut previous_tick = Instant::now();
+    loop {
+        let settings = core.settings.read().await.clone();
+        let permissions = native::permissions();
+        let snapshot = native::snapshot();
+        let locked = snapshot["locked"].as_bool().unwrap_or(true);
+        let idle = snapshot["idle_seconds"]
+            .as_f64()
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .unwrap_or(f64::INFINITY);
+        let now = Instant::now();
+        let profile = native::identity_profile_status();
+        let candidates = core.db.camera_candidates().await.unwrap_or_default();
+        let focused = core.host.main_window_focused();
+        let summary_ready = services::review_missing(
+            &settings.summary,
+            crate::storage::secrets::get_secret("summary")
+                .ok()
+                .flatten()
+                .is_some(),
+        )
+        .is_empty();
+        let speech_ready = !settings.speech.model.trim().is_empty()
+            && !settings.speech.voice_id.trim().is_empty()
+            && crate::storage::secrets::get_secret("minimax")
+                .ok()
+                .flatten()
+                .is_some();
+        let mut rt = core.runtime.lock().await;
+        let previous_state = rt.presence.state.clone();
+        let was_locked = rt.presence.locked;
+        let input_changed =
+            !locked && idle + 0.1 < previous_idle + now.duration_since(previous_tick).as_secs_f64();
+        if input_changed {
+            rt.input_generation = rt.input_generation.wrapping_add(1);
+            rt.camera.observation = None;
+            rt.identity_checked_at = None;
+        }
+        rt.presence.locked = locked;
+        rt.presence.idle_seconds = if idle.is_finite() { idle } else { 99999.0 };
+        rt.presence.camera_permission = permissions.camera;
+        rt.presence.accessibility = permissions.accessibility;
+        rt.presence.input_monitoring = permissions.input_monitoring;
+        rt.camera.preview_active = rt.camera.manual_preview_pending
+            || snapshot["camera_preview_active"].as_bool().unwrap_or(false);
+        rt.presence.camera_busy = snapshot["camera_busy"].as_bool().unwrap_or(false);
+        rt.presence.microphone_busy = snapshot["microphone_busy"].as_bool().unwrap_or(false);
+        rt.presence.microphone_status = snapshot["microphone_status"]
+            .as_str()
+            .unwrap_or("unsupported")
+            .into();
+        match profile {
+            Ok(samples) => {
+                rt.presence.enrolled = samples > 0;
+                rt.presence.identity_samples = samples;
+                rt.presence.identity_storage_error = None;
+            }
+            Err(error) => {
+                rt.presence.identity_storage_error = Some(error);
+            }
+        }
+        rt.window_focused = focused;
+        let has_work = candidates.iter().any(|job| {
+            camera_work_eligible(&settings, &rt, job, now_ms(), summary_ready, speech_ready)
+        });
+        rt.camera.has_work = has_work;
+        let allowed = camera_context_useful(&settings, &rt, has_work)
+            && settings.presence_enabled
+            && settings.camera_assist_enabled
+            && rt.presence.enrolled
+            && !locked
+            && !rt.camera.preview_active
+            && idle.is_finite()
+            && idle >= settings.idle_seconds as f64
+            && matches!(
+                rt.presence.camera_permission.as_str(),
+                "authorized" | "granted"
+            )
+            && rt.presence.identity_storage_error.is_none();
+        if allowed && !rt.camera.auto_allowed {
+            rt.identity_checked_at = None;
+        }
+        rt.camera.auto_allowed = allowed;
+        if !allowed && rt.cancel_automatic_camera() {
+            let _ = crate::platform::camera::stop_preview(None);
+        }
+        let should_probe = camera_probe_due(&settings, &rt, now);
+        if locked {
+            if !was_locked || previous_state != "locked" {
+                invalidate(&mut rt, "locked", "电脑已锁屏或休眠");
+                rt.history.lock();
+                rt.camera.observation = None;
+            }
+            rt.presence_basis = "system_lock".into();
+        } else if idle < settings.idle_seconds as f64 {
+            rt.presence.state = "present".into();
+            rt.presence_basis = "input".into();
+            rt.presence.reason = "最近有键鼠活动".into();
+        } else if settings.camera_assist_enabled
+            && rt.camera.observation.is_some_and(|(at, owner)| {
+                owner
+                    && now.saturating_duration_since(at)
+                        < Duration::from_secs(settings.idle_seconds)
+            })
+        {
+            rt.presence.state = "present".into();
+            rt.presence_basis = "camera".into();
+            rt.presence.reason = "摄像头确认你仍在电脑前".into();
+        } else if (should_probe || rt.camera.checking) && previous_state == "present" {
+            // Keep the preceding observation until the bounded camera check finishes.
+            rt.presence.reason = "键鼠已空闲，正在检查是否仍在场".into();
+        } else {
+            if previous_state != "away" {
+                invalidate(&mut rt, "away", "键鼠已空闲，等待你回来");
+                rt.history.lock();
+            }
+            rt.presence_basis = "idle".into();
+        }
+        let returned = previous_state != "present" && rt.presence.state == "present";
+        if returned {
+            rt.returned(now_ms());
+        }
+        let blocked = rt.presence.state != "present" && previous_state == "present";
+        if !crate::app::live_sms::code_allowed(&settings, &rt) {
+            native::set_sms_codes_allowed(false);
+        }
+        drop(rt);
+        previous_idle = idle;
+        previous_tick = now;
+        if blocked || (locked && !was_locked) {
+            core.player.stop_now();
+            let _ = core.requeue_active("等待你回来后继续播报").await;
+            let _ = core.db.begin_backlog().await;
+        }
+        if returned {
+            core.fire("presence.returned", None, json!({"at":now_ms()}))
+                .await;
+        }
+        if should_probe {
+            let c = core.clone();
+            c.clone().spawn_background(async move {
+                let _ = c.verify_automatic().await;
+            });
+        }
+        core.runtime_changed();
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {},
+            _ = core.refresh_changed.notified() => {},
+            _ = core.presence_changed.notified() => {},
+        }
+    }
+}

@@ -1,13 +1,7 @@
 import { systemText, t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
 // Explain optional system permissions without blocking the workspace.
-import {
-  Camera,
-  Check,
-  FolderLock,
-  Keyboard,
-  Monitor,
-} from "lucide-react"
+import { Camera, Check, FolderLock, Keyboard, Monitor } from "lucide-react"
 import { usePermissions } from "@/lib/permissions"
 import type { PresenceAction } from "@/lib/api"
 import { Badge } from "@/components/ui/badge"
@@ -72,74 +66,106 @@ export function PermissionList({ platform }: { platform?: string } = {}) {
     unknown: t("待核验"),
     unavailable: t("当前无法核验"),
   }
-  const visible = items.filter(item => !platform || platform === "macos" || item.key === "camera")
-  const authorized = visible.filter(item => !preview && item.status === "authorized")
-  const actionable = visible.filter(item => preview || item.status !== "authorized")
+  const visible = items.filter(
+    (item) => !platform || platform === "macos" || item.key === "camera"
+  )
+  const authorized = visible.filter(
+    (item) => !preview && item.status === "authorized"
+  )
+  const actionable = visible.filter(
+    (item) => preview || item.status !== "authorized"
+  )
   return (
     <>
-      {checking && checked && <p className="form-hint" role="status">{t("正在重新检查权限…")}</p>}
-    <div className="permission-list" aria-busy={checking}>
-      {actionable.map((item) => {
-        const canTryCamera = !preview && platform === "windows" &&
-          item.key === "camera" &&
-          !["denied", "restricted", "unavailable"].includes(item.status)
-        const reason =
-          canTryCamera
+      {checking && checked && (
+        <p className="form-hint" role="status">
+          {t("正在重新检查权限…")}
+        </p>
+      )}
+      <div className="permission-list" aria-busy={checking}>
+        {actionable.map((item) => {
+          const canTryCamera =
+            !preview &&
+            platform === "windows" &&
+            item.key === "camera" &&
+            !["denied", "restricted", "unavailable"].includes(item.status)
+          const reason = canTryCamera
             ? t("可在“播报与在场”中测试，系统届时会检查权限。")
             : item.reason
-        const action =
-          item.key === "camera" &&
-          ["denied", "restricted"].includes(item.status)
-            ? item.settings
-            : item.request
-        return (
-          <div className="permission-row permission-setup-row" key={item.key}>
-            <div className="permission-copy">
-              <div className="permission-title-row">
-                <item.icon aria-hidden="true" />
-                <strong>{item.title}</strong>
-                {(
-                  <Badge variant="outline">
-                    {preview
-                      ? t("预览 · 未核验")
-                      : checking && !checked
-                        ? t("正在检查")
-                        : labels[item.status] || t("待核验")}
-                  </Badge>
+          const action =
+            item.key === "camera" &&
+            ["denied", "restricted"].includes(item.status)
+              ? item.settings
+              : item.request
+          return (
+            <div className="permission-row permission-setup-row" key={item.key}>
+              <div className="permission-copy">
+                <div className="permission-title-row">
+                  <item.icon aria-hidden="true" />
+                  <strong>{item.title}</strong>
+                  {
+                    <Badge variant="outline">
+                      {preview
+                        ? t("预览 · 未核验")
+                        : checking && !checked
+                          ? t("正在检查")
+                          : labels[item.status] || t("待核验")}
+                    </Badge>
+                  }
+                </div>
+                <p>{systemText(reason)}</p>
+                {item.key === "full_disk_access" &&
+                  report?.full_disk_detail && (
+                    <p className="permission-detail">
+                      {systemText(report.full_disk_detail)}
+                    </p>
+                  )}
+              </div>
+              <div className="permission-actions">
+                {canTryCamera ? (
+                  <Badge variant="outline">{t("可直接测试")}</Badge>
+                ) : (
+                  <BusyButton
+                    variant="outline"
+                    size="sm"
+                    aria-label={
+                      action.startsWith("open_")
+                        ? t("打开{0}设置", [item.title])
+                        : t("授权{0}", [item.title])
+                    }
+                    disabled={
+                      preview ||
+                      item.status === "unavailable" ||
+                      Boolean(pendingAction)
+                    }
+                    busy={pendingAction === action}
+                    onClick={() => {
+                      void request(action)
+                    }}
+                  >
+                    {action.startsWith("open_") ? t("打开设置") : t("授权")}
+                  </BusyButton>
                 )}
               </div>
-              <p>{systemText(reason)}</p>
-              {item.key === "full_disk_access" && report?.full_disk_detail && (
-                <p className="permission-detail">{systemText(report.full_disk_detail)}</p>
-              )}
             </div>
-            <div className="permission-actions">
-              {canTryCamera ? (
-                <Badge variant="outline">{t("可直接测试")}</Badge>
-              ) : (
-                <BusyButton
-                  variant="outline"
-                  size="sm"
-                  aria-label={action.startsWith("open_") ? t("打开{0}设置", [item.title]) : t("授权{0}", [item.title])}
-                  disabled={preview || item.status === "unavailable" || Boolean(pendingAction)}
-                  busy={pendingAction === action}
-                  onClick={() => {
-                    void request(action)
-                  }}
-                >
-                  {action.startsWith("open_") ? t("打开设置") : t("授权")}
-                </BusyButton>
-              )}
-            </div>
+          )
+        })}
+        {authorized.length > 0 && (
+          <div className="permission-summary">
+            <span className="permission-summary-label">
+              <Check aria-hidden="true" />
+              {t("已授权")}
+            </span>
+            <ul aria-label={t("已授权权限")}>
+              {authorized.map((item) => (
+                <li key={item.key} aria-label={t("{0}已授权", [item.title])}>
+                  {item.title}
+                </li>
+              ))}
+            </ul>
           </div>
-        )
-      })}
-      {authorized.length > 0 && <div className="permission-summary">
-        <span className="permission-summary-label"><Check aria-hidden="true" />{t("已授权")}</span>
-        <ul aria-label={t("已授权权限")}>{authorized.map(item => <li key={item.key} aria-label={t("{0}已授权", [item.title])}>{item.title}</li>)}</ul>
-      </div>}
-    </div>
+        )}
+      </div>
     </>
   )
 }
-

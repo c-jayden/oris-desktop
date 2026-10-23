@@ -12,10 +12,17 @@ pub(crate) mod ffi {
     use std::ffi::{c_char, c_void};
     extern "C" {
         pub fn oris_native_initialize();
+        pub fn oris_session_run();
+        pub fn oris_session_stop();
+        pub fn oris_user_session_blocked() -> i32;
+        pub fn oris_session_set_actions(callback: Option<extern "C" fn(i32)>);
+        pub fn oris_session_dispatch(callback: extern "C" fn(*mut c_void), context: *mut c_void);
         pub fn oris_set_activity_callback(callback: Option<extern "C" fn()>);
         pub fn oris_set_block_callback(callback: Option<extern "C" fn()>);
+        #[cfg(feature = "desktop")]
         pub fn oris_choose_script() -> *mut c_char;
         pub fn oris_installed_applications() -> *mut c_char;
+        pub fn oris_package_signer(path: *const c_char) -> *mut c_char;
         pub fn oris_native_snapshot() -> *mut c_char;
         pub fn oris_permissions_snapshot() -> *mut c_char;
         pub fn oris_native_free(pointer: *mut c_void);
@@ -42,9 +49,13 @@ pub(crate) mod ffi {
             size: *mut i32,
             allow_ui: i32,
         ) -> i32;
+        #[cfg(not(feature = "isolated-release"))]
         pub fn oris_secret_write(name: *const c_char, bytes: *const c_void, size: i32) -> i32;
+        #[cfg(not(feature = "isolated-release"))]
         pub fn oris_secret_delete(name: *const c_char) -> i32;
+        #[cfg(not(feature = "isolated-release"))]
         pub fn oris_identity_write(bytes: *const c_void, size: i32) -> i32;
+        #[cfg(not(feature = "isolated-release"))]
         pub fn oris_identity_forget() -> i32;
         pub fn oris_face_embedding(
             bytes: *const u8,
@@ -81,21 +92,13 @@ pub struct PermissionReport {
     pub full_disk_detail: String,
 }
 
-impl PermissionReport {
-    pub fn is_ready(&self) -> bool {
-        // Sources and camera checks validate their own capability. Core API,
-        // mail, storage and speech do not require camera or notification access.
-        cfg!(any(target_os = "macos", target_os = "windows"))
-    }
-}
-
 /// Query the current process, without requesting permissions or collecting data.
 pub fn permissions() -> PermissionReport {
     #[cfg(target_os = "macos")]
     {
         let permission = unsafe { ffi::take_json(ffi::oris_permissions_snapshot()) };
         let (full_disk_access, full_disk_detail) = full_disk_access_probe();
-        return match permission {
+        match permission {
             Ok(value) => PermissionReport {
                 camera: value
                     .get("camera")
@@ -120,16 +123,20 @@ pub fn permissions() -> PermissionReport {
                 full_disk_access,
                 full_disk_detail: format!("{full_disk_detail} 原生权限检查失败：{error}"),
             },
-        };
+        }
     }
     #[cfg(target_os = "windows")]
-    { return PermissionReport {
-        camera: super::windows_camera::permission_status().into(),
-        accessibility: true,
-        input_monitoring: true,
-        full_disk_access: "not_required".into(),
-        full_disk_detail: "Windows notification access is requested separately when that source is enabled.".into(),
-    }; }
+    {
+        return PermissionReport {
+            camera: super::windows_camera::permission_status().into(),
+            accessibility: true,
+            input_monitoring: true,
+            full_disk_access: "not_required".into(),
+            full_disk_detail:
+                "Windows notification access is requested separately when that source is enabled."
+                    .into(),
+        };
+    }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     PermissionReport {
         camera: "unavailable".into(),
@@ -233,13 +240,15 @@ pub fn set_block_callback(callback: extern "C" fn()) {
 
 pub fn snapshot() -> Value {
     #[cfg(target_os = "windows")]
-    { return super::windows::snapshot(); }
+    {
+        return super::windows::snapshot();
+    }
     #[cfg(target_os = "macos")]
     unsafe {
         match ffi::take_json(ffi::oris_native_snapshot()) {
-            Ok(value) => return value,
+            Ok(value) => value,
             Err(error) => {
-                return json!({"locked": true, "idle_seconds": 0.0,
+                json!({"locked": true, "idle_seconds": 0.0,
                 "input_source_pid": -1, "input_is_synthetic": true, "accessibility": false,
                 "input_monitoring": false, "input_tap_active": false,
                 "camera_permission": "unavailable", "camera_busy": false,
@@ -257,7 +266,9 @@ pub fn snapshot() -> Value {
 
 pub fn request_camera_permission() {
     #[cfg(target_os = "windows")]
-    { let _ = open_settings("camera"); }
+    {
+        let _ = open_settings("camera");
+    }
     #[cfg(target_os = "macos")]
     unsafe {
         ffi::oris_request_camera_permission()
@@ -289,7 +300,9 @@ pub fn set_notifications_enabled(enabled: bool) {
 
 pub fn installed_applications() -> Result<Value, String> {
     #[cfg(target_os = "windows")]
-    { return super::windows::installed_applications(); }
+    {
+        return super::windows::installed_applications();
+    }
     #[cfg(target_os = "macos")]
     unsafe {
         ffi::take_json(ffi::oris_installed_applications())
@@ -300,9 +313,12 @@ pub fn installed_applications() -> Result<Value, String> {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub fn choose_script() -> Result<Value, String> {
     #[cfg(target_os = "windows")]
-    { return super::windows::choose_script(); }
+    {
+        return super::windows::choose_script();
+    }
     #[cfg(target_os = "macos")]
     unsafe {
         ffi::take_json(ffi::oris_choose_script())
@@ -332,57 +348,112 @@ pub fn open_settings(pane: &str) -> Result<(), String> {
         use ::windows::Win32::UI::Shell::ShellExecuteW;
         use ::windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
         let uri = match pane {
-            "camera" => { super::windows_camera::retry_permission(); "ms-settings:privacy-webcam" },
-            "notifications" | "notification" | "full_disk_access" => "ms-settings:privacy-notifications",
+            "camera" => {
+                super::windows_camera::retry_permission();
+                "ms-settings:privacy-webcam"
+            }
+            "notifications" | "notification" | "full_disk_access" => {
+                "ms-settings:privacy-notifications"
+            }
             "microphone" => "ms-settings:privacy-microphone",
             "accessibility" | "input_monitoring" => "ms-settings:easeofaccess",
             _ => return Err("Unknown Windows settings pane".into()),
         };
         let value: Vec<u16> = uri.encode_utf16().chain(Some(0)).collect();
         let operation: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
-        let handle = unsafe { ShellExecuteW(None, PCWSTR(operation.as_ptr()), PCWSTR(value.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
-        if handle.0 as isize <= 32 { return Err("Could not open Windows Settings".into()); }
+        let handle = unsafe {
+            ShellExecuteW(
+                None,
+                PCWSTR(operation.as_ptr()),
+                PCWSTR(value.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if handle.0 as isize <= 32 {
+            return Err("Could not open Windows Settings".into());
+        }
         return Ok(());
     }
     #[cfg(target_os = "macos")]
     {
         let suffix = match pane {
-            "camera" => "Privacy_Camera", "microphone" => "Privacy_Microphone",
-            "accessibility" => "Privacy_Accessibility", "input_monitoring" => "Privacy_ListenEvent",
+            "camera" => "Privacy_Camera",
+            "microphone" => "Privacy_Microphone",
+            "accessibility" => "Privacy_Accessibility",
+            "input_monitoring" => "Privacy_ListenEvent",
             "full_disk_access" | "notifications" | "notification" => "Privacy_AllFiles",
             _ => return Err("Unknown macOS settings pane".into()),
         };
-        return std::process::Command::new("/usr/bin/open")
-            .arg(format!("x-apple.systempreferences:com.apple.preference.security?{suffix}"))
-            .spawn().map(|_| ()).map_err(|e| e.to_string());
+        std::process::Command::new("/usr/bin/open")
+            .arg(format!(
+                "x-apple.systempreferences:com.apple.preference.security?{suffix}"
+            ))
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    { let _ = pane; Err("System settings are unsupported on this platform".into()) }
+    {
+        let _ = pane;
+        Err("System settings are unsupported on this platform".into())
+    }
 }
 
 // Fixed external destination; never accept a credential or arbitrary URL from the webview.
+#[cfg(any(feature = "desktop", test))]
 pub const MINIMAX_CONSOLE_URL: &str = "https://platform.minimax.cn/console/plan";
+#[cfg(feature = "desktop")]
 pub fn open_minimax_console() -> Result<(), String> {
+    open_external_link(MINIMAX_CONSOLE_URL)
+}
+#[cfg(feature = "desktop")]
+pub fn open_external_link(value: &str) -> Result<(), String> {
+    let url = reqwest::Url::parse(value).map_err(|_| "链接地址无效")?;
+    if !matches!(url.scheme(), "https" | "http" | "mailto")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || value.chars().any(char::is_control)
+    {
+        return Err("仅支持网页与邮件链接".into());
+    }
+    let destination = url.as_str();
     #[cfg(target_os = "macos")]
-    { return std::process::Command::new("/usr/bin/open").arg(MINIMAX_CONSOLE_URL).spawn().map(|_|()).map_err(|_|"无法打开默认浏览器".into()); }
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg(destination)
+            .spawn()
+            .map(|_| ())
+            .map_err(|_| "无法打开默认浏览器".into())
+    }
     #[cfg(target_os = "windows")]
     {
-        use ::windows::{core::PCWSTR,Win32::{UI::Shell::ShellExecuteW,UI::WindowsAndMessaging::SW_SHOWNORMAL}};
-        let operation:Vec<u16>="open".encode_utf16().chain(Some(0)).collect();
-        let url:Vec<u16>=MINIMAX_CONSOLE_URL.encode_utf16().chain(Some(0)).collect();
-        let handle=unsafe{ShellExecuteW(None,PCWSTR(operation.as_ptr()),PCWSTR(url.as_ptr()),PCWSTR::null(),PCWSTR::null(),SW_SHOWNORMAL)};
-        return if handle.0 as isize > 32 {Ok(())} else {Err("无法打开默认浏览器".into())};
+        use ::windows::{
+            core::PCWSTR,
+            Win32::{UI::Shell::ShellExecuteW, UI::WindowsAndMessaging::SW_SHOWNORMAL},
+        };
+        let operation: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
+        let url: Vec<u16> = destination.encode_utf16().chain(Some(0)).collect();
+        let handle = unsafe {
+            ShellExecuteW(
+                None,
+                PCWSTR(operation.as_ptr()),
+                PCWSTR(url.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        return if handle.0 as isize > 32 {
+            Ok(())
+        } else {
+            Err("无法打开默认浏览器".into())
+        };
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {Err("当前平台不支持打开默认浏览器".into())}
-}
-#[cfg(test)]
-mod console_link_tests {
-    #[test]
-    fn only_the_requested_https_destination_is_exposed() {
-        let url=reqwest::Url::parse(super::MINIMAX_CONSOLE_URL).unwrap();
-        assert_eq!(url.as_str(),"https://platform.minimax.cn/console/plan");
-        assert!(url.query().is_none()&&url.fragment().is_none()&&url.username().is_empty()&&url.password().is_none());
+    {
+        Err("当前平台不支持打开默认浏览器".into())
     }
 }
 
@@ -398,10 +469,10 @@ pub fn capabilities() -> Value {
     #[cfg(target_os = "macos")]
     {
         let notifications = super::notifications::access_status();
-        return json!({"platform":"macos", "camera_assist":true,
+        json!({"platform":"macos", "camera_assist":true,
             "notifications":notifications["available"].as_bool().unwrap_or(false),
             "notification_status":notifications["status"].as_str().unwrap_or("unknown"),
-            "input_activity":true,"history_face_unlock":true});
+            "input_activity":true,"history_face_unlock":true})
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     json!({"platform":std::env::consts::OS,"camera_assist":false,"notifications":false,
@@ -412,33 +483,89 @@ pub fn capabilities() -> Value {
 /// refresh capabilities afterward to observe approval, dismissal or denial.
 pub fn request_notification_permission() -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    { return super::windows_notifications::request_permission(); }
+    {
+        return super::windows_notifications::request_permission();
+    }
     #[cfg(target_os = "macos")]
-    { return open_settings("notifications"); }
+    {
+        open_settings("notifications")
+    }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     Err("Notification listening is unsupported on this platform".into())
 }
 
-#[cfg(target_os="macos")]
-pub fn show_code_alert(id:&str,source:&str,subject:&str,code:&str,expires_at:i64)->Result<(),String>{
-    unsafe extern "C" { fn oris_code_alert_present(payload:*const std::ffi::c_char)->i32; }
+#[cfg(target_os = "macos")]
+pub fn show_code_alert(
+    id: &str,
+    source: &str,
+    subject: &str,
+    code: &str,
+    expires_at: i64,
+) -> Result<(), String> {
+    unsafe extern "C" {
+        fn oris_code_alert_present(payload: *const std::ffi::c_char) -> i32;
+    }
     let payload=serde_json::json!({"id":id,"source":source,"subject":subject,"code":code,"expires_at":expires_at}).to_string();
-    let payload=std::ffi::CString::new(payload).map_err(|_|"验证码提醒格式无效")?;
-    if unsafe{oris_code_alert_present(payload.as_ptr())}==1{Ok(())}else{Err("验证码提醒未展示".into())}
+    let payload = std::ffi::CString::new(payload).map_err(|_| "验证码提醒格式无效")?;
+    if unsafe { oris_code_alert_present(payload.as_ptr()) } == 1 {
+        Ok(())
+    } else {
+        Err("验证码提醒未展示".into())
+    }
 }
 
 // The native gate also protects already queued SMS alerts and manual retry.
-pub fn set_sms_codes_allowed(allowed:bool){
-    #[cfg(target_os="macos")] unsafe { unsafe extern "C" {fn oris_code_alert_set_sms_allowed(allowed:i32);} oris_code_alert_set_sms_allowed(i32::from(allowed)); }
-    #[cfg(not(target_os="macos"))] let _=allowed;
+pub fn set_sms_codes_allowed(allowed: bool) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        unsafe extern "C" {
+            fn oris_code_alert_set_sms_allowed(allowed: i32);
+        }
+        oris_code_alert_set_sms_allowed(i32::from(allowed));
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = allowed;
 }
 
 // Update app-owned native labels on the main queue; system permission dialogs stay OS-owned.
-pub fn set_ui_language(language:&str) {
+pub fn set_ui_language(language: &str) {
     crate::domain::ui_language::set(language);
-    #[cfg(target_os="macos")]
-    if let Ok(payload)=std::ffi::CString::new(crate::domain::ui_language::native_catalog(language).to_string()) {
-        unsafe { unsafe extern "C" {fn oris_ui_set_language(payload:*const std::ffi::c_char);} oris_ui_set_language(payload.as_ptr()); }
+    #[cfg(target_os = "macos")]
+    if let Ok(payload) =
+        std::ffi::CString::new(crate::domain::ui_language::native_catalog(language).to_string())
+    {
+        unsafe {
+            unsafe extern "C" {
+                fn oris_ui_set_language(payload: *const std::ffi::c_char);
+            }
+            oris_ui_set_language(payload.as_ptr());
+        }
     }
-    #[cfg(not(target_os="macos"))] let _=language;
+    #[cfg(not(target_os = "macos"))]
+    let _ = language;
+}
+
+pub fn session_blocked() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe { ffi::oris_user_session_blocked() != 0 }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        snapshot()["locked"].as_bool().unwrap_or(true)
+    }
+}
+#[cfg(test)]
+mod console_link_tests {
+    #[test]
+    fn only_the_requested_https_destination_is_exposed() {
+        let url = reqwest::Url::parse(super::MINIMAX_CONSOLE_URL).unwrap();
+        assert_eq!(url.as_str(), "https://platform.minimax.cn/console/plan");
+        assert!(
+            url.query().is_none()
+                && url.fragment().is_none()
+                && url.username().is_empty()
+                && url.password().is_none()
+        );
+    }
 }

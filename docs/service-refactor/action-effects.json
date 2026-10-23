@@ -1,0 +1,577 @@
+{
+  "schema": 1,
+  "scope": "Manual source audit plus coverage guard; not physical native/provider acceptance.",
+  "actions": {
+    "get_snapshot": {
+      "entry": "service",
+      "effect": "read",
+      "boundary": "No delivery/handling mutation; history/scope and late-result checks still apply.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "get_permissions": {
+      "entry": "service",
+      "effect": "read",
+      "boundary": "No delivery/handling mutation; history/scope and late-result checks still apply.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "get_output_devices": {
+      "entry": "service",
+      "effect": "read",
+      "boundary": "No delivery/handling mutation; history/scope and late-result checks still apply.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "get_camera_devices": {
+      "entry": "service",
+      "effect": "read",
+      "boundary": "No delivery/handling mutation; history/scope and late-result checks still apply.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "get_notification_apps": {
+      "entry": "service",
+      "effect": "read",
+      "boundary": "No delivery/handling mutation; history/scope and late-result checks still apply.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "get_automation_runs": {
+      "entry": "service",
+      "effect": "read",
+      "boundary": "No delivery/handling mutation; history/scope and late-result checks still apply.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "get_mail_reviews": {
+      "entry": "service",
+      "effect": "read",
+      "boundary": "No delivery/handling mutation; history/scope and late-result checks still apply.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "get_mail_review_items": {
+      "entry": "service",
+      "effect": "read",
+      "boundary": "No delivery/handling mutation; history/scope and late-result checks still apply.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "get_summary_evidence": {
+      "entry": "service",
+      "effect": "read",
+      "boundary": "No delivery/handling mutation; history/scope and late-result checks still apply.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "get_available_voices": {
+      "entry": "service",
+      "effect": "read_through_cache",
+      "boundary": "May fetch provider/mail data or write cache; does not itself admit a new delivery or model analysis.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "get_mail_review_body": {
+      "entry": "service",
+      "effect": "read_through_cache",
+      "boundary": "May fetch provider/mail data or write cache; does not itself admit a new delivery or model analysis.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "get_mail_original": {
+      "entry": "service",
+      "effect": "read_through_cache",
+      "boundary": "May fetch provider/mail data or write cache; does not itself admit a new delivery or model analysis.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "unlock_history": {
+      "entry": "service",
+      "effect": "connection_or_preview_lease",
+      "boundary": "Connection/visible-preview authority is revoked by disconnect/hide/lock/expiry; no replayable grant.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "lock_history": {
+      "entry": "service",
+      "effect": "connection_or_preview_lease",
+      "boundary": "Connection/visible-preview authority is revoked by disconnect/hide/lock/expiry; no replayable grant.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "unlock_history_face": {
+      "entry": "service",
+      "effect": "connection_or_preview_lease",
+      "boundary": "Connection/visible-preview authority is revoked by disconnect/hide/lock/expiry; no replayable grant.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "start_camera_preview": {
+      "entry": "service",
+      "effect": "connection_or_preview_lease",
+      "boundary": "Connection/visible-preview authority is revoked by disconnect/hide/lock/expiry; no replayable grant.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "get_camera_frame": {
+      "entry": "service",
+      "effect": "connection_or_preview_lease",
+      "boundary": "Connection/visible-preview authority is revoked by disconnect/hide/lock/expiry; no replayable grant.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "stop_camera_preview": {
+      "entry": "service",
+      "effect": "connection_or_preview_lease",
+      "boundary": "Connection/visible-preview authority is revoked by disconnect/hide/lock/expiry; no replayable grant.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "set_muted": {
+      "entry": "service",
+      "effect": "versioned_settings",
+      "boundary": "Settings singleton target, version/fingerprint and file rollback; immediate mute is also a safety barrier.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "update_settings": {
+      "entry": "service",
+      "effect": "versioned_settings",
+      "boundary": "Settings singleton target, version/fingerprint and file rollback; immediate mute is also a safety barrier.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "clear_environment_override": {
+      "entry": "service",
+      "effect": "versioned_settings",
+      "boundary": "Settings singleton target, version/fingerprint and file rollback; immediate mute is also a safety barrier.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "adopt_legacy_theme": {
+      "entry": "service",
+      "effect": "versioned_settings",
+      "boundary": "Settings singleton target, version/fingerprint and file rollback; immediate mute is also a safety barrier.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "configure_history_password": {
+      "entry": "service",
+      "effect": "credential_or_security",
+      "boundary": "Stable credential/history/identity or legacy-migration target; no plaintext in the operation ledger.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "save_secret": {
+      "entry": "service",
+      "effect": "credential_or_security",
+      "boundary": "Stable credential/history/identity or legacy-migration target; no plaintext in the operation ledger.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "remove_secret": {
+      "entry": "service",
+      "effect": "credential_or_security",
+      "boundary": "Stable credential/history/identity or legacy-migration target; no plaintext in the operation ledger.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "secrets.set": {
+      "entry": "service",
+      "effect": "credential_or_security",
+      "boundary": "Stable credential/history/identity or legacy-migration target; no plaintext in the operation ledger.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "secrets.remove": {
+      "entry": "service",
+      "effect": "credential_or_security",
+      "boundary": "Stable credential/history/identity or legacy-migration target; no plaintext in the operation ledger.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "authorize_secret": {
+      "entry": "service",
+      "effect": "credential_or_security",
+      "boundary": "Stable credential/history/identity or legacy-migration target; no plaintext in the operation ledger.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "migrate_legacy_credentials": {
+      "entry": "service",
+      "effect": "credential_or_security",
+      "boundary": "Stable credential/history/identity or legacy-migration target; no plaintext in the operation ledger.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "create_source": {
+      "entry": "service",
+      "effect": "source_configuration",
+      "boundary": "Known source target or durable allocated-ID intent before authored file effects; result links commit with index.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "save_source": {
+      "entry": "service",
+      "effect": "source_configuration",
+      "boundary": "Known source target or durable allocated-ID intent before authored file effects; result links commit with index.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "rotate_source_token": {
+      "entry": "service",
+      "effect": "source_configuration",
+      "boundary": "Known source target or durable allocated-ID intent before authored file effects; result links commit with index.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "delete_source": {
+      "entry": "service",
+      "effect": "source_configuration",
+      "boundary": "Known source target or durable allocated-ID intent before authored file effects; result links commit with index.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "save_notification_apps": {
+      "entry": "service",
+      "effect": "source_configuration",
+      "boundary": "Known source target or durable allocated-ID intent before authored file effects; result links commit with index.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "save_sms_topics": {
+      "entry": "service",
+      "effect": "source_configuration",
+      "boundary": "Known source target or durable allocated-ID intent before authored file effects; result links commit with index.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "submit_speech": {
+      "entry": "service",
+      "effect": "job_or_execution",
+      "boundary": "Known job/event target; created Job/PlaybackRun links commit with durable queue state. Background cache work is admission, not completion.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "submit_sample": {
+      "entry": "service",
+      "effect": "job_or_execution",
+      "boundary": "Known job/event target; created Job/PlaybackRun links commit with durable queue state. Background cache work is admission, not completion.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "job_action": {
+      "entry": "service",
+      "effect": "job_or_execution",
+      "boundary": "Known job/event target; created Job/PlaybackRun links commit with durable queue state. Background cache work is admission, not completion.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "retry_full_translation": {
+      "entry": "service",
+      "effect": "job_or_execution",
+      "boundary": "Known job/event target; created Job/PlaybackRun links commit with durable queue state. Background cache work is admission, not completion.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "prepare_reading_points": {
+      "entry": "service",
+      "effect": "job_or_execution",
+      "boundary": "Known job/event target; created Job/PlaybackRun links commit with durable queue state. Background cache work is admission, not completion.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "recover_mail_summary": {
+      "entry": "service",
+      "effect": "job_or_execution",
+      "boundary": "Known job/event target; created Job/PlaybackRun links commit with durable queue state. Background cache work is admission, not completion.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "save_automation": {
+      "entry": "service",
+      "effect": "automation_configuration",
+      "boundary": "Known rule target or created rule in same transaction; pending dispatch cancellation preserves unknown work.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "delete_automation": {
+      "entry": "service",
+      "effect": "automation_configuration",
+      "boundary": "Known rule target or created rule in same transaction; pending dispatch cancellation preserves unknown work.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "clear_history": {
+      "entry": "service",
+      "effect": "history_removal",
+      "boundary": "History singleton intent survives content removal; source receipts and operation ledgers remain authoritative.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "test_connection": {
+      "entry": "service",
+      "effect": "provider_probe",
+      "boundary": "Provider credential or mail source target precedes external reads; success markers are not permission acceptance.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "mail_setup": {
+      "entry": "service",
+      "effect": "mail_setup_or_discard",
+      "boundary": "Setup/source intent, source-local ordering and guarded owned credential lifecycle; result is activation/discard admission.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "mail.drafts.discard": {
+      "entry": "service",
+      "effect": "mail_setup_or_discard",
+      "boundary": "Setup/source intent, source-local ordering and guarded owned credential lifecycle; result is activation/discard admission.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "plan_mail_review": {
+      "entry": "service",
+      "effect": "mail_review_admission",
+      "boundary": "Source/review target, created/reused review scope and reverse delivery Job lineage; queue acceptance is not analysis/audio completion.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "start_mail_review": {
+      "entry": "service",
+      "effect": "mail_review_admission",
+      "boundary": "Source/review target, created/reused review scope and reverse delivery Job lineage; queue acceptance is not analysis/audio completion.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "cancel_mail_review": {
+      "entry": "service",
+      "effect": "mail_review_admission",
+      "boundary": "Source/review target, created/reused review scope and reverse delivery Job lineage; queue acceptance is not analysis/audio completion.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "enqueue_mail_review_summary": {
+      "entry": "service",
+      "effect": "mail_review_admission",
+      "boundary": "Source/review target, created/reused review scope and reverse delivery Job lineage; queue acceptance is not analysis/audio completion.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "replay_mail_review_summary": {
+      "entry": "service",
+      "effect": "mail_review_admission",
+      "boundary": "Source/review target, created/reused review scope and reverse delivery Job lineage; queue acceptance is not analysis/audio completion.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "reuse_mail_review_results": {
+      "entry": "service",
+      "effect": "mail_review_admission",
+      "boundary": "Source/review target, created/reused review scope and reverse delivery Job lineage; queue acceptance is not analysis/audio completion.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "check_and_speak": {
+      "entry": "service",
+      "effect": "runtime_or_intake",
+      "boundary": "Observed active Job or requested sources where available; transient state resets on restart. Source intake retains its own claims/cursors.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "player_action": {
+      "entry": "service",
+      "effect": "runtime_or_intake",
+      "boundary": "Observed active Job or requested sources where available; transient state resets on restart. Source intake retains its own claims/cursors.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "presence_action": {
+      "entry": "service",
+      "effect": "runtime_or_intake",
+      "boundary": "Observed active Job or requested sources where available; transient state resets on restart. Source intake retains its own claims/cursors.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "recheck_notifications": {
+      "entry": "service",
+      "effect": "runtime_or_intake",
+      "boundary": "Observed active Job or requested sources where available; transient state resets on restart. Source intake retains its own claims/cursors.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "recheck_sms": {
+      "entry": "service",
+      "effect": "runtime_or_intake",
+      "boundary": "Observed active Job or requested sources where available; transient state resets on restart. Source intake retains its own claims/cursors.",
+      "evidence": [
+        "src-tauri/src/control/server.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    },
+    "choose_script": {
+      "entry": "gui_local",
+      "effect": "guarded_os_navigation",
+      "boundary": "Owner history guard first; local picker/navigation only. No business database or source worker in GUI.",
+      "evidence": [
+        "src-tauri/src/app/commands.rs"
+      ]
+    },
+    "open_logs_folder": {
+      "entry": "gui_local",
+      "effect": "guarded_os_navigation",
+      "boundary": "Owner history guard first; local picker/navigation only. No business database or source worker in GUI.",
+      "evidence": [
+        "src-tauri/src/app/commands.rs"
+      ]
+    },
+    "open_config_folder": {
+      "entry": "gui_local",
+      "effect": "guarded_os_navigation",
+      "boundary": "Owner history guard first; local picker/navigation only. No business database or source worker in GUI.",
+      "evidence": [
+        "src-tauri/src/app/commands.rs"
+      ]
+    },
+    "open_minimax_console": {
+      "entry": "gui_local",
+      "effect": "guarded_os_navigation",
+      "boundary": "Owner history guard first; local picker/navigation only. No business database or source worker in GUI.",
+      "evidence": [
+        "src-tauri/src/app/commands.rs"
+      ]
+    },
+    "open_external_link": {
+      "entry": "gui_local",
+      "effect": "guarded_os_navigation",
+      "boundary": "Owner history guard first; local picker/navigation only. No business database or source worker in GUI.",
+      "evidence": [
+        "src-tauri/src/app/commands.rs"
+      ]
+    },
+    "report_operation_failure": {
+      "entry": "gui_local",
+      "effect": "redacted_diagnostic",
+      "boundary": "Validated category/operation label only; never logs business bodies or raw errors.",
+      "evidence": [
+        "src-tauri/src/app/commands.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
+    }
+  }
+}

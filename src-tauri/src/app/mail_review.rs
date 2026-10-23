@@ -1,7 +1,7 @@
 use crate::{
     app::core::Core,
     domain::{
-        mail_review::{account, ReviewRun},
+        mail_review::{account, identity, ReviewRun},
         model::{now_ms, MailConfig},
     },
     integrations::{mail, services},
@@ -9,7 +9,16 @@ use crate::{
 use std::sync::Arc;
 
 #[derive(serde::Serialize)]
-pub struct PlanOutcome { pub analysis_started:bool, pub scope_id:String, #[serde(flatten)] pub run:ReviewRun, pub reused:bool, pub summary_job:Option<String>, pub can_summarize:bool, pub summary_status:Option<String> }
+pub struct PlanOutcome {
+    pub analysis_started: bool,
+    pub scope_id: String,
+    #[serde(flatten)]
+    pub run: ReviewRun,
+    pub reused: bool,
+    pub summary_job: Option<String>,
+    pub can_summarize: bool,
+    pub summary_status: Option<String>,
+}
 
 pub async fn plan(
     core: &Core,
@@ -26,7 +35,8 @@ pub async fn plan(
     let index = mail::history_index(&config, &from, &through).await?;
     let headers = mail::history_headers(&config, index.uid_validity, index.uids.clone()).await?;
     core.require_history_unlocked().await?;
-    let run = ReviewRun { output_language: core.settings.read().await.output_language.clone(),
+    let run = ReviewRun {
+        output_language: core.settings.read().await.output_language.clone(),
         id: uuid::Uuid::new_v4().to_string(),
         source_id,
         source_name: source.name,
@@ -46,17 +56,37 @@ pub async fn plan(
         attempt: String::new(),
         model: String::new(),
     };
-    let (run,reused)=core.db.prepare_review(run,index.uids.clone()).await?;
+    let (run, reused) = core.db.prepare_review(run, index.uids.clone()).await?;
     core.db
         .cache_review_headers(run.clone(), headers, index.uids)
         .await?;
     core.changed();
-    let can_summarize=core.db.review_can_summarize(&run.id).await?;
-    if can_summarize {core.db.request_review_delivery(&run.id).await?;core.require_history_unlocked().await?;core.db.finalize_review(run.clone(),source.sensitivity).await?;}
-    let mut latest=core.db.review(&run.id).await?;let (_,done,failed)=core.db.review_counts(&run.id).await?;latest.completed=done;latest.failed=failed;
-    let view=core.db.review_delivery_view(&run.id).await?;
-    let (summary_job,summary_status)=view.map(|(id,state)|(Some(id),Some(state))).unwrap_or((None,None));
-    core.changed();Ok(PlanOutcome{scope_id:core.db.review_scope(&run.id).await?,analysis_started:core.db.review_started(&run.id).await?,run:latest,reused,summary_job,can_summarize,summary_status})
+    let can_summarize = core.db.review_can_summarize(&run.id).await?;
+    if can_summarize {
+        core.db.request_review_delivery(&run.id).await?;
+        core.require_history_unlocked().await?;
+        core.db
+            .finalize_review(run.clone(), source.sensitivity)
+            .await?;
+    }
+    let mut latest = core.db.review(&run.id).await?;
+    let (_, done, failed) = core.db.review_counts(&run.id).await?;
+    latest.completed = done;
+    latest.failed = failed;
+    let view = core.db.review_delivery_view(&run.id).await?;
+    let (summary_job, summary_status) = view
+        .map(|(id, state)| (Some(id), Some(state)))
+        .unwrap_or((None, None));
+    core.changed();
+    Ok(PlanOutcome {
+        scope_id: core.db.review_scope(&run.id).await?,
+        analysis_started: core.db.review_started(&run.id).await?,
+        run: latest,
+        reused,
+        summary_job,
+        can_summarize,
+        summary_status,
+    })
 }
 
 pub async fn execute(core: Arc<Core>, id: String) {
@@ -77,8 +107,19 @@ pub async fn execute(core: Arc<Core>, id: String) {
         run.state = "failed".into();
         run.error = Some(error);
     }
-    let sensitivity=match core.db.source(&run.source_id).await {Ok(source)=>source.sensitivity,Err(_)=>{run.state="cancelled".into();run.error=Some("邮箱来源已删除，未生成汇总".into());"normal".into()}};
-    if let Err(error)=core.db.finalize_review(run.clone(),sensitivity).await {run.state="failed".into();run.error=Some(format!("回顾汇总保存失败：{error}"));let _=core.db.update_review(run).await;}
+    let sensitivity = match core.db.source(&run.source_id).await {
+        Ok(source) => source.sensitivity,
+        Err(_) => {
+            run.state = "cancelled".into();
+            run.error = Some("邮箱来源已删除，未生成汇总".into());
+            "normal".into()
+        }
+    };
+    if let Err(error) = core.db.finalize_review(run.clone(), sensitivity).await {
+        run.state = "failed".into();
+        run.error = Some(format!("回顾汇总保存失败：{error}"));
+        let _ = core.db.update_review(run).await;
+    }
     core.changed();
 }
 async fn work(
@@ -103,7 +144,11 @@ async fn work(
             .map_err(|_| "来源已删除，回顾停止；已完成结果保留")?;
         let config: MailConfig =
             serde_json::from_value(source.config).map_err(|_| "邮箱配置无效")?;
-        if account(&config) != run.account || !(config.mailbox == run.mailbox || config.mailbox.eq_ignore_ascii_case("INBOX") && run.mailbox.eq_ignore_ascii_case("INBOX")) {
+        if account(&config) != run.account
+            || !(config.mailbox == run.mailbox
+                || config.mailbox.eq_ignore_ascii_case("INBOX")
+                    && run.mailbox.eq_ignore_ascii_case("INBOX"))
+        {
             return Err("邮箱账号或文件夹已改变，请重新检查日期范围".into());
         }
         let missing: Vec<_> = batch
@@ -128,10 +173,16 @@ async fn work(
                     }
                 }
                 Err(error) => {
-                    if error.contains("邮箱版本已改变"){return Err(error);}
+                    if error.contains("邮箱版本已改变") {
+                        return Err(error);
+                    }
                     // Preserve the read failure, but an already bounded header can still support limited analysis.
                     for (key, uid, _, _) in batch {
-                        if missing.contains(uid) {core.db.set_review_body(&run.id,key,Err(error.clone())).await?;}
+                        if missing.contains(uid) {
+                            core.db
+                                .set_review_body(&run.id, key, Err(error.clone()))
+                                .await?;
+                        }
                     }
                 }
             }
@@ -152,29 +203,51 @@ async fn work(
                     .await?;
                 continue;
             };
-            let mut service_failure=None;
-            let canonical=core.db.review_item(key).await?;
+            let mut service_failure = None;
+            let canonical = core.db.review_item(key).await?;
             if canonical.state == "done" {
-                if let Some(canonical)=core.db.canonical_mail_analysis(key).await? {
-                    let localized=services::localize_mail(settings,&run.output_language,&message,&canonical).await.map_err(|error|error.message)?;
-                    if !core.db.cache_localized_analysis(key,&canonical,&message,localized).await? { return Err("邮件内容已更新，请重试整理".into()); }
+                if let Some(canonical) = core.db.canonical_mail_analysis(key).await? {
+                    let localized = services::localize_mail(
+                        settings,
+                        &run.output_language,
+                        &message,
+                        &canonical,
+                    )
+                    .await
+                    .map_err(|error| error.message)?;
+                    if !core
+                        .db
+                        .cache_localized_analysis(key, &canonical, &message, localized)
+                        .await?
+                    {
+                        return Err("邮件内容已更新，请重试整理".into());
+                    }
                 }
             } else if core.db.claim_mail(key, &run.id).await? {
-                let analysis = services::analyze_mail(settings, &run.output_language, &message).await;
+                let analysis =
+                    services::analyze_mail(settings, &run.output_language, &message).await;
                 if analysis.is_err() {
                     consecutive_failures += 1;
                 } else {
                     consecutive_failures = 0;
                 }
-                service_failure=analysis.as_ref().err().filter(|e|!e.content).map(|e|e.message.clone());
-                core.db.finish_mail(key, &run.id, analysis.map_err(|e|e.message)).await?;
+                service_failure = analysis
+                    .as_ref()
+                    .err()
+                    .filter(|e| !e.content)
+                    .map(|e| e.message.clone());
+                core.db
+                    .finish_mail(key, &run.id, analysis.map_err(|e| e.message))
+                    .await?;
             }
             let (_, completed, failed) = core.db.review_counts(&run.id).await?;
             run.completed = completed;
             run.failed = failed;
             core.db.update_review(run.clone()).await?;
             core.changed();
-            if let Some(reason)=service_failure{return Err(format!("{reason}；已停止后续AI调用，请修复后重试"));}
+            if let Some(reason) = service_failure {
+                return Err(format!("{reason}；已停止后续AI调用，请修复后重试"));
+            }
             if consecutive_failures >= 3 {
                 return Err(
                     "连续3次AI分析失败，已停止后续调用；请检查摘要服务后重试未完成项".into(),
@@ -230,11 +303,14 @@ pub async fn load_body(
     if !core.db.review_contains(&id, &key).await? {
         return Err("邮件不在本次回顾范围中".into());
     }
-    let item = core.db.localized_review_item(&key,&id).await?;
+    let item = core.db.localized_review_item(&key, &id).await?;
     if matches!(
         item.body_state.as_str(),
         "loaded" | "no_text" | "unreadable"
-    ) && item.message.as_ref().is_some_and(|m|!mail::suspect_encoded_body(&m.body))
+    ) && item
+        .message
+        .as_ref()
+        .is_some_and(|m| !mail::suspect_encoded_body(&m.body))
     {
         core.require_history_unlocked().await?;
         return Ok(item);
@@ -245,8 +321,127 @@ pub async fn load_body(
             .map(|mut rows| rows.pop()),
         Err(error) => Err(error),
     };
-    if item.message.as_ref().is_some_and(|m|mail::suspect_encoded_body(&m.body)){if let Err(error)=&result{return Err(format!("旧正文编码不可读，重新读取失败：{error}"));}}
+    if item
+        .message
+        .as_ref()
+        .is_some_and(|m| mail::suspect_encoded_body(&m.body))
+    {
+        if let Err(error) = &result {
+            return Err(format!("旧正文编码不可读，重新读取失败：{error}"));
+        }
+    }
     core.db.set_review_body(&id, &key, result).await?;
     core.require_history_unlocked().await?;
-    core.db.localized_review_item(&key,&id).await
+    core.db.localized_review_item(&key, &id).await
 }
+
+// Reload only the selected original. This never changes cursors, receipts,
+// immutable events, classification, or the playback queue.
+pub async fn load_original(
+    core: &Core,
+    job_id: String,
+    event_id: String,
+) -> Result<mail::MailMessage, String> {
+    core.require_history_unlocked().await?;
+    let job = core.db.job(&job_id).await?;
+    let event = core
+        .db
+        .job_events(&job)
+        .await?
+        .into_iter()
+        .find(|event| event.id == event_id)
+        .ok_or("消息不属于此播报记录")?;
+    if event.source_kind != "mail" {
+        return Err("此消息不是邮件".into());
+    }
+    let key = event
+        .mail_identity
+        .ok_or("旧邮件缺少服务器定位信息，请在邮箱中查看")?;
+    let source = core.db.source(&event.source_id).await?;
+    if source.kind != "mail" {
+        return Err("原邮箱来源已改变".into());
+    }
+    let config: MailConfig = serde_json::from_value(source.config).map_err(|_| "邮箱配置无效")?;
+    let location = core.db.mail_location(&key).await?;
+    validate_original_location(&config, &key, &location)?;
+    let permit = std::sync::Arc::new(
+        core.mail_original_slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| "已有邮件原文读取正在进行，请稍后重试")?,
+    );
+    let message = mail::history_original(&config, location.2, location.3, permit.clone()).await?;
+    core.require_history_unlocked().await?;
+    let current = core.db.source(&event.source_id).await?;
+    if current.kind != "mail" {
+        return Err("原邮箱来源已改变".into());
+    }
+    let current: MailConfig = serde_json::from_value(current.config).map_err(|_| "邮箱配置无效")?;
+    validate_original_location(&current, &key, &location)?;
+    Ok(message)
+}
+fn validate_original_location(
+    config: &MailConfig,
+    key: &str,
+    location: &(String, String, u32, u32),
+) -> Result<(), String> {
+    if account(config) != location.0
+        || identity(&location.0, &config.mailbox, location.2, location.3) != key
+    {
+        return Err("邮箱账号或文件夹已改变，请重新检查范围".into());
+    }
+    Ok(())
+}
+
+// The combined action is explicit. Plain original preview never calls this path.
+pub async fn recover_original(
+    core: &Core,
+    job_id: String,
+    event_id: String,
+) -> Result<mail::MailMessage, String> {
+    core.require_history_unlocked().await?;
+    let result = recover_with_reader(&core.db, &job_id, &event_id, || {
+        core.changed();
+        load_original(core, job_id.clone(), event_id.clone())
+    })
+    .await;
+    core.changed();
+    core.require_history_unlocked().await?;
+    result
+}
+pub(crate) async fn recover_with_reader<F, Fut>(
+    db: &crate::storage::db::Database,
+    job_id: &str,
+    event_id: &str,
+    read: F,
+) -> Result<mail::MailMessage, String>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<mail::MailMessage, String>>,
+{
+    let claim = db.begin_mail_recovery(job_id, event_id, now_ms()).await?;
+    let result = match read().await {
+        Ok(message) => match db
+            .finish_mail_recovery(&claim, message.clone(), now_ms())
+            .await
+        {
+            Ok(true) => Ok(message),
+            Ok(false) => Err("记录状态已改变，未重新安排整理".into()),
+            Err(error) => Err(error),
+        },
+        Err(error) => Err(error),
+    };
+    if let Err(error) = &result {
+        db.fail_mail_recovery(&claim, error.clone(), now_ms())
+            .await?;
+    }
+    result
+}
+
+#[cfg(test)]
+#[path = "mail_review/original_location_tests.rs"]
+mod original_location_tests;
+
+#[cfg(test)]
+#[path = "mail_review/recovery_pipeline_tests.rs"]
+mod recovery_pipeline_tests;

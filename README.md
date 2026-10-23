@@ -1,5 +1,12 @@
 # ORIS Desktop
 
+The macOS application now has one independent Service, a CLI, and a GUI client.
+See [the code map](docs/ARCHITECTURE.md), [developer checks](docs/DEVELOPMENT.md),
+[the accepted delivery](docs/service-refactor/HANDOFF.md), and
+[remaining platform and release work](docs/service-refactor/TODO.md).
+The installed package predates the final SMS recovery patch and this cleanup.
+
+
 The desktop voice endpoint for Jayden H's personal assistant, ORIS. It accepts
 what the assistant wants to say, selected notifications, new IMAP mail and
 authenticated external events. One persistent queue controls MiniMax synthesis
@@ -196,4 +203,4 @@ Run the relevant platform preparation first. These are future validation steps,
 not reported results. Real speech, timing, camera recognition, permissions,
 Windows package registration and installer upgrade/removal need device acceptance.
 See [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) and
-[docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
+[current delivery and deferred work](docs/service-refactor/HANDOFF.md).

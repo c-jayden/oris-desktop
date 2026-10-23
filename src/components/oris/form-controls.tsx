@@ -34,7 +34,11 @@ export function TextField({
   description,
   action,
   ...props
-}: ComponentProps<typeof Input> & { label: string; description?: string; action?: ReactNode }) {
+}: ComponentProps<typeof Input> & {
+  label: string
+  description?: string
+  action?: ReactNode
+}) {
   useLanguage()
 
   const generated = useId()
@@ -42,7 +46,14 @@ export function TextField({
   return (
     <Field data-disabled={props.disabled}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      {action ? <div className="field-input-action"><Input {...props} id={id} />{action}</div> : <Input {...props} id={id} />}
+      {action ? (
+        <div className="field-input-action">
+          <Input {...props} id={id} />
+          {action}
+        </div>
+      ) : (
+        <Input {...props} id={id} />
+      )}
       {description && <FieldDescription>{description}</FieldDescription>}
     </Field>
   )
@@ -175,9 +186,14 @@ export function ChoiceField({
   const control = (
     <Select value={value} onValueChange={onChange} disabled={disabled}>
       <SelectTrigger id={id} className="w-full">
-        <SelectValue>{options.find(option => option.value === value)?.label}</SelectValue>
+        <SelectValue>
+          {options.find((option) => option.value === value)?.label}
+        </SelectValue>
       </SelectTrigger>
-      <SelectContent position={wrapOptions ? "popper" : undefined} className={cn(wrapOptions && "wrapped-choice-options")}>
+      <SelectContent
+        position={wrapOptions ? "popper" : undefined}
+        className={cn(wrapOptions && "wrapped-choice-options")}
+      >
         <SelectGroup>
           {options.map((option) => (
             <SelectItem key={option.value} value={option.value}>
@@ -189,9 +205,19 @@ export function ChoiceField({
     </Select>
   )
   return (
-    <Field data-disabled={disabled} className={cn(wrapOptions && "wrapped-choice")}>
+    <Field
+      data-disabled={disabled}
+      className={cn(wrapOptions && "wrapped-choice")}
+    >
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      {action ? <div className="field-choice-action">{control}{action}</div> : control}
+      {action ? (
+        <div className="field-choice-action">
+          {control}
+          {action}
+        </div>
+      ) : (
+        control
+      )}
       {description && <FieldDescription>{description}</FieldDescription>}
     </Field>
   )

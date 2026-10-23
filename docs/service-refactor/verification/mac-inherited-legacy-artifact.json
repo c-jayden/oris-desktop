@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "build_id": "mac-jVGCQm",
+  "app": "/Users/jlung-wang/.codex/visualizations/2026/10/22/01a163eb-223b-7101-82e7-bc36360f4791/mac-candidate-jVGCQm/ORIS.app",
+  "dmg": "/Users/jlung-wang/.codex/visualizations/2026/10/22/01a163eb-223b-7101-82e7-bc36360f4791/mac-candidate-jVGCQm.dmg",
+  "dmg_sha256": "fe5917da237178717071be6802001b527250731801788c46052f76ca424cf3f9",
+  "dmg_verified": true,
+  "notarization": "not_performed",
+  "installed": true,
+  "installed_app": "/Applications/ORIS.app",
+  "signing": "Apple Development",
+  "public_distribution_accepted": false,
+  "readonly_mount": true,
+  "mounted_default_package_check_passed": true,
+  "package_build_id": "mac-jVGCQm",
+  "image_detached": true
+}

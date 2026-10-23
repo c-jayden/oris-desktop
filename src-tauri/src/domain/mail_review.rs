@@ -1,4 +1,6 @@
-fn default_language() -> String { "zh".into() }
+fn default_language() -> String {
+    "zh".into()
+}
 use crate::{domain::model::MailConfig, integrations::mail::MailMessage, storage::db::token_hash};
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,6 +32,8 @@ pub struct ReviewRun {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Analysis {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presentation: Option<super::model::MailPresentation>,
     #[serde(default = "default_language")]
     pub output_language: String,
     #[serde(default)]
@@ -82,14 +86,12 @@ pub fn identity(account: &str, mailbox: &str, validity: u32, uid: u32) -> String
 pub fn text(message: &MailMessage) -> String {
     format!(
         "{}\n{}\n{}\n{}",
-        message.subject,
-        message.from,
-        message.date,
-        message.body.chars().take(12000).collect::<String>()
+        message.subject, message.from, message.date, message.body
     )
 }
 pub fn parse_analysis(content: &str, message: &MailMessage) -> Result<Analysis, String> {
-    let mut result: Analysis = serde_json::from_str(content).map_err(|_| "AI结果格式无效，可重试")?;
+    let mut result: Analysis =
+        serde_json::from_str(content).map_err(|_| "AI结果格式无效，可重试")?;
     let input = text(message);
     if !["action", "important", "low"].contains(&result.category.as_str())
         || result.summary.trim().is_empty()
@@ -105,38 +107,91 @@ pub fn parse_analysis(content: &str, message: &MailMessage) -> Result<Analysis, 
     if result.deadline.as_ref().is_some_and(|d| {
         d.trim().is_empty()
             || d.chars().count() > 120
-            || !format!(
-                "{}\n{}",
-                message.subject,
-                message.body.chars().take(12000).collect::<String>()
-            )
-            .contains(d)
+            || !format!("{}\n{}", message.subject, message.body).contains(d)
     }) {
         return Err("AI截止时间没有原文依据，可重试".into());
     }
-    if let Some(purpose)=&result.purpose {
-        if !["account","business","promotion","verification_code","other","uncertain"].contains(&purpose.kind.as_str()) || purpose.evidence.trim().is_empty() || !input.contains(&purpose.evidence) {return Err("AI邮件类型缺少原文依据，可重试".into());}
-    }
-    if let Some(purpose)=&mut result.purpose {if purpose.kind=="verification_code" && (purpose.substantive_notice || super::mail_policy::substantive_notice(&input)) {purpose.kind="account".into();purpose.substantive_notice=true;}}
-    if result.verification.as_ref().is_some_and(|code|!super::mail_policy::valid_code_identity(message,code)) {result.verification=None;}
-    if result.purpose.as_ref().is_some_and(|p|p.kind=="verification_code") {
-        if let Some(purpose)=&mut result.purpose {if purpose.kind=="verification_code" && (purpose.substantive_notice || super::mail_policy::substantive_notice(&input)) {purpose.kind="account".into();purpose.substantive_notice=true;}}
-    if result.verification.as_ref().is_some_and(|code|super::mail_policy::valid_code_identity(message,code)) {
-            let evidence=super::mail_policy::code_cue(&input).unwrap_or_else(||message.subject.clone());
-            result.category="low".into();result.summary="验证码通知，不作为普通待办事项。".into();result.reason="一次性验证信息，仅新收到且有效的验证码会单独提醒。".into();result.evidence=evidence.clone();result.deadline=None;
-            if let Some(purpose)=&mut result.purpose {purpose.evidence=evidence;}
-        } else {
-            if let Some(purpose)=&mut result.purpose {purpose.kind="uncertain".into();purpose.substantive_notice=true;}
-            result.verification=None;
+    if let Some(purpose) = &result.purpose {
+        if ![
+            "account",
+            "business",
+            "promotion",
+            "verification_code",
+            "other",
+            "uncertain",
+        ]
+        .contains(&purpose.kind.as_str())
+            || purpose.evidence.trim().is_empty()
+            || !input.contains(&purpose.evidence)
+        {
+            return Err("AI邮件类型缺少原文依据，可重试".into());
         }
-    } else if let Some(candidate)=&result.verification {
-        result.summary=result.summary.replace(&candidate.code,"验证码");
-        result.reason=result.reason.replace(&candidate.code,"验证码");
-        if result.evidence.contains(&candidate.code) {result.evidence=super::mail_policy::code_cue(&input).unwrap_or_else(||message.subject.clone());}
-        if let Some(purpose)=&mut result.purpose {if purpose.evidence.contains(&candidate.code){purpose.evidence=result.evidence.clone();}}
     }
-    result.basis="body".into();
-    result.fallback_reason=None;
+    if let Some(purpose) = &mut result.purpose {
+        if purpose.kind == "verification_code"
+            && (purpose.substantive_notice || super::mail_policy::substantive_notice(&input))
+        {
+            purpose.kind = "account".into();
+            purpose.substantive_notice = true;
+        }
+    }
+    if result
+        .verification
+        .as_ref()
+        .is_some_and(|code| !super::mail_policy::valid_code_identity(message, code))
+    {
+        result.verification = None;
+    }
+    if result
+        .purpose
+        .as_ref()
+        .is_some_and(|p| p.kind == "verification_code")
+    {
+        if let Some(purpose) = &mut result.purpose {
+            if purpose.kind == "verification_code"
+                && (purpose.substantive_notice || super::mail_policy::substantive_notice(&input))
+            {
+                purpose.kind = "account".into();
+                purpose.substantive_notice = true;
+            }
+        }
+        if result
+            .verification
+            .as_ref()
+            .is_some_and(|code| super::mail_policy::valid_code_identity(message, code))
+        {
+            let evidence =
+                super::mail_policy::code_cue(&input).unwrap_or_else(|| message.subject.clone());
+            result.category = "low".into();
+            result.summary = "验证码通知，不作为普通待办事项。".into();
+            result.reason = "一次性验证信息，仅新收到且有效的验证码会单独提醒。".into();
+            result.evidence = evidence.clone();
+            result.deadline = None;
+            if let Some(purpose) = &mut result.purpose {
+                purpose.evidence = evidence;
+            }
+        } else {
+            if let Some(purpose) = &mut result.purpose {
+                purpose.kind = "uncertain".into();
+                purpose.substantive_notice = true;
+            }
+            result.verification = None;
+        }
+    } else if let Some(candidate) = &result.verification {
+        result.summary = result.summary.replace(&candidate.code, "验证码");
+        result.reason = result.reason.replace(&candidate.code, "验证码");
+        if result.evidence.contains(&candidate.code) {
+            result.evidence =
+                super::mail_policy::code_cue(&input).unwrap_or_else(|| message.subject.clone());
+        }
+        if let Some(purpose) = &mut result.purpose {
+            if purpose.evidence.contains(&candidate.code) {
+                purpose.evidence = result.evidence.clone();
+            }
+        }
+    }
+    result.basis = "body".into();
+    result.fallback_reason = None;
     Ok(result)
 }
 

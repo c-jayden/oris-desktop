@@ -129,48 +129,106 @@ fn recent_sample(last: Option<usize>, captured: usize) -> bool {
 #[cfg(target_os = "macos")]
 pub(crate) fn read_legacy_owner_bytes(allow_ui: bool) -> Result<Option<Vec<u8>>, String> {
     use crate::platform::native::ffi;
-    let mut pointer = std::ptr::null_mut(); let mut size = 0;
+    let mut pointer = std::ptr::null_mut();
+    let mut size = 0;
     let status = unsafe { ffi::oris_identity_read(&mut pointer, &mut size, i32::from(allow_ui)) };
-    if status == -25300 { return Ok(None); }
-    if status != 0 { return Err(format!("旧身份档案尚未获系统授权（状态码 {status}）")); }
-    if pointer.is_null() { return Err("旧身份档案为空".into()); }
-    if !(0..=8192).contains(&size) { unsafe { ffi::oris_native_free(pointer); } return Err("旧身份档案大小异常".into()); }
+    if status == -25300 {
+        return Ok(None);
+    }
+    if status != 0 {
+        return Err(format!("旧身份档案尚未获系统授权（状态码 {status}）"));
+    }
+    if pointer.is_null() {
+        return Err("旧身份档案为空".into());
+    }
+    if !(0..=8192).contains(&size) {
+        unsafe {
+            ffi::oris_native_free(pointer);
+        }
+        return Err("旧身份档案大小异常".into());
+    }
     let bytes = unsafe { std::slice::from_raw_parts(pointer.cast::<u8>(), size as usize) }.to_vec();
-    unsafe { std::ptr::write_bytes(pointer.cast::<u8>(), 0, size as usize); ffi::oris_native_free(pointer); }
+    unsafe {
+        std::ptr::write_bytes(pointer.cast::<u8>(), 0, size as usize);
+        ffi::oris_native_free(pointer);
+    }
     Ok(Some(bytes))
 }
 
 #[cfg(all(target_os = "macos", not(feature = "isolated-release")))]
 fn load_owner(allow_ui: bool) -> Result<Option<OwnerProfile>, String> {
-    read_legacy_owner_bytes(allow_ui)?.map(|mut bytes| {
-        let result = decode_profile(&bytes); bytes.fill(0); result
-    }).transpose()
+    read_legacy_owner_bytes(allow_ui)?
+        .map(|mut bytes| {
+            let result = decode_profile(&bytes);
+            bytes.fill(0);
+            result
+        })
+        .transpose()
 }
 
-#[cfg(all(target_os = "macos", feature = "isolated-release"))]
-pub(crate) fn validate_profile_bytes(bytes: &[u8]) -> Result<(), String> { decode_profile(bytes).map(|_| ()) }
+#[cfg(all(any(target_os = "macos", windows), feature = "isolated-release"))]
+pub(crate) fn validate_profile_bytes(bytes: &[u8]) -> Result<(), String> {
+    decode_profile(bytes).map(|_| ())
+}
 
 #[cfg(all(target_os = "macos", feature = "isolated-release"))]
 fn load_owner(allow_ui: bool) -> Result<Option<OwnerProfile>, String> {
-    use crate::storage::{paths, private_files, legacy_credentials};
+    use crate::storage::{legacy_credentials, paths, private_files};
     let path = paths::mac_data_dir()?.join("identity/owner.bin");
-    if private_files::read(&path, 8192)?.is_none() && legacy_credentials::pending("identity:owner") {
-        if !allow_ui { return Err("旧身份档案尚未迁移；请显式迁移一次或重新录入".into()); }
+    if private_files::read(&path, 8192)?.is_none() && legacy_credentials::pending("identity:owner")
+    {
+        if !allow_ui {
+            return Err("旧身份档案尚未迁移；请显式迁移一次或重新录入".into());
+        }
         legacy_credentials::retry_one("identity:owner")?;
     }
-    private_files::read(&path, 8192)?.map(|mut bytes| {
-        let result = if bytes.is_empty() { Ok(None) } else { decode_profile(&bytes).map(Some) };
-        bytes.fill(0); result
-    }).transpose().map(Option::flatten)
+    private_files::read(&path, 8192)?
+        .map(|mut bytes| {
+            let result = if bytes.is_empty() {
+                Ok(None)
+            } else {
+                decode_profile(&bytes).map(Some)
+            };
+            bytes.fill(0);
+            result
+        })
+        .transpose()
+        .map(Option::flatten)
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", not(feature = "isolated-release")))]
 fn load_owner(_allow_ui: bool) -> Result<Option<OwnerProfile>, String> {
-    super::windows::read_protected("identity:owner")?.map(|mut bytes| {
-        let result = decode_profile(&bytes);
-        bytes.fill(0);
-        result
-    }).transpose()
+    super::windows::read_protected("identity:owner")?
+        .map(|mut bytes| {
+            let result = decode_profile(&bytes);
+            bytes.fill(0);
+            result
+        })
+        .transpose()
+}
+
+#[cfg(all(windows, feature = "isolated-release"))]
+fn load_owner(_allow_ui: bool) -> Result<Option<OwnerProfile>, String> {
+    let path = crate::storage::paths::service_data_dir()?.join("identity/owner.dpapi");
+    crate::storage::private_files::read(&path, 65536)?
+        .map(|bytes| {
+            let mut clear = super::windows_credentials::open_identity(&bytes)?;
+            let result = if clear.is_empty() {
+                Ok(None)
+            } else {
+                decode_profile(&clear).map(Some)
+            };
+            clear.fill(0);
+            result
+        })
+        .transpose()
+        .map(Option::flatten)
+}
+#[cfg(all(windows, feature = "isolated-release"))]
+fn save_owner(bytes: &[u8]) -> Result<(), String> {
+    decode_profile(bytes)?;
+    let path = crate::storage::paths::service_data_dir()?.join("identity/owner.dpapi");
+    crate::storage::private_files::put(&path, &super::windows_credentials::seal_identity(bytes)?)
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -208,10 +266,24 @@ pub fn forget_identity() -> Result<(), String> {
     let _guard = IDENTITY_OPERATION
         .lock()
         .map_err(|_| "身份服务暂时不可用，请重试")?;
-    #[cfg(target_os = "windows")]
+    #[cfg(all(target_os = "windows", not(feature = "isolated-release")))]
     {
         super::windows::delete_protected("identity:owner")?;
-        *OWNER_CACHE.lock().map_err(|_| "Identity cache is unavailable")? = Some(Ok(None));
+        *OWNER_CACHE
+            .lock()
+            .map_err(|_| "Identity cache is unavailable")? = Some(Ok(None));
+        return Ok(());
+    }
+    #[cfg(all(windows, feature = "isolated-release"))]
+    {
+        let path = crate::storage::paths::service_data_dir()?.join("identity/owner.dpapi");
+        crate::storage::private_files::put(
+            &path,
+            &super::windows_credentials::seal_identity(&[])?,
+        )?;
+        *OWNER_CACHE
+            .lock()
+            .map_err(|_| "Identity cache unavailable")? = Some(Ok(None));
         return Ok(());
     }
     #[cfg(all(target_os = "macos", feature = "isolated-release"))]
@@ -220,7 +292,7 @@ pub fn forget_identity() -> Result<(), String> {
         crate::storage::private_files::put(&path, &[])?;
         crate::storage::legacy_credentials::mark_replaced("identity:owner");
         *OWNER_CACHE.lock().map_err(|_| "身份档案暂不可读")? = Some(Ok(None));
-        return Ok(());
+        Ok(())
     }
     #[cfg(all(target_os = "macos", not(feature = "isolated-release")))]
     {
@@ -314,7 +386,7 @@ fn verify_native(action: &str, resources: &Path, device_id: &str) -> Result<Face
     let mut enhanced = 0;
     let mut last_valid = None;
     let mut quality_reason = String::new();
-    let captured = count as usize;
+    let captured = count;
     for index in 0..captured {
         let mut feature = [0_f32; EMBEDDING_DIM];
         let mut metrics = [0_f32; 4];
@@ -447,13 +519,23 @@ fn verify_native(action: &str, resources: &Path, device_id: &str) -> Result<Face
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-struct CapturedFrames { bytes: Vec<u8>, width: i32, height: i32, count: usize }
+struct CapturedFrames {
+    bytes: Vec<u8>,
+    width: i32,
+    height: i32,
+    count: usize,
+}
 
 #[cfg(target_os = "windows")]
 fn capture_frames(device_id: &str) -> Result<CapturedFrames, String> {
     let device_id = super::camera::resolve_device(device_id)?;
     let frames = super::windows_camera::burst(&device_id)?;
-    Ok(CapturedFrames { bytes: frames.bytes, width: frames.width, height: frames.height, count: frames.count })
+    Ok(CapturedFrames {
+        bytes: frames.bytes,
+        width: frames.width,
+        height: frames.height,
+        count: frames.count,
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -463,99 +545,66 @@ fn capture_frames(device_id: &str) -> Result<CapturedFrames, String> {
     let device = std::ffi::CString::new(device_id).map_err(|_| "Invalid camera identifier")?;
     let mut pointer = std::ptr::null_mut();
     let (mut width, mut height, mut count) = (0, 0, 0);
-    let status = unsafe { ffi::oris_camera_burst(device.as_ptr(), &mut pointer, &mut width, &mut height, &mut count) };
-    if status != 0 { return Err(super::camera::error_text(status).into()); }
-    if pointer.is_null() { return Err("Camera returned no frames".into()); }
-    let result = if (1..=1920).contains(&width) && (1..=1920).contains(&height) && (3..=8).contains(&count) {
+    let status = unsafe {
+        ffi::oris_camera_burst(
+            device.as_ptr(),
+            &mut pointer,
+            &mut width,
+            &mut height,
+            &mut count,
+        )
+    };
+    if status != 0 {
+        return Err(super::camera::error_text(status).into());
+    }
+    if pointer.is_null() {
+        return Err("Camera returned no frames".into());
+    }
+    let result = if (1..=1920).contains(&width)
+        && (1..=1920).contains(&height)
+        && (3..=8).contains(&count)
+    {
         let length = width as usize * height as usize * 4 * count as usize;
-        Ok(CapturedFrames { bytes: unsafe { std::slice::from_raw_parts(pointer.cast::<u8>(), length) }.to_vec(), width, height, count: count as usize })
-    } else { Err("Camera returned invalid frame dimensions".into()) };
-    unsafe { ffi::oris_native_free(pointer); }
+        Ok(CapturedFrames {
+            bytes: unsafe { std::slice::from_raw_parts(pointer.cast::<u8>(), length) }.to_vec(),
+            width,
+            height,
+            count: count as usize,
+        })
+    } else {
+        Err("Camera returned invalid frame dimensions".into())
+    };
+    unsafe {
+        ffi::oris_native_free(pointer);
+    }
     result
 }
 
-#[cfg(target_os = "windows")]
-fn save_owner(bytes: &[u8]) -> Result<(), String> { super::windows::write_protected("identity:owner", bytes) }
+#[cfg(all(target_os = "windows", not(feature = "isolated-release")))]
+fn save_owner(bytes: &[u8]) -> Result<(), String> {
+    super::windows::write_protected("identity:owner", bytes)
+}
 
 #[cfg(all(target_os = "macos", not(feature = "isolated-release")))]
 fn save_owner(bytes: &[u8]) -> Result<(), String> {
-    let status = unsafe { crate::platform::native::ffi::oris_identity_write(bytes.as_ptr().cast(), bytes.len() as i32) };
-    if status != 0 { return Err(format!("Could not save identity profile (code {status})")); }
+    let status = unsafe {
+        crate::platform::native::ffi::oris_identity_write(bytes.as_ptr().cast(), bytes.len() as i32)
+    };
+    if status != 0 {
+        return Err(format!("Could not save identity profile (code {status})"));
+    }
     Ok(())
 }
 
 #[cfg(all(target_os = "macos", feature = "isolated-release"))]
 fn save_owner(bytes: &[u8]) -> Result<(), String> {
     validate_profile_bytes(bytes)?;
-    crate::storage::private_files::put(&crate::storage::paths::mac_data_dir()?.join("identity/owner.bin"), bytes)?;
+    crate::storage::private_files::put(
+        &crate::storage::paths::mac_data_dir()?.join("identity/owner.bin"),
+        bytes,
+    )?;
     crate::storage::legacy_credentials::mark_replaced("identity:owner");
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn a_cached_keychain_error_is_not_an_empty_profile() {
-        let _guard = super::IDENTITY_OPERATION.lock().unwrap();
-        let old = super::OWNER_CACHE
-            .lock()
-            .unwrap()
-            .replace(Err("access denied".into()));
-        for _ in 0..3 {
-            assert_eq!(
-                super::identity_profile_status(),
-                Err("access denied".into())
-            );
-        }
-        *super::OWNER_CACHE.lock().unwrap() = old;
-    }
-
-    use super::*;
-    #[test]
-    fn profile_versions_are_compatible_and_bounded() {
-        let mut value = [0.0; EMBEDDING_DIM];
-        value[0] = 2.0;
-        let decoded = decode_profile(&encode_profile(&[value]).unwrap()).unwrap();
-        assert_eq!(decoded[0][0], 1.0);
-        let mut legacy = b"ORISFACE\x01".to_vec();
-        for v in value {
-            legacy.extend_from_slice(&v.to_le_bytes());
-        }
-        assert_eq!(decode_profile(&legacy).unwrap().len(), 1);
-        assert!(encode_profile(&vec![value; 6]).is_err());
-        assert!(decode_profile(&[0; 128]).is_err());
-        let mut corrupt = encode_profile(&[value]).unwrap();
-        corrupt[9..13].copy_from_slice(&99_u32.to_le_bytes());
-        assert!(decode_profile(&corrupt).is_err());
-    }
-    #[test]
-    fn all_usable_samples_must_match_and_a_recent_sample_is_required() {
-        let mut owner = [0.0; EMBEDDING_DIM];
-        owner[0] = 1.0;
-        let mut stranger = [0.0; EMBEDDING_DIM];
-        stranger[1] = 1.0;
-        assert!(matches_owner(&[owner; 3], &[owner]));
-        assert!(!matches_owner(&[owner; 2], &[owner]));
-        assert!(!matches_owner(&[owner, owner, owner, stranger], &[owner]));
-        assert!(!recent_sample(Some(4), 8));
-        assert!(recent_sample(Some(6), 8));
-        assert!(!recent_sample(None, 8));
-    }
-    #[test]
-    fn corrupt_embeddings_fail_closed() {
-        assert!(normalized_mean(&[[0.0; EMBEDDING_DIM]]).is_err());
-        assert!(normalized_mean(&[[f32::NAN; EMBEDDING_DIM]]).is_err());
-    }
-    #[test]
-    fn orthogonal_faces_do_not_match() {
-        let mut a = [0.0; EMBEDDING_DIM];
-        a[0] = 1.0;
-        let mut b = [0.0; EMBEDDING_DIM];
-        b[1] = 1.0;
-        assert!(similarity(&a, &b) < OWNER_THRESHOLD);
-        assert!(similarity(&a, &a) >= OWNER_THRESHOLD);
-    }
 }
 
 #[cfg(all(target_os = "macos", feature = "isolated-release"))]
@@ -564,3 +613,7 @@ pub fn refresh_file_identity() -> Result<(), String> {
     *OWNER_CACHE.lock().map_err(|_| "身份档案暂不可读")? = None;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "face/tests.rs"]
+mod tests;

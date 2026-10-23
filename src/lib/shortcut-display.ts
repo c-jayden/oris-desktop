@@ -14,7 +14,11 @@ const macModifiers: Record<string, { symbol: string; name: string }> = {
 export function shortcutDisplay(value: string, isMac: boolean) {
   const keys = value.split("+")
   return {
-    text: isMac ? keys.map(key => macModifiers[key]?.symbol ?? key).join("") : value,
-    accessible: keys.map(key => isMac ? macModifiers[key]?.name ?? key : key).join(" + "),
+    text: isMac
+      ? keys.map((key) => macModifiers[key]?.symbol ?? key).join("")
+      : value,
+    accessible: keys
+      .map((key) => (isMac ? (macModifiers[key]?.name ?? key) : key))
+      .join(" + "),
   }
 }

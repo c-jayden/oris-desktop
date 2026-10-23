@@ -1,0 +1,292 @@
+//! Settings, mute intent and persisted preference changes.
+use super::*;
+
+impl Core {
+    pub async fn set_muted(&self, muted: bool) -> Result<(), String> {
+        self.update_settings(json!({"muted":muted})).await?;
+        Ok(())
+    }
+    pub(super) async fn mute_immediately(&self) {
+        let mut rt = self.runtime.lock().await;
+        {
+            let intent = self
+                .mute_intent
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if *intent && !rt.muted {
+                rt.muted = true;
+                rt.generation = rt.generation.wrapping_add(1);
+                rt.manual_grant = None;
+                rt.manual_batch = false;
+                rt.manual_batch_jobs.clear();
+            }
+        }
+        drop(rt);
+        self.changed();
+    }
+    pub(super) fn request_mute(&self, muted: bool) {
+        let mut intent = self
+            .mute_intent
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        *intent = muted;
+        if muted {
+            self.player.set_muted(true);
+        }
+    }
+    pub async fn toggle_muted(&self) -> Result<(), String> {
+        let _control = self.settings_control.lock().await;
+        let muted = self.runtime.lock().await.muted;
+        self.request_mute(!muted);
+        if !muted {
+            self.mute_immediately().await;
+        }
+        self.update_settings_locked(json!({"muted":!muted}), None)
+            .await?;
+        Ok(())
+    }
+    pub async fn update_settings(&self, patch: Value) -> Result<Settings, String> {
+        if self.is_stopping() {
+            return Err("Service is stopping".into());
+        }
+        let expected = crate::app::context::expected_settings_revision();
+        // Versioned form writes check before any platform side effect. The
+        // separate unversioned safety mute path retains its immediate barrier.
+        if let Some(expected) = expected {
+            let _control = self.settings_control.lock().await;
+            if self.db.settings_revision().await? != expected {
+                return Err(
+                    "CONFIGURATION_CONFLICT: Settings changed; reload before saving".into(),
+                );
+            }
+            let patch = config::normalize_mute_patch(patch);
+            if let Some(muted) = patch.get("muted").and_then(Value::as_bool) {
+                self.request_mute(muted);
+                if muted {
+                    self.mute_immediately().await;
+                }
+            }
+            return self.update_settings_locked(patch, Some(expected)).await;
+        }
+        let patch = config::normalize_mute_patch(patch);
+        if let Some(muted) = patch.get("muted").and_then(Value::as_bool) {
+            self.request_mute(muted);
+            if muted {
+                self.mute_immediately().await;
+            }
+        }
+        let _control = self.settings_control.lock().await;
+        self.update_settings_locked(patch, None).await
+    }
+    async fn update_settings_locked(
+        &self,
+        patch: Value,
+        expected: Option<u64>,
+    ) -> Result<Settings, String> {
+        if self.is_stopping() {
+            return Err("Service is stopping".into());
+        }
+        #[cfg(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        ))]
+        let patch = config::filter_settings_patch(patch)?;
+        let mut guard = self.settings.write().await;
+        let old = guard.clone();
+        let update_shortcuts = patch.get("shortcuts").is_some();
+        let explicit_theme = patch.get("theme").is_some();
+        #[cfg(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        ))]
+        let base = if self.db.files.is_some() {
+            self.db.settings().await?
+        } else {
+            guard.clone()
+        };
+        #[cfg(not(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        )))]
+        let base = guard.clone();
+        let mut value = serde_json::to_value(base).map_err(|e| e.to_string())?;
+        // Preserve an immediate mute even if an earlier persistence attempt failed.
+        value["muted"] = json!(self.runtime.lock().await.muted);
+        deep_merge(&mut value, patch);
+        value["paused"] = json!(false);
+        value["quiet"] = json!(false);
+        let persisted: Settings = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        let mut new = persisted.clone();
+        #[cfg(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        ))]
+        config::apply_environment(&mut new);
+        config::validate(&new)?;
+        if update_shortcuts {
+            self.host
+                .replace_shortcuts(&old.shortcuts, &new.shortcuts)?;
+        }
+        let mute_changed = self.runtime.lock().await.muted != new.muted;
+        if mute_changed && new.muted {
+            self.player.set_muted(true);
+            let mut rt = self.runtime.lock().await;
+            rt.muted = true;
+            rt.generation = rt.generation.wrapping_add(1);
+            rt.manual_batch = false;
+            rt.manual_batch_jobs.clear();
+        }
+        if new.autostart != old.autostart {
+            let result = self.host.set_autostart(new.autostart);
+            if let Err(error) = result {
+                if update_shortcuts {
+                    let _ = self.host.replace_shortcuts(&new.shortcuts, &old.shortcuts);
+                }
+                return Err(error.to_string());
+            }
+        }
+        if let Err(error) = self
+            .db
+            .save_settings_intent(&persisted, expected, explicit_theme)
+            .await
+        {
+            if update_shortcuts {
+                let _ = self.host.replace_shortcuts(&new.shortcuts, &old.shortcuts);
+            }
+            self.restore_autostart(&old, &new);
+            return Err(error);
+        }
+        *guard = new.clone();
+        if old.output_language != new.output_language
+            || old.summary.base_url != new.summary.base_url
+            || old.summary.model != new.summary.model
+            || old.summary.context_tokens != new.summary.context_tokens
+        {
+            self.db.invalidate_translation_tasks().await?;
+        }
+        if old.output_language != new.output_language {
+            native::set_ui_language(&new.output_language);
+        }
+        drop(guard);
+        {
+            let mut rt = self.runtime.lock().await;
+            let intent = self
+                .mute_intent
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            // A late unmute save cannot revoke a newer immediate mute request.
+            if new.muted == *intent {
+                rt.muted = new.muted;
+                self.player.set_muted(new.muted);
+            }
+        }
+        if update_shortcuts {
+            self.runtime.lock().await.shortcut_error = None;
+        }
+        if serde_json::to_value(&old.speech).ok() != serde_json::to_value(&new.speech).ok()
+            || old.output_language != new.output_language
+            || (new.muted && (mute_changed || !old.muted))
+            || old.presence_enabled != new.presence_enabled
+            || old.quiet_schedule_enabled != new.quiet_schedule_enabled
+            || old.quiet_start != new.quiet_start
+            || old.quiet_end != new.quiet_end
+            || old.camera_assist_enabled != new.camera_assist_enabled
+            || old.idle_seconds != new.idle_seconds
+            || old.camera_device_id != new.camera_device_id
+            || (!old.pause_during_meetings && new.pause_during_meetings)
+        {
+            self.player.stop_now();
+            self.requeue_active("播报规则已改变，等待条件满足").await?;
+            self.db.begin_backlog().await?;
+        }
+        if old.presence_enabled != new.presence_enabled
+            || old.camera_assist_enabled != new.camera_assist_enabled
+            || old.idle_seconds != new.idle_seconds
+            || old.camera_device_id != new.camera_device_id
+        {
+            let mut rt = self.runtime.lock().await;
+            invalidate(&mut rt, "unknown", "在场检测设置已更改");
+            rt.camera.observation = None;
+        }
+        if old.camera_device_id != new.camera_device_id {
+            crate::platform::camera::stop_preview(None)?;
+            crate::platform::camera::reset_default_binding()?;
+        }
+        self.changed();
+        Ok(new)
+    }
+    pub async fn adopt_legacy_theme(&self, theme: String) -> Result<(), String> {
+        self.require_history_unlocked().await?;
+        #[cfg(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        ))]
+        {
+            let _control = self.settings_control.lock().await;
+            if self.is_stopping() {
+                return Err("Service is stopping".into());
+            }
+            let expected = crate::app::context::expected_settings_revision()
+                .ok_or("CONFIGURATION_CONFLICT: Read settings before adopting a legacy theme")?;
+            if let Some(mut settings) = self.db.adopt_theme_checked(theme, expected).await? {
+                config::apply_environment(&mut settings);
+                self.settings.write().await.theme = settings.theme;
+                self.changed();
+            }
+        }
+        #[cfg(not(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        )))]
+        {
+            let _ = theme;
+        }
+        Ok(())
+    }
+    pub async fn clear_override(&self, variable: &str) -> Result<(), String> {
+        #[cfg(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        ))]
+        {
+            let _control = self.settings_control.lock().await;
+            let expected = crate::app::context::expected_settings_revision()
+                .ok_or("CONFIGURATION_CONFLICT: Read settings before changing an override")?;
+            if self.db.settings_revision().await? != expected {
+                return Err(
+                    "CONFIGURATION_CONFLICT: Settings changed; reload before saving".into(),
+                );
+            }
+            let undo = config::clear_file_override(variable)?;
+            if let Err(error) = self.update_settings_locked(json!({}), Some(expected)).await {
+                // Do not undo a committed setting just because later device/cache cleanup failed.
+                if self.db.settings_revision().await.ok() == Some(expected)
+                    && crate::storage::env_file::global()?.undo(undo).is_err()
+                {
+                    if let Some(files) = &self.db.files {
+                        files.block();
+                    }
+                    return Err(
+                        "Override rollback failed; restart and inspect configuration".into(),
+                    );
+                }
+                return Err(error);
+            }
+            self.changed();
+            Ok(())
+        }
+        #[cfg(not(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        )))]
+        {
+            let _ = variable;
+            Err("Managed overrides unavailable on this host".into())
+        }
+    }
+    fn restore_autostart(&self, old: &Settings, new: &Settings) {
+        if old.autostart != new.autostart {
+            let _ = self.host.set_autostart(old.autostart);
+        }
+    }
+}

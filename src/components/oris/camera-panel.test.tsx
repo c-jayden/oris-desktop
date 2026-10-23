@@ -60,9 +60,14 @@ describe("native camera preview lifecycle", () => {
       error: null,
     })
     mount()
-    await waitFor(() => expect(screen.getByRole("button", { name: "测试摄像头" })).toBeEnabled())
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "测试摄像头" })).toBeEnabled()
+    )
     fireEvent.click(screen.getByRole("button", { name: "测试摄像头" }))
-    expect(await screen.findByAltText("当前摄像头实时画面")).toHaveAttribute("src", "data:image/png;base64,AAAA")
+    expect(await screen.findByAltText("当前摄像头实时画面")).toHaveAttribute(
+      "src",
+      "data:image/png;base64,AAAA"
+    )
   })
   it("starts only after a click and closes its own session on unmount", async () => {
     const view = mount()

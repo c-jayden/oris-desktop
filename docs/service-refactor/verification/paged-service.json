@@ -1,0 +1,19 @@
+{
+  "checks": {
+    "metadata_has_no_message_bodies": true,
+    "stable_pages_cover_59_pending_records": true,
+    "multi_megabyte_original_round_trips": true,
+    "control_interleaves_with_large_body": true,
+    "native_workers_disabled": true
+  },
+  "counts": {
+    "queued": 59,
+    "total": 65,
+    "unspoken": 59
+  },
+  "metadata_bytes": 3687,
+  "original_bytes": 1470000,
+  "limits": [
+    "Synthetic fixture only; no native device, source worker, model, real mailbox or installed app was exercised."
+  ]
+}

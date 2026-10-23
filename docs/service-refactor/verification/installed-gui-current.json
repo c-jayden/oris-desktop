@@ -1,0 +1,27 @@
+{
+  "date": "2026-10-23",
+  "build_id": "refactor-qa-ea3ee1b7-b535-48ce-b05b-ce7586afd0d9",
+  "method": "Observed packaged GUI through native accessibility automation with independent authenticated CLI/process checks.",
+  "checks": {
+    "gui_mutation_confirmed_in_service": true,
+    "backend_stopped_for_reconnect_test": true,
+    "gui_reconnect_did_not_autostart": true,
+    "gui_exit_observed_by_process_absence": true,
+    "backend_survived_gui_exit": true,
+    "reopened_client_stopped": true,
+    "primary_reopen_kept_backend_pid": true,
+    "final_client_stopped": true,
+    "final_service_stopped": true,
+    "owned_launchd_unloaded": true,
+    "fixture_registrations_removed": true,
+    "primary_reopened_messages_and_mute_observed": true
+  },
+  "observation": "Both synthetic migrated/latest records were visible; detail, muted state, disconnected state and restored state were observed.",
+  "automation_caveat": "An accessibility read after Quit reopened the client. This was detected by process identity and that copy was closed. Later Quit checks used process absence without a subsequent accessibility read. This is not evidence that the Service reopened it.",
+  "scope_caveat": "The tool-reopened client environment was not revalidated before closing. Real default control owner-token and socket paths were checked by metadata only and both were absent. No real credential contents were read.",
+  "limits": [
+    "Private synthetic HOME/data/application paths and disabled source/device workers only.",
+    "Explicit private-HOME primary launch; no real-user Finder launch, genuine old-GUI upgrade or physical permission/device acceptance.",
+    "Development ad-hoc signatures only. No Developer ID, notarization or production release acceptance."
+  ]
+}

@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "format": "prettier --write \"**/*.{ts,tsx}\"",
+    "format": "prettier --write \"src/**/*.{ts,tsx,css,json}\" \"*.{ts,js,json,html}\" \"scripts/**/*.mjs\"",
     "typecheck": "tsc -b --noEmit",
     "preview": "vite preview",
     "tauri": "node scripts/tauri.mjs",
@@ -16,7 +16,15 @@
     "test:watch": "vitest --exclude '**/.release-builds/**'",
     "native:prepare": "python3 scripts/bundle-native-prepare.py",
     "icons:generate": "node scripts/generate-icons.mjs",
-    "test:signing": "node --test scripts/run-signed.check.mjs"
+    "test:signing": "node --test scripts/run-signed.check.mjs",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx,css,json}\" \"*.{ts,js,json,html}\" \"scripts/**/*.mjs\"",
+    "format:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml",
+    "format:rust:check": "cargo fmt --manifest-path src-tauri/Cargo.toml -- --check",
+    "format:python": "uv tool run --from ruff==0.17.2 ruff format scripts",
+    "format:python:check": "uv tool run --from ruff==0.17.2 ruff format --check scripts",
+    "lint:rust": "python3 scripts/cargo-low-disk.py clippy --all-targets --features isolated-release -- -D warnings",
+    "audit:i18n": "node scripts/audit-i18n.mjs",
+    "test:tooling": "node --test scripts/*.check.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",
@@ -26,6 +34,7 @@
     "cn": "^0.3.2",
     "date-fns": "^4.4.0",
     "lucide-react": "^1.47.0",
+    "marked": "^18.1.1",
     "pinyin-pro": "^3.29.4",
     "radix-ui": "^1.6.7",
     "react": "^19.2.8",

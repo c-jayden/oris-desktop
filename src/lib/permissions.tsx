@@ -57,22 +57,34 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
   const inFlight = useRef<Promise<boolean> | null>(null)
   const lastCheck = useRef(0)
   const lastGranted = useRef(false)
-  const trailing = useRef<ReturnType<typeof setTimeout>|null>(null)
-  const checkAgain = useRef<()=>Promise<boolean>>(()=>Promise.resolve(false))
+  const trailing = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const checkAgain = useRef<() => Promise<boolean>>(() =>
+    Promise.resolve(false)
+  )
   // Share one active permission request so refresh events cannot return out of order.
   const checkPermissions = useCallback((): Promise<boolean> => {
     if (preview) return Promise.resolve(false)
     if (inFlight.current) return inFlight.current
-    const remaining=2000-(Date.now()-lastCheck.current)
-    if(remaining>0){if(!trailing.current)trailing.current=setTimeout(()=>{trailing.current=null;if(mounted.current)void checkAgain.current()},remaining);return Promise.resolve(lastGranted.current)}
-    lastCheck.current=Date.now()
+    const remaining = 2000 - (Date.now() - lastCheck.current)
+    if (remaining > 0) {
+      if (!trailing.current)
+        trailing.current = setTimeout(() => {
+          trailing.current = null
+          if (mounted.current) void checkAgain.current()
+        }, remaining)
+      return Promise.resolve(lastGranted.current)
+    }
+    lastCheck.current = Date.now()
     if (mounted.current) setChecking(true)
     const task = (async () => {
       try {
-        const [next] = await Promise.all([api.permissions(), Promise.allSettled([api.recheckNotifications(), api.recheckSms()])])
+        const [next] = await Promise.all([
+          api.permissions(),
+          Promise.allSettled([api.recheckNotifications(), api.recheckSms()]),
+        ])
         if (!mounted.current) return false
         const granted = allPermissionsGranted(next)
-        lastGranted.current=granted
+        lastGranted.current = granted
         setReport(next)
         setError(null)
         // Already-granted permissions may pass at startup. A missing permission closes the gate.
@@ -100,7 +112,9 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
     inFlight.current = task
     return task
   }, [preview])
-  useEffect(()=>{checkAgain.current=checkPermissions},[checkPermissions])
+  useEffect(() => {
+    checkAgain.current = checkPermissions
+  }, [checkPermissions])
   useEffect(() => {
     mounted.current = true
     let active = true
@@ -113,14 +127,21 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
     queueMicrotask(check)
     window.addEventListener("focus", check)
     document.addEventListener("visibilitychange", visible)
-    const timer = preview ? undefined : window.setInterval(() => { if(document.visibilityState === "visible")check() }, 60000)
+    const timer = preview
+      ? undefined
+      : window.setInterval(() => {
+          if (document.visibilityState === "visible") check()
+        }, 60000)
     return () => {
       active = false
       mounted.current = false
       window.removeEventListener("focus", check)
       document.removeEventListener("visibilitychange", visible)
       window.clearInterval(timer)
-      if(trailing.current){clearTimeout(trailing.current);trailing.current=null}
+      if (trailing.current) {
+        clearTimeout(trailing.current)
+        trailing.current = null
+      }
     }
   }, [preview, checkPermissions])
   // Only a manual refresh controls the refresh button's loading state.

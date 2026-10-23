@@ -1,0 +1,24 @@
+{
+  "checks": {
+    "native_client_carries_source_revision": true,
+    "stale_gui_draft_rejected": true,
+    "draft_text_remained_visible": true,
+    "concurrent_writer_value_preserved": true,
+    "reopen_reads_latest_version": true,
+    "reviewed_gui_save_commits_next_revision": true,
+    "gui_exit_keeps_service_running": true
+  },
+  "source_revision_sequence": [
+    1,
+    2,
+    3
+  ],
+  "viewport_points": [
+    900,
+    760
+  ],
+  "limits": [
+    "Unique ad-hoc QA app and private synthetic fixture only.",
+    "Native/source workers disabled; muted; no real mailbox, device capture, model call or production install."
+  ]
+}

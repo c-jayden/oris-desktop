@@ -1,9 +1,21 @@
+mod history;
+use history::header_message;
+#[cfg(test)]
+use history::{history_dates, original_worker};
+pub use history::{history_headers, history_index, history_messages, history_original};
+mod body;
+use body::read_message;
+pub use body::{body_usable, suspect_encoded_body};
+#[cfg(test)]
+use body::{decode_text_part, html_text, TextPart};
 // Read new email without marking it as read. Keep large attachments out of memory.
 use crate::domain::model::MailConfig;
 #[path = "mail_protocol.rs"]
 mod protocol;
 use crate::storage::secrets::{environment_secret, get_secret};
-use imap_proto::types::{BodyContentCommon, BodyStructure, ContentEncoding, MessageSection, SectionPath};
+use imap_proto::types::{
+    BodyContentCommon, BodyStructure, ContentEncoding, MessageSection, SectionPath,
+};
 use mailparse::MailHeaderMap;
 use native_tls::{TlsConnector, TlsStream};
 use serde::{Deserialize, Serialize};
@@ -17,8 +29,8 @@ use std::sync::{
 use std::time::Duration;
 
 const IO_TIMEOUT: Duration = Duration::from_secs(20);
-const MAX_HEADER_BYTES: usize = 16 * 1024;
-const MAX_BODY_BYTES: usize = 64 * 1024;
+const MAX_HEADER_BYTES: usize = 128 * 1024;
+const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_MESSAGES_PER_BATCH: usize = 50;
 const UID_WINDOW: u32 = 1_000;
 
@@ -51,12 +63,43 @@ impl imap::extensions::idle::SetReadTimeout for BoundedTlsStream {
     }
 }
 
-type Session = imap::Session<BoundedTlsStream>;
+type RawSession = imap::Session<BoundedTlsStream>;
+struct Session {
+    inner: RawSession,
+    #[cfg(all(
+        any(target_os = "macos", target_os = "windows"),
+        feature = "isolated-release"
+    ))]
+    _credential: Option<crate::storage::env_file::CredentialLease>,
+}
+impl std::ops::Deref for Session {
+    type Target = RawSession;
+    fn deref(&self) -> &RawSession {
+        &self.inner
+    }
+}
+impl std::ops::DerefMut for Session {
+    fn deref_mut(&mut self) -> &mut RawSession {
+        &mut self.inner
+    }
+}
+#[cfg(all(
+    any(target_os = "macos", target_os = "windows"),
+    feature = "isolated-release"
+))]
+fn credential_lease(
+    config: &MailConfig,
+) -> Result<Option<crate::storage::env_file::CredentialLease>, String> {
+    crate::storage::env_file::global()
+        .ok()
+        .map(|env| env.lease(&config.secret_env))
+        .transpose()
+}
 
 pub(crate) type IdleSockets = Arc<Mutex<HashMap<String, TcpStream>>>;
 
-// Only the IDLE connection is registered. Refreshing never interrupts an active
-// poll, so one worker remains the sole writer of each mailbox cursor.
+// Live IDLE and manual original reads use separate registries. Refreshing live
+// mail never interrupts an active poll or a manual original read.
 struct IdleInterrupt {
     sockets: IdleSockets,
     key: String,
@@ -65,7 +108,12 @@ struct IdleInterrupt {
 }
 
 impl IdleInterrupt {
-    fn new(source_id: &str, sockets: IdleSockets, epoch: Arc<AtomicU64>, observed_epoch: u64) -> Self {
+    fn new(
+        source_id: &str,
+        sockets: IdleSockets,
+        epoch: Arc<AtomicU64>,
+        observed_epoch: u64,
+    ) -> Self {
         Self {
             sockets,
             key: format!("{source_id}:{}", uuid::Uuid::new_v4()),
@@ -79,12 +127,21 @@ impl IdleInterrupt {
     }
 
     fn check(&self) -> Result<(), String> {
-        if self.requested() { Err("IMAP refresh requested".into()) } else { Ok(()) }
+        if self.requested() {
+            Err("IMAP refresh requested".into())
+        } else {
+            Ok(())
+        }
     }
 
     fn register(&self, stream: &TcpStream) -> Result<(), String> {
-        let copy = stream.try_clone().map_err(|_| "Could not register IMAP refresh connection".to_string())?;
-        let mut sockets = self.sockets.lock().map_err(|_| "IMAP refresh registry is unavailable".to_string())?;
+        let copy = stream
+            .try_clone()
+            .map_err(|_| "Could not register IMAP refresh connection".to_string())?;
+        let mut sockets = self
+            .sockets
+            .lock()
+            .map_err(|_| "IMAP refresh registry is unavailable".to_string())?;
         // Refresh increments the epoch before locking this map. It either sees
         // this socket or this check observes the already requested refresh.
         if self.requested() {
@@ -170,10 +227,22 @@ pub(crate) fn password(config: &MailConfig) -> Result<String, String> {
     if let Some(secret) = environment_secret(&config.secret_env) {
         return Ok(secret);
     }
-    #[cfg(all(target_os = "macos", feature = "isolated-release"))]
-    if config.credential_mode == "reference" { return Err("邮箱引用的环境变量尚未配置；请检查 .env 或启动环境".into()); }
-    get_secret(&format!("mail:{}", if config.credential_id.is_empty() { &config.id } else { &config.credential_id }))?
-        .ok_or_else(|| "IMAP password or authorization code is not configured".into())
+    #[cfg(all(
+        any(target_os = "macos", target_os = "windows"),
+        feature = "isolated-release"
+    ))]
+    if config.credential_mode == "reference" {
+        return Err("邮箱引用的环境变量尚未配置；请检查 .env 或启动环境".into());
+    }
+    get_secret(&format!(
+        "mail:{}",
+        if config.credential_id.is_empty() {
+            &config.id
+        } else {
+            &config.credential_id
+        }
+    ))?
+    .ok_or_else(|| "IMAP password or authorization code is not configured".into())
 }
 
 // Open a TLS connection and sign in. The polling code selects the mailbox later.
@@ -181,17 +250,39 @@ fn connect(config: &MailConfig) -> Result<Session, String> {
     connect_with_interruptor(config, None)
 }
 
-fn connect_with_interruptor(config: &MailConfig, interrupt: Option<&IdleInterrupt>) -> Result<Session, String> {
+fn connect_with_interruptor(
+    config: &MailConfig,
+    interrupt: Option<&IdleInterrupt>,
+) -> Result<Session, String> {
     protocol::guarded("建立连接", || connect_inner(config, interrupt))
 }
 
-fn connect_inner(config: &MailConfig, interrupt: Option<&IdleInterrupt>) -> Result<Session, String> {
-    if let Some(interrupt) = interrupt { interrupt.check()?; }
+fn connect_inner(
+    config: &MailConfig,
+    interrupt: Option<&IdleInterrupt>,
+) -> Result<Session, String> {
+    #[cfg(all(
+        any(target_os = "macos", target_os = "windows"),
+        feature = "isolated-release"
+    ))]
+    let _read = credential_lease(config)?;
+    if let Some(interrupt) = interrupt {
+        interrupt.check()?;
+    }
     let secret = password(config)?;
     connect_authenticated(config, interrupt, &secret)
 }
 
-fn connect_authenticated(config: &MailConfig, interrupt: Option<&IdleInterrupt>, secret: &str) -> Result<Session, String> {
+fn connect_authenticated(
+    config: &MailConfig,
+    interrupt: Option<&IdleInterrupt>,
+    secret: &str,
+) -> Result<Session, String> {
+    #[cfg(all(
+        any(target_os = "macos", target_os = "windows"),
+        feature = "isolated-release"
+    ))]
+    let credential = credential_lease(config)?;
     validate_config(config)?;
     let addresses: Vec<_> = (config.host.as_str(), config.port)
         .to_socket_addrs()
@@ -200,14 +291,19 @@ fn connect_authenticated(config: &MailConfig, interrupt: Option<&IdleInterrupt>,
         .collect();
     let mut connected = None;
     for address in addresses {
-        if let Some(interrupt) = interrupt { interrupt.check()?; }
+        if let Some(interrupt) = interrupt {
+            interrupt.check()?;
+        }
         if let Ok(stream) = TcpStream::connect_timeout(&address, Duration::from_secs(5)) {
             connected = Some(stream);
             break;
         }
     }
-    let stream = connected.ok_or_else(|| "IMAP TCP 连接失败，请检查网络、代理和 TLS 端口".to_string())?;
-    if let Some(interrupt) = interrupt { interrupt.register(&stream)?; }
+    let stream =
+        connected.ok_or_else(|| "IMAP TCP 连接失败，请检查网络、代理和 TLS 端口".to_string())?;
+    if let Some(interrupt) = interrupt {
+        interrupt.register(&stream)?;
+    }
     stream
         .set_read_timeout(Some(IO_TIMEOUT))
         .map_err(|_| "Could not set IMAP read timeout".to_string())?;
@@ -218,26 +314,42 @@ fn connect_authenticated(config: &MailConfig, interrupt: Option<&IdleInterrupt>,
         .min_protocol_version(Some(native_tls::Protocol::Tlsv12))
         .build()
         .map_err(|_| "Could not initialize IMAP TLS".to_string())?;
-    let stream = protocol::guarded("TLS 握手", || tls
-        .connect(&config.host, stream)
-        .map_err(|_| "IMAP TLS 握手或证书校验失败，请检查服务器和网络代理".to_string()))?;
+    let stream = protocol::guarded("TLS 握手", || {
+        tls.connect(&config.host, stream)
+            .map_err(|_| "IMAP TLS 握手或证书校验失败，请检查服务器和网络代理".to_string())
+    })?;
     let mut client = imap::Client::new(BoundedTlsStream(protocol::CapabilityStream::new(stream)));
     client
         .read_greeting()
         .map_err(|error| protocol::classify("服务器问候", error))?;
-    protocol::guarded("认证", || client.login(&config.username, &secret)
-        .map_err(|(error, _)| protocol::classify("认证", error)))
+    let inner = protocol::guarded("认证", || {
+        client
+            .login(&config.username, secret)
+            .map_err(|(error, _)| protocol::classify("认证", error))
+    })?;
+    Ok(Session {
+        inner,
+        #[cfg(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        ))]
+        _credential: credential,
+    })
 }
-
 
 // Move blocking email work onto a worker thread so other app tasks can continue.
 pub async fn poll(config: &MailConfig, cursor: Option<&MailCursor>) -> Result<MailBatch, String> {
-    log::info!("IMAP_OPERATION source={} stage=poll", &crate::storage::db::token_hash(&config.id)[..12]);
+    log::info!(
+        "IMAP_OPERATION source={} stage=poll",
+        &crate::storage::db::token_hash(&config.id)[..12]
+    );
     let config = config.clone();
     let cursor = cursor.cloned();
     tokio::task::spawn_blocking(move || {
         let mut session = connect(&config)?;
-        let result = protocol::guarded("收取邮件", || poll_session(&mut session, &config.mailbox, cursor.as_ref()));
+        let result = protocol::guarded("收取邮件", || {
+            poll_session(&mut session, &config.mailbox, cursor.as_ref())
+        });
         protocol::finish(&mut session, result.is_ok());
         result
     })
@@ -331,268 +443,23 @@ fn poll_session(
     Ok(batch)
 }
 
-#[derive(Clone)]
-struct TextPart {
-    path: Vec<u32>,
-    is_html: bool,
-    octets: u32,
-    encoding: String,
-    charset: Option<String>,
-}
-
-fn attachment(common: &BodyContentCommon<'_>) -> bool {
-    let named = |parameters: &imap_proto::types::BodyParams<'_>| {
-        parameters.as_ref().is_some_and(|values| {
-            values.iter().any(|(name, _)| {
-                let name = name.to_ascii_lowercase();
-                name == "name"
-                    || name.starts_with("name*")
-                    || name == "filename"
-                    || name.starts_with("filename*")
-            })
-        })
-    };
-    named(&common.ty.params)
-        || common.disposition.as_ref().is_some_and(|disposition| {
-            !disposition.ty.eq_ignore_ascii_case("inline") || named(&disposition.params)
-        })
-}
-
-// Find text sections in the email structure, skipping attachment sections.
-fn text_parts(structure: &BodyStructure<'_>, path: &[u32], output: &mut Vec<TextPart>) {
-    if path.len() > 16 || output.len() >= 100 {
-        return;
-    }
-    match structure {
-        BodyStructure::Text { common, other, .. } if !attachment(common) => {
-            if common.ty.subtype.eq_ignore_ascii_case("plain")
-                || common.ty.subtype.eq_ignore_ascii_case("html")
-            {
-                output.push(TextPart {
-                    path: if path.is_empty() {
-                        vec![1]
-                    } else {
-                        path.to_vec()
-                    },
-                    is_html: common.ty.subtype.eq_ignore_ascii_case("html"),
-                    octets: other.octets,
-                    encoding: match other.transfer_encoding {ContentEncoding::QuotedPrintable=>"quoted-printable",ContentEncoding::Base64=>"base64",ContentEncoding::EightBit=>"8bit",ContentEncoding::Binary=>"binary",ContentEncoding::SevenBit=>"7bit",ContentEncoding::Other(value)=>value}.to_owned(),
-                    charset: common.ty.params.as_ref().and_then(|values|values.iter().find(|(key,_)|key.eq_ignore_ascii_case("charset")).map(|(_,value)|value.to_string())),
-                });
-            }
-        }
-        BodyStructure::Multipart { common, bodies, .. } if !attachment(common) => {
-            for (index, body) in bodies.iter().take(100).enumerate() {
-                let mut nested = path.to_vec();
-                nested.push(index as u32 + 1);
-                text_parts(body, &nested, output);
-            }
-        }
-        // Attached messages and all non-text parts are deliberately ignored.
-        _ => {}
-    }
-}
-
-// Fetch limited header and text data without marking the message as read.
-fn read_message<T: Read + Write>(session: &mut imap::Session<T>, uid: u32) -> Result<Option<MailMessage>, String> {
-    let metadata = session
-        .uid_fetch(
-            uid.to_string(),
-            format!("(UID BODYSTRUCTURE BODY.PEEK[HEADER]<0.{MAX_HEADER_BYTES}>)"),
-        )
-        .map_err(|_| "Could not fetch IMAP message metadata".to_string())?;
-    let Some(message) = metadata.iter().find(|message| message.uid == Some(uid)) else {
-        // A message deleted between SEARCH and FETCH does not block the cursor.
-        return Ok(None);
-    };
-    let header = message.header().unwrap_or_default();
-    if header.len() > MAX_HEADER_BYTES {
-        return Err("IMAP server exceeded the requested header size limit".into());
-    }
-    let mut result = header_message(uid, header);
-    let mut parts = Vec::new();
-    if let Some(structure) = message.bodystructure() {
-        text_parts(structure, &[], &mut parts);
-    }
-    let selected = parts
-        .iter()
-        .find(|part| !part.is_html && part.octets>0)
-        .or_else(|| parts.iter().find(|part|part.octets>0))
-        .or_else(|| parts.first())
-        .cloned();
-    drop(metadata);
-    let Some(part) = selected else {
-        result.body = "[No readable text body. Attachments were not fetched.]".into();
-        return Ok(Some(result));
-    };
-    let section = part
-        .path
-        .iter()
-        .map(u32::to_string)
-        .collect::<Vec<_>>()
-        .join(".");
-    let content = session.uid_fetch(uid.to_string(), format!("(UID BODY.PEEK[{section}.MIME]<0.{MAX_HEADER_BYTES}> BODY.PEEK[{section}]<0.{MAX_BODY_BYTES}>)"))
-        .map_err(|_| "Could not fetch IMAP text body".to_string())?;
-    let Some(message) = content.iter().find(|message| message.uid == Some(uid)) else {
-        return Ok(None);
-    };
-    let mime = message
-        .section(&SectionPath::Part(
-            part.path.clone(),
-            Some(MessageSection::Mime),
-        ))
-        .unwrap_or_default();
-    let body = message
-        .section(&SectionPath::Part(part.path.clone(), None))
-        .unwrap_or_default();
-    if mime.len() > MAX_HEADER_BYTES || body.len() > MAX_BODY_BYTES {
-        return Err("IMAP server exceeded the requested text size limit".into());
-    }
-    result.body = decode_text_part(&part, mime, body).unwrap_or_else(|_| "[Text body could not be decoded. Attachments were not fetched.]".into());
-    Ok(Some(result))
-}
-
-// BODYSTRUCTURE remains authoritative when a server omits a part's MIME headers.
-// Decode once from MIME metadata, never by guessing from text that resembles QP/base64.
-fn decode_text_part(part:&TextPart,mime:&[u8],body:&[u8])->Result<String,String>{
-    let headers=mailparse::parse_headers(mime).map(|(h,_)|h).unwrap_or_default();
-    let encoding=headers.get_first_value("Content-Transfer-Encoding").unwrap_or_else(||part.encoding.clone()).trim().to_ascii_lowercase();
-    if !["quoted-printable","base64","7bit","8bit","binary"].contains(&encoding.as_str()){return Err("unsupported transfer encoding".into());}
-    let content_type=headers.get_first_value("Content-Type").unwrap_or_else(||format!("text/{}",if part.is_html{"html"}else{"plain"}));
-    let parsed=mailparse::parse_content_type(&content_type);
-    let charset=parsed.params.get("charset").cloned().or_else(||part.charset.clone()).unwrap_or_else(||"utf-8".into());
-    if charset.contains(['\r','\n','"']) {return Err("invalid charset".into());}
-    let truncated=part.octets as usize>body.len();
-    let mut encoded=body.to_vec();
-    if truncated && encoding=="quoted-printable" {
-        if encoded.ends_with(b"="){encoded.pop();}
-        else if encoded.len()>=2 && encoded[encoded.len()-2]==b'=' && encoded[encoded.len()-1].is_ascii_hexdigit(){encoded.truncate(encoded.len()-2);}
-    }
-    if truncated && encoding=="base64" {encoded.retain(|b|!b.is_ascii_whitespace());encoded.truncate(encoded.len()/4*4);}
-    let mut raw=format!("Content-Type: text/plain; charset=\"{charset}\"\r\nContent-Transfer-Encoding: {encoding}\r\n\r\n").into_bytes();raw.extend_from_slice(&encoded);
-    let mail=mailparse::parse_mail(&raw).map_err(|_|"invalid MIME")?;
-    let mut decoded=mail.get_body_raw().map_err(|_|"invalid transfer encoding")?;
-    let decoder=encoding_rs::Encoding::for_label(charset.as_bytes()).ok_or("unsupported charset")?;
-    if truncated && decoder==encoding_rs::UTF_8 {
-        if let Err(error)=std::str::from_utf8(&decoded){if error.error_len().is_none(){decoded.truncate(error.valid_up_to());}}
-    }
-    let (text,errors)=decoder.decode_without_bom_handling(&decoded);if errors{return Err("invalid charset data".into());}
-    let text=if part.is_html {html_text(&text)}else{text.into_owned()};
-    let mut excerpt:String=text.chars().filter(|c|!c.is_control()||matches!(*c,'\n'|'\t'|'\r')).take(8_000).collect();
-    if truncated||text.chars().count()>8_000{excerpt.push_str("\n[Body excerpt truncated.]");}
-    Ok(excerpt)
-}
-
-pub fn body_usable(message:&MailMessage)->bool {
-    !message.body.replace("[Body excerpt truncated.]", "").trim().is_empty() && !message.body.starts_with("[No readable text body.") && !message.body.starts_with("[Text body could not be decoded.") && !suspect_encoded_body(&message.body)
-}
-// Legacy cached messages may predate MIME metadata fallback. Do not decode them heuristically.
-pub fn suspect_encoded_body(body:&str)->bool {
-    let bytes=body.as_bytes();let escaped=bytes.windows(3).filter(|v|v[0]==b'='&&v[1].is_ascii_hexdigit()&&v[2].is_ascii_hexdigit()).count();
-    escaped>=8 && escaped*3>bytes.len()/2
-}
-
-// No HTML is rendered and no remote resources are requested.
-// Turn HTML email into plain text suitable for summarizing or speaking.
-fn html_text(html: &str) -> String {
-    let mut result = String::new();
-    let mut remaining = html;
-    let mut ignored: Option<String> = None;
-    while !remaining.is_empty() {
-        if remaining.starts_with("<!--") {
-            remaining = remaining
-                .find("-->")
-                .map_or("", |end| &remaining[end + 3..]);
-        } else if remaining.starts_with('<') {
-            let Some(end) = remaining.find('>') else {
-                break;
-            };
-            let tag = remaining[1..end].trim().to_ascii_lowercase();
-            let name = tag
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .trim_end_matches('/');
-            if matches!(name, "script" | "style" | "head") {
-                ignored = Some(name.to_string());
-            } else if ignored
-                .as_ref()
-                .is_some_and(|name| tag.starts_with(&format!("/{name}")))
-            {
-                ignored = None;
-            } else if ignored.is_none()
-                && matches!(
-                    name,
-                    "br" | "p" | "/p" | "div" | "/div" | "li" | "/li" | "tr"
-                )
-            {
-                result.push('\n');
-            }
-            remaining = &remaining[end + 1..];
-        } else {
-            let end = remaining.find('<').unwrap_or(remaining.len());
-            if ignored.is_none() {
-                result.push_str(&remaining[..end]);
-            }
-            remaining = &remaining[end..];
-        }
-    }
-    decode_entities(&result)
-        .lines()
-        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn decode_entities(text: &str) -> String {
-    let mut output = String::new();
-    let mut rest = text;
-    while let Some(index) = rest.find('&') {
-        output.push_str(&rest[..index]);
-        rest = &rest[index..];
-        let Some(end) = rest.find(';').filter(|end| *end < 12) else {
-            output.push('&');
-            rest = &rest[1..];
-            continue;
-        };
-        let entity = &rest[1..end];
-        let decoded = match entity {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" | "#39" => Some('\''),
-            "nbsp" => Some(' '),
-            value if value.starts_with("#x") || value.starts_with("#X") => {
-                u32::from_str_radix(&value[2..], 16)
-                    .ok()
-                    .and_then(char::from_u32)
-            }
-            value if value.starts_with('#') => value[1..].parse().ok().and_then(char::from_u32),
-            _ => None,
-        };
-        if let Some(character) = decoded {
-            output.push(character);
-        } else {
-            output.push_str(&rest[..=end]);
-        }
-        rest = &rest[end + 1..];
-    }
-    output.push_str(rest);
-    output
-}
-
 pub async fn test(config: &MailConfig) -> Result<String, String> {
     test_with_secret(config, password(config)?).await
 }
 
 pub async fn test_with_secret(config: &MailConfig, mut secret: String) -> Result<String, String> {
-    log::info!("IMAP_OPERATION source={} stage=connection_test", &crate::storage::db::token_hash(&config.id)[..12]);
+    log::info!(
+        "IMAP_OPERATION source={} stage=connection_test",
+        &crate::storage::db::token_hash(&config.id)[..12]
+    );
     let config = config.clone();
     tokio::task::spawn_blocking(move || {
-        let connection = protocol::guarded("测试连接", || connect_authenticated(&config, None, &secret));
-        unsafe { secret.as_bytes_mut().fill(0); }
+        let connection = protocol::guarded("测试连接", || {
+            connect_authenticated(&config, None, &secret)
+        });
+        unsafe {
+            secret.as_bytes_mut().fill(0);
+        }
         let mut session = connection?;
         let result: Result<String, String> = protocol::guarded("邮箱测试", || {
             protocol::examine(&mut session, &config.mailbox)?;
@@ -624,7 +491,9 @@ pub async fn wait_for_change(
     epoch: Arc<AtomicU64>,
     observed_epoch: u64,
 ) -> Result<bool, String> {
-    if epoch.load(Ordering::SeqCst) != observed_epoch { return Ok(true); }
+    if epoch.load(Ordering::SeqCst) != observed_epoch {
+        return Ok(true);
+    }
     let config = config.clone();
     let idle_epoch = epoch.clone();
     let wait_seconds = seconds.clamp(1, 60);
@@ -640,28 +509,45 @@ pub async fn wait_for_change(
                     .map_err(|error| protocol::classify("查询服务器能力", error))?
                     .has_str("IDLE");
                 interrupt.check()?;
-                if !supports_idle { return Ok(None); }
+                if !supports_idle {
+                    return Ok(None);
+                }
                 let outcome = session
                     .idle()
                     .map_err(|_| "Could not start IMAP IDLE".to_string())?
                     .wait_with_timeout(Duration::from_secs(wait_seconds))
-                    .map_err(|_| "IMAP IDLE connection ended; reconnecting is required".to_string())?;
-                Ok(Some(matches!(outcome, imap::extensions::idle::WaitOutcome::MailboxChanged)))
+                    .map_err(|_| {
+                        "IMAP IDLE connection ended; reconnecting is required".to_string()
+                    })?;
+                Ok(Some(matches!(
+                    outcome,
+                    imap::extensions::idle::WaitOutcome::MailboxChanged
+                )))
             });
-            if !interrupt.requested() { protocol::finish(&mut session, result.is_ok()); }
+            if !interrupt.requested() {
+                protocol::finish(&mut session, result.is_ok());
+            }
             result
         })();
         // Socket shutdown is the successful wakeup path, not a mail failure.
-        if interrupt.requested() { Ok(Some(true)) } else { result }
+        if interrupt.requested() {
+            Ok(Some(true))
+        } else {
+            result
+        }
     })
     .await
     .map_err(|error| protocol::worker_error("后台工作线程", error))?;
-    if epoch.load(Ordering::SeqCst) != observed_epoch { return Ok(true); }
+    if epoch.load(Ordering::SeqCst) != observed_epoch {
+        return Ok(true);
+    }
     match idle_result? {
         Some(changed) => Ok(changed),
         None => {
             for _ in 0..wait_seconds {
-                if epoch.load(Ordering::SeqCst) != observed_epoch { return Ok(true); }
+                if epoch.load(Ordering::SeqCst) != observed_epoch {
+                    return Ok(true);
+                }
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
             Ok(epoch.load(Ordering::SeqCst) != observed_epoch)
@@ -670,183 +556,25 @@ pub async fn wait_for_change(
 }
 
 #[cfg(test)]
-mod refresh_tests {
-    use super::*;
-    use std::net::TcpListener;
-
-    // Loopback sockets exercise shutdown ownership without an IMAP account.
-    #[test]
-    fn refresh_shuts_down_the_registered_socket_and_cleanup_is_scoped() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let (_server, _) = listener.accept().unwrap();
-        client.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
-        let sockets = Arc::new(Mutex::new(HashMap::new()));
-        let epoch = Arc::new(AtomicU64::new(0));
-        let first = IdleInterrupt::new("mail", sockets.clone(), epoch.clone(), 0);
-        first.register(&client).unwrap();
-        let second = IdleInterrupt::new("mail", sockets.clone(), epoch.clone(), 0);
-        second.register(&client).unwrap();
-        drop(first);
-        assert_eq!(sockets.lock().unwrap().len(), 1);
-        epoch.fetch_add(1, Ordering::SeqCst);
-        for stream in sockets.lock().unwrap().values() { stream.shutdown(Shutdown::Both).unwrap(); }
-        let mut byte = [0_u8];
-        assert!(!matches!(client.read(&mut byte), Ok(count) if count > 0));
-        assert!(second.requested());
-        drop(second);
-        assert!(sockets.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn refresh_before_registration_cannot_be_lost() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let (_server, _) = listener.accept().unwrap();
-        let sockets = Arc::new(Mutex::new(HashMap::new()));
-        let epoch = Arc::new(AtomicU64::new(1));
-        let interrupt = IdleInterrupt::new("mail", sockets.clone(), epoch, 0);
-        assert!(interrupt.register(&client).is_err());
-        assert!(sockets.lock().unwrap().is_empty());
-    }
-}
-
-#[derive(Debug,Clone,Serialize,Deserialize)]
-pub struct HistoryIndex { pub uid_validity:u32, pub uids:Vec<u32> }
-pub fn history_dates(from:&str,through:&str)->Result<(String,String),String>{
-    let start=chrono::NaiveDate::parse_from_str(from,"%Y-%m-%d").map_err(|_|"开始日期无效")?;
-    let end=chrono::NaiveDate::parse_from_str(through,"%Y-%m-%d").map_err(|_|"结束日期无效")?;
-    if end<start || (end-start).num_days()>365 {return Err("请选择不超过366天的有效日期范围".into());}
-    let exclusive=end.succ_opt().ok_or("日期超出范围")?;
-    Ok((start.format("%d-%b-%Y").to_string(),exclusive.format("%d-%b-%Y").to_string()))
-}
-pub async fn history_index(config:&MailConfig,from:&str,through:&str)->Result<HistoryIndex,String>{
-    let (from,to)=history_dates(from,through)?;let config=config.clone();
-    tokio::task::spawn_blocking(move||{
-        let mut session=connect(&config)?;
-        let result=protocol::guarded("历史邮件范围检查",||{
-            let mailbox=protocol::examine(&mut session,&config.mailbox)?;
-            let uid_validity=mailbox.uid_validity.filter(|v|*v>0).ok_or("邮箱没有提供有效的UIDVALIDITY")?;
-            let found=session.uid_search(format!("SINCE {from} BEFORE {to}")).map_err(|e|protocol::classify("历史邮件查询",e))?;
-            if found.len()>5000 {return Err("范围内超过5000封邮件，请缩小日期范围；尚未读取正文或调用AI".into());}
-            let mut uids:Vec<_>=found.into_iter().collect();uids.sort_unstable();
-            Ok(HistoryIndex{uid_validity,uids})
-        });protocol::finish(&mut session,result.is_ok());result
-    }).await.map_err(|e|protocol::worker_error("历史范围检查",e))?
-}
-pub async fn history_messages(config:&MailConfig,validity:u32,uids:Vec<u32>)->Result<Vec<MailMessage>,String>{
-    if uids.len()>50{return Err("历史读取批次过大".into());}let config=config.clone();
-    tokio::task::spawn_blocking(move||{
-        let mut session=connect(&config)?;
-        let result=protocol::guarded("历史邮件只读读取",||{
-            let mailbox=protocol::examine(&mut session,&config.mailbox)?;
-            if mailbox.uid_validity!=Some(validity){return Err("邮箱版本已改变，请重新检查日期范围；没有修改实时游标".into());}
-            let mut messages=Vec::new();for uid in uids {if let Some(message)=read_message(&mut session,uid)?{messages.push(message);}}
-            Ok(messages)
-        });protocol::finish(&mut session,result.is_ok());result
-    }).await.map_err(|e|protocol::worker_error("历史邮件读取",e))?
-}
+#[path = "mail/refresh_tests.rs"]
+mod refresh_tests;
 
 #[cfg(test)]
-mod history_range_tests {
-    #[test]
-    fn historical_dates_are_bounded_and_end_date_is_inclusive(){
-        assert_eq!(super::history_dates("2026-10-01","2026-10-07").unwrap(),("01-Oct-2026".into(),"08-Oct-2026".into()));
-        assert!(super::history_dates("2026-10-08","2026-10-07").is_err());
-        assert!(super::history_dates("2024-01-01","2026-10-07").is_err());
-        assert!(super::history_dates("2026-10-01\r\nSTORE","2026-10-07").is_err());
-    }
-}
+#[path = "mail/history_range_tests.rs"]
+mod history_range_tests;
 
 #[cfg(test)]
-mod readonly_history_protocol_tests {
-    use super::*;
-    struct Script { bytes:std::io::Cursor<Vec<u8>>, sent:Arc<Mutex<Vec<u8>>> }
-    impl Read for Script {fn read(&mut self,out:&mut[u8])->std::io::Result<usize>{self.bytes.read(out)}}
-    impl Write for Script {fn write(&mut self,bytes:&[u8])->std::io::Result<usize>{self.sent.lock().unwrap().extend_from_slice(bytes);Ok(bytes.len())}fn flush(&mut self)->std::io::Result<()>{Ok(())}}
-    #[test]
-    fn historical_search_and_body_read_use_examine_and_peek_without_write_commands(){
-        let header="Subject: Fixture\r\nFrom: fixture@example.com\r\nDate: Thu, 15 Oct 2026 10:00:00 +0000\r\n\r\n";
-        let mime="Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n";
-        let transcript=format!("* OK fixture\r\na1 OK login\r\n* 1 EXISTS\r\n* OK [UIDVALIDITY 10] valid\r\na2 OK [READ-ONLY] opened\r\n* SEARCH 7\r\na3 OK search\r\n* 1 FETCH (UID 7 BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 5 1) BODY[HEADER] {{{}}}\r\n{})\r\na4 OK metadata\r\n* 1 FETCH (UID 7 BODY[1.MIME] {{{}}}\r\n{} BODY[1] {{5}}\r\nhello)\r\na5 OK body\r\n",header.len(),header,mime.len(),mime);
-        let sent=Arc::new(Mutex::new(Vec::new()));let stream=Script{bytes:std::io::Cursor::new(transcript.into_bytes()),sent:sent.clone()};let mut client=imap::Client::new(stream);client.read_greeting().unwrap();let mut session=client.login("fixture","fixture").map_err(|_|()).unwrap();assert_eq!(protocol::examine(&mut session,"INBOX").unwrap().uid_validity,Some(10));let (from,to)=history_dates("2026-10-09","2026-10-15").unwrap();assert_eq!(session.uid_search(format!("SINCE {from} BEFORE {to}")).unwrap().len(),1);let message=read_message(&mut session,7).unwrap().unwrap();assert_eq!(message.body,"hello");assert_eq!(message.subject,"Fixture");
-        let commands=String::from_utf8(sent.lock().unwrap().clone()).unwrap();assert!(commands.contains("EXAMINE"));assert!(commands.contains("BODY.PEEK[HEADER]"));assert!(commands.contains("BODY.PEEK[1]"));for forbidden in ["SELECT ","STORE ","EXPUNGE","APPEND ","BODY[1]"]{assert!(!commands.contains(forbidden),"unexpected {forbidden}");}
-    }
-    #[test]
-    fn multipart_plain_qp_decodes_when_server_omits_mime_headers(){
-        let header="Subject: Fixture\r\nFrom: fixture@example.test\r\n\r\n";
-        let body="=E4=BD=A0=E5=A5=BD";
-        let structure=format!("((\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"8BIT\" 4 1)(\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"QUOTED-PRINTABLE\" {} 1) \"ALTERNATIVE\")",body.len());
-        let transcript=format!("* OK fixture\r\na1 OK login\r\n* 1 FETCH (UID 7 BODYSTRUCTURE {structure} BODY[HEADER] {{{}}}\r\n{header})\r\na2 OK metadata\r\n* 1 FETCH (UID 7 BODY[2] {{{}}}\r\n{body})\r\na3 OK body\r\n",header.len(),body.len());
-        let sent=Arc::new(Mutex::new(Vec::new()));let mut client=imap::Client::new(Script{bytes:std::io::Cursor::new(transcript.into_bytes()),sent:sent.clone()});client.read_greeting().unwrap();let mut session=client.login("fixture","fixture").map_err(|_|()).unwrap();
-        assert_eq!(read_message(&mut session,7).unwrap().unwrap().body,"你好");
-        let commands=String::from_utf8(sent.lock().unwrap().clone()).unwrap();assert!(commands.contains("BODY.PEEK[2]"));assert!(!commands.contains("BODY.PEEK[1]"));assert!(!commands.contains("STORE "));
-    }
-
-}
-
-fn header_message(uid:u32,header:&[u8])->MailMessage {
-    let headers=mailparse::parse_headers(header).map(|(headers,_)|headers).unwrap_or_default();
-    let value=|name:&str|headers.get_first_value(name).unwrap_or_default().chars().take(500).collect::<String>();
-    MailMessage{uid,subject:value("Subject"),from:value("From"),date:value("Date"),body:String::new()}
-}
-pub async fn history_headers(config:&MailConfig,validity:u32,uids:Vec<u32>)->Result<Vec<MailMessage>,String>{
-    if uids.len()>5000{return Err("邮件范围过大".into());}if uids.is_empty(){return Ok(vec![]);}
-    let config=config.clone();
-    tokio::task::spawn_blocking(move||{
-        let mut session=connect(&config)?;
-        let result=protocol::guarded("读取邮件标题",||{
-            if protocol::examine(&mut session,&config.mailbox)?.uid_validity!=Some(validity){return Err("邮箱版本已改变，请重新检查范围".into());}
-            let mut output=Vec::new();
-            for batch in uids.chunks(50){
-                let sequence=batch.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-                let records=session.uid_fetch(sequence,format!("(UID BODY.PEEK[HEADER]<0.{MAX_HEADER_BYTES}>)")).map_err(|e|protocol::classify("读取邮件标题",e))?;
-                for record in records.iter(){if let Some(uid)=record.uid.filter(|id|batch.contains(id)){let header=record.header().ok_or("服务器没有返回邮件头，请重试")?;if header.len()>MAX_HEADER_BYTES || (header.len()==MAX_HEADER_BYTES && !header.ends_with(b"\r\n\r\n")){return Err("邮件头超过读取上限，无法完整读取标题".into());}output.push(header_message(uid,header));}}
-            }
-            Ok(output)
-        });protocol::finish(&mut session,result.is_ok());result
-    }).await.map_err(|e|protocol::worker_error("读取邮件标题",e))?
-}
+#[path = "mail/readonly_history_protocol_tests.rs"]
+mod readonly_history_protocol_tests;
 
 #[cfg(test)]
-mod metadata_decode_tests {
-    #[test]
-    fn headers_decode_mime_subjects_without_inventing_a_subject(){
-        let message=super::header_message(1,b"Subject: =?UTF-8?B?5rWL6K+V6YKu5Lu2?=\r\nFrom: sender@example.test\r\nDate: Thu, 15 Oct 2026 10:00:00 +0000\r\n\r\n");
-        assert_eq!(message.subject,"测试邮件");assert!(message.body.is_empty());
-        assert_eq!(super::header_message(2,b"From: sender@example.test\r\n\r\n").subject,"");
-    }
-}
+#[path = "mail/metadata_decode_tests.rs"]
+mod metadata_decode_tests;
 
 #[cfg(test)]
-mod mime_decoding_tests {
-    use super::*;
-    fn part(encoding:&str,charset:&str,size:usize)->TextPart{TextPart{path:vec![1],is_html:false,octets:size as u32,encoding:encoding.into(),charset:Some(charset.into())}}
-    #[test]
-    fn missing_mime_uses_bodystructure_encoding_and_charset_once(){
-        let qp=b"=E4=BD=A0=E5=A5=BD=\r\n=EF=BC=81";
-        assert_eq!(decode_text_part(&part("quoted-printable","utf-8",qp.len()),b"",qp).unwrap(),"你好！");
-        let encoded=b"5L2g5aW977yB";
-        assert_eq!(decode_text_part(&part("base64","utf-8",encoded.len()),b"",encoded).unwrap(),"你好！");
-        let literal=b"Example =E4=BD=A0 remains literal.";
-        assert_eq!(decode_text_part(&part("7bit","utf-8",literal.len()),b"",literal).unwrap(),String::from_utf8_lossy(literal));
-        let latin=b"caf=E9";assert_eq!(decode_text_part(&part("quoted-printable","iso-8859-1",latin.len()),b"",latin).unwrap(),"café");
-    }
-    #[test]
-    fn bounded_transfer_and_utf8_tails_do_not_leak_encoded_fragments(){
-        let qp=b"=E4=BD=A0=E5=A5=BD=E";let p=part("quoted-printable","utf-8",qp.len()+10);
-        assert_eq!(decode_text_part(&p,b"",qp).unwrap(),"你好\n[Body excerpt truncated.]");
-        let qp=b"=E4=BD=A0=E5";assert_eq!(decode_text_part(&part("quoted-printable","utf-8",100),b"",qp).unwrap(),"你\n[Body excerpt truncated.]");
-        assert!(decode_text_part(&part("base64","utf-8",4),b"",b"!!!!").is_err());
-        assert!(decode_text_part(&part("7bit","unknown-charset",1),b"",b"x").is_err());
-        let encoded=b"5L2g5aW977";assert_eq!(decode_text_part(&part("base64","utf-8",100),b"",encoded).unwrap(),"你好\n[Body excerpt truncated.]");
-    }
-    #[test]
-    fn html_is_text_only_and_plaintext_remains_preferred(){
-        let html=b"<head><style>x</style></head><p>Hello</p><script>bad()</script><p>world &amp; team</p><img src='https://fixture.invalid/image'>";
-        let mut p=part("8bit","utf-8",html.len());p.is_html=true;let value=decode_text_part(&p,b"",html).unwrap();assert_eq!(value,"Hello\nworld & team");
-        assert!(!value.contains("bad"));assert!(!value.contains("http"));
-        let qp="=E4=BD=A0=E5=A5=BD=E4=BD=A0=E5=A5=BD";assert!(suspect_encoded_body(qp));
-        assert!(!suspect_encoded_body("正常说明：示例编码 =E4=BD=A0，不应再次解码。"));
-    }
-}
+#[path = "mail/mime_decoding_tests.rs"]
+mod mime_decoding_tests;
+
+#[cfg(test)]
+#[path = "mail/original_deadline_tests.rs"]
+mod original_deadline_tests;

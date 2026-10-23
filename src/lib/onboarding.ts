@@ -9,7 +9,8 @@ export function sourceReady(snapshot: Snapshot, source: Source): boolean {
       snapshot.diagnostics.notification_access.available === true &&
       Boolean(source.config.bundle_id)
     )
-  if (source.kind === "sms") return snapshot.diagnostics.sms?.status === "watching"
+  if (source.kind === "sms")
+    return snapshot.diagnostics.sms?.status === "watching"
   if (source.kind === "mail")
     return Boolean(
       source.config.password_configured &&
@@ -26,7 +27,9 @@ export function sourceReady(snapshot: Snapshot, source: Source): boolean {
 export function setupSteps(snapshot: Snapshot) {
   const voice = Boolean(snapshot.onboarding?.voice_tested)
   const source = snapshot.sources.some((item) => sourceReady(snapshot, item))
-  const modeReady = !snapshot.settings.presence_enabled || !snapshot.settings.camera_assist_enabled ||
+  const modeReady =
+    !snapshot.settings.presence_enabled ||
+    !snapshot.settings.camera_assist_enabled ||
     (snapshot.presence.enrolled && !snapshot.presence.identity_storage_error)
   const sample = Boolean(snapshot.onboarding?.sample_completed)
   return [
@@ -36,7 +39,9 @@ export function setupSteps(snapshot: Snapshot) {
       description: !snapshot.settings.presence_enabled
         ? t("手动播报：由你决定播放时间")
         : snapshot.settings.camera_assist_enabled
-          ? modeReady ? t("摄像头辅助：识别主人后保持在场") : t("摄像头辅助需要先录入本人身份")
+          ? modeReady
+            ? t("摄像头辅助：识别主人后保持在场")
+            : t("摄像头辅助需要先录入本人身份")
           : t("默认根据键鼠活动自动播报，无需摄像头"),
       completed: modeReady,
       page: "settings",

@@ -50,7 +50,9 @@ export function ConfirmDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{systemText(content?.title)}</DialogTitle>
-          <DialogDescription>{systemText(content?.description)}</DialogDescription>
+          <DialogDescription>
+            {systemText(content?.description)}
+          </DialogDescription>
         </DialogHeader>
         {error && (
           <Alert variant="destructive">
@@ -59,7 +61,8 @@ export function ConfirmDialog({
         )}
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={onClose}>
-            {t("取消")}</Button>
+            {t("取消")}
+          </Button>
           <BusyButton
             busy={busy}
             variant={content?.destructive ? "destructive" : "default"}

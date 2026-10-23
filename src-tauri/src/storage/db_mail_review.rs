@@ -78,12 +78,12 @@ fn item(row: &rusqlite::Row) -> rusqlite::Result<ItemRow> {
     ))
 }
 fn decoded(row: ItemRow) -> Result<ReviewItem, String> {
-    let mut item=ReviewItem {
+    let mut item = ReviewItem {
         key: row.0,
         uid: row.1,
         state: row.2,
         message: row.3.map(decode).transpose()?,
-        analysis: row.4.and_then(|raw|decode(raw).ok()),
+        analysis: row.4.and_then(|raw| decode(raw).ok()),
         error: row.5,
         summary_owner: row.6,
         notification_job: row.7,
@@ -92,16 +92,30 @@ fn decoded(row: ItemRow) -> Result<ReviewItem, String> {
         body_state: row.10,
         body_error: row.11,
     };
-    if let Some(analysis)=&mut item.analysis {
-        if crate::domain::mail_policy::is_verification_mail(analysis,item.message.as_ref().or(item.header.as_ref())) {
-            analysis.category="low".into();analysis.summary=if analysis.output_language=="en" {"Historical verification code notification; it will not be copied automatically."}else{"历史验证码通知，不会自动复制。"}.into();
-            analysis.purpose=Some(crate::domain::mail_policy::Purpose{kind:"verification_code".into(),evidence:analysis.evidence.clone(),substantive_notice:false});
+    if let Some(analysis) = &mut item.analysis {
+        if crate::domain::mail_policy::is_verification_mail(
+            analysis,
+            item.message.as_ref().or(item.header.as_ref()),
+        ) {
+            analysis.category = "low".into();
+            analysis.summary = if analysis.output_language == "en" {
+                "Historical verification code notification; it will not be copied automatically."
+            } else {
+                "历史验证码通知，不会自动复制。"
+            }
+            .into();
+            analysis.purpose = Some(crate::domain::mail_policy::Purpose {
+                kind: "verification_code".into(),
+                evidence: analysis.evidence.clone(),
+                substantive_notice: false,
+            });
         }
     }
     Ok(item)
 }
 const COLUMNS:&str="l.key,l.uid,l.analysis_state,l.message_json,l.analysis_json,l.error,l.summary_owner,l.notification_job,l.reminded_at,l.header_json,l.body_state,l.body_error";
 impl Database {
+    #[cfg(test)]
     pub async fn create_review(&self, run: ReviewRun, uids: Vec<u32>) -> Result<(), String> {
         self.call(move|c|{
         let tx=c.transaction().map_err(error)?;
@@ -122,6 +136,7 @@ impl Database {
         })
         .await
     }
+    #[cfg(test)]
     pub async fn reviews(&self) -> Result<Vec<ReviewRun>, String> {
         self.call(|c| {
             list_json(
@@ -276,349 +291,6 @@ impl Database {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn run(id: &str, account: &str, validity: u32, total: usize) -> ReviewRun {
-        ReviewRun { output_language: "zh".into(),
-            id: id.into(),
-            source_id: "mail".into(),
-            source_name: "Fixture".into(),
-            account_label: "fixture@example.com".into(),
-            from: "2026-10-01".into(),
-            through: "2026-10-07".into(),
-            account: account.into(),
-            mailbox: "INBOX".into(),
-            uid_validity: validity,
-            state: "ready".into(),
-            total,
-            completed: 0,
-            failed: 0,
-            error: None,
-            created_at: now_ms(),
-            updated_at: now_ms(),
-            attempt: String::new(),
-            model: String::new(),
-        }
-    }
-    fn message(uid: u32) -> MailMessage {
-        MailMessage {
-            uid,
-            subject: "Review request".into(),
-            from: "fixture@example.com".into(),
-            date: "2026-10-03".into(),
-            body: "Please reply by 2026-10-10.".into(),
-        }
-    }
-    fn analysis() -> Analysis {
-        Analysis { output_language: "zh".into(),
-            purpose: None, verification: None,
-            basis:"body".into(),fallback_reason:None,
-            category: "action".into(),
-            summary: "请回复".into(),
-            reason: "原文请求回复".into(),
-            evidence: "Please reply".into(),
-            deadline: Some("2026-10-10".into()),
-        }
-    }
-    #[tokio::test]
-    async fn overlapping_ranges_share_successes_failures_retry_and_new_replies_are_independent() {
-        let root = tempfile::tempdir().unwrap();
-        let db = Database::open(&root.path().join("db")).unwrap();
-        db.set_meta("mail_cursor:live", "unchanged").await.unwrap();
-        db.create_review(run("a", "account", 10, 2), vec![1, 2])
-            .await
-            .unwrap();
-        db.create_review(run("b", "account", 10, 3), vec![1, 2, 3])
-            .await
-            .unwrap();
-        let key = db
-            .cache_mail("account", "INBOX", 10, message(1))
-            .await
-            .unwrap();
-        assert!(db.claim_mail(&key, "a").await.unwrap());
-        assert!(!db.claim_mail(&key, "b").await.unwrap());
-        db.finish_mail(&key, "a", Err("fixture failure".into()))
-            .await
-            .unwrap();
-        assert!(db.claim_mail(&key, "b").await.unwrap());
-        db.finish_mail(&key, "b", Ok(analysis())).await.unwrap();
-        assert!(!db.claim_mail(&key, "a").await.unwrap());
-        let item = db.review_item(&key).await.unwrap();
-        assert_eq!(item.summary_owner.as_deref(), Some("b"));
-        assert!(item.notification_job.is_none());
-        assert!(item.reminded_at.is_none());
-        let reply = db
-            .cache_mail("account", "INBOX", 10, message(3))
-            .await
-            .unwrap();
-        assert!(db.claim_mail(&reply, "b").await.unwrap());
-        assert_ne!(key, reply);
-        let reset = db
-            .cache_mail("account", "INBOX", 11, message(1))
-            .await
-            .unwrap();
-        assert_ne!(key, reset);
-        assert!(db.claim_mail(&reset, "reset").await.unwrap());
-        assert_ne!(
-            key,
-            db.cache_mail("other", "INBOX", 10, message(1))
-                .await
-                .unwrap()
-        );
-        assert_ne!(
-            key,
-            db.cache_mail("account", "Archive", 10, message(1))
-                .await
-                .unwrap()
-        );
-        assert_eq!(
-            db.meta("mail_cursor:live").await.unwrap().as_deref(),
-            Some("unchanged")
-        );
-        assert!(db.jobs().await.unwrap().is_empty());
-    }
-    #[tokio::test]
-    async fn cleared_history_cannot_be_resurrected_by_late_analysis_and_cancel_attempts_are_stable()
-    {
-        let root = tempfile::tempdir().unwrap();
-        let db = Database::open(&root.path().join("db")).unwrap();
-        db.create_review(run("a", "account", 1, 1), vec![1])
-            .await
-            .unwrap();
-        db.queue_review("a").await.unwrap();
-        let stale = db.review("a").await.unwrap();
-        db.cancel_review("a").await.unwrap();
-        db.update_review(stale.clone()).await.unwrap();
-        assert_eq!(db.review("a").await.unwrap().state, "cancelled");
-        db.queue_review("a").await.unwrap();
-        let fresh = db.review("a").await.unwrap();
-        assert_ne!(stale.attempt, fresh.attempt);
-        db.update_review(stale).await.unwrap();
-        assert_eq!(db.review("a").await.unwrap().attempt, fresh.attempt);
-        let key = db
-            .cache_mail("account", "INBOX", 1, message(1))
-            .await
-            .unwrap();
-        assert!(db.claim_mail(&key, "a").await.unwrap());
-        db.clear_history().await.unwrap();
-        db.finish_mail(&key, "a", Ok(analysis())).await.unwrap();
-        let item = db.review_item(&key).await.unwrap();
-        assert!(item.message.is_none());
-        assert!(item.analysis.is_none());
-        assert!(db.reviews().await.unwrap().is_empty());
-    }
-    #[tokio::test]
-    async fn realtime_receipt_is_global_to_mail_identity_and_separate_from_history_analysis() {
-        let root = tempfile::tempdir().unwrap();
-        let db = Database::open(&root.path().join("db")).unwrap();
-        let make = |id: &str| Source {
-            id: id.into(),
-            name: id.into(),
-            kind: "mail".into(),
-            enabled: true,
-            sensitivity: "normal".into(),
-            summary_enabled: false,
-            token_hint: None,
-            created_at: 1,
-            config: serde_json::to_value(MailConfig {
-                id: id.into(),
-                host: "imap.example.com".into(),
-                username: "fixture@example.com".into(),
-                ..Default::default()
-            })
-            .unwrap(),
-        };
-        let first = make("first");
-        let second = make("second");
-        db.save_source(&first, None).await.unwrap();
-        db.save_source(&second, None).await.unwrap();
-        let key = db
-            .cache_mail("account", "INBOX", 1, message(1))
-            .await
-            .unwrap();
-        let input = Incoming {
-            body: "Fixture body".into(),
-            event_id: Some("mail-1".into()),
-            mail_identity: Some(key.clone()),
-            ..Default::default()
-        };
-        let (job, created) = db
-            .ingest(first, input.clone(), "event".into(), None, 0)
-            .await
-            .unwrap();
-        assert!(created);
-        let (same, created) = db
-            .ingest(second, input, "event".into(), None, 0)
-            .await
-            .unwrap();
-        assert!(!created);
-        assert_eq!(same.id, job.id);
-        assert_eq!(db.jobs().await.unwrap().len(), 1);
-        assert!(db.claim_mail(&key, "history").await.unwrap());
-        db.finish_mail(&key, "history", Ok(analysis()))
-            .await
-            .unwrap();
-        let mut complete = job.clone();
-        complete.status = "completed".into();
-        db.call(move |conn| write_job(conn, &complete))
-            .await
-            .unwrap();
-        let item = db.review_item(&key).await.unwrap();
-        assert_eq!(item.summary_owner.as_deref(), Some("history"));
-        assert_eq!(item.notification_job.as_deref(), Some(job.id.as_str()));
-        assert!(item.reminded_at.is_some());
-        db.clear_history().await.unwrap();
-        assert!(db.review_item(&key).await.unwrap().reminded_at.is_none());
-    }
-}
-
-#[cfg(test)]
-mod legacy_receipt_tests {
-    use super::*;
-    #[tokio::test]
-    async fn adding_the_processing_ledger_preserves_old_idempotency_fingerprints() {
-        let root = tempfile::tempdir().unwrap();
-        let db = Database::open(&root.path().join("db")).unwrap();
-        let source = Source {
-            id: "mail".into(),
-            name: "Fixture".into(),
-            kind: "mail".into(),
-            enabled: true,
-            sensitivity: "normal".into(),
-            summary_enabled: false,
-            token_hint: None,
-            created_at: 1,
-            config: serde_json::to_value(MailConfig {
-                id: "mail".into(),
-                host: "imap.example.com".into(),
-                username: "fixture@example.com".into(),
-                ..Default::default()
-            })
-            .unwrap(),
-        };
-        db.save_source(&source, None).await.unwrap();
-        let input = Incoming {
-            body: "original mail body".into(),
-            event_id: Some("legacy-key".into()),
-            ..Default::default()
-        };
-        let (old, _) = db
-            .ingest(source.clone(), input.clone(), "event".into(), None, 0)
-            .await
-            .unwrap();
-        let key = db
-            .cache_mail(
-                "account",
-                "INBOX",
-                1,
-                MailMessage {
-                    uid: 1,
-                    subject: "Fixture".into(),
-                    from: "Fixture".into(),
-                    date: String::new(),
-                    body: "original mail body".into(),
-                },
-            )
-            .await
-            .unwrap();
-        let mut updated = input;
-        updated.mail_identity = Some(key.clone());
-        let (retried, created) = db
-            .ingest(source, updated, "event".into(), None, 0)
-            .await
-            .unwrap();
-        assert!(!created);
-        assert_eq!(retried.id, old.id);
-        assert_eq!(
-            db.review_item(&key)
-                .await
-                .unwrap()
-                .notification_job
-                .as_deref(),
-            Some(old.id.as_str())
-        );
-    }
-}
-
-#[cfg(test)]
-mod filtered_receipt_tests {
-    use super::*;
-    #[tokio::test]
-    async fn filtered_mail_does_not_claim_a_reminder_and_block_an_allowed_source() {
-        let root = tempfile::tempdir().unwrap();
-        let db = Database::open(&root.path().join("db")).unwrap();
-        let make = |id: &str| Source {
-            id: id.into(),
-            name: id.into(),
-            kind: "mail".into(),
-            enabled: true,
-            sensitivity: "normal".into(),
-            summary_enabled: false,
-            token_hint: None,
-            created_at: 1,
-            config: serde_json::to_value(MailConfig {
-                id: id.into(),
-                host: "imap.example.com".into(),
-                username: "fixture@example.com".into(),
-                ..Default::default()
-            })
-            .unwrap(),
-        };
-        let mut filtered = make("filtered");
-        filtered.config["exclude_keywords"] = serde_json::json!(["fixture"]);
-        let allowed = make("allowed");
-        db.save_source(&filtered, None).await.unwrap();
-        db.save_source(&allowed, None).await.unwrap();
-        let key = db
-            .cache_mail(
-                "account",
-                "INBOX",
-                1,
-                MailMessage {
-                    uid: 1,
-                    subject: "Fixture".into(),
-                    from: "fixture".into(),
-                    date: String::new(),
-                    body: "fixture body".into(),
-                },
-            )
-            .await
-            .unwrap();
-        let input = Incoming {
-            body: "fixture body".into(),
-            event_id: Some("mail-1".into()),
-            mail_identity: Some(key.clone()),
-            ..Default::default()
-        };
-        let (skip, _) = db
-            .ingest(filtered, input.clone(), "event".into(), None, 0)
-            .await
-            .unwrap();
-        assert_eq!(skip.status, "skipped");
-        assert!(db
-            .review_item(&key)
-            .await
-            .unwrap()
-            .notification_job
-            .is_none());
-        let (job, created) = db
-            .ingest(allowed, input, "event".into(), None, 0)
-            .await
-            .unwrap();
-        assert!(created);
-        assert_eq!(job.status, "pending_summary");
-        assert_eq!(
-            db.review_item(&key)
-                .await
-                .unwrap()
-                .notification_job
-                .as_deref(),
-            Some(job.id.as_str())
-        );
-    }
-}
-
 impl Database {
     pub async fn review_contains(&self, run: &str, key: &str) -> Result<bool, String> {
         let run = run.to_owned();
@@ -669,100 +341,6 @@ impl Database {
     }
 }
 
-#[cfg(test)]
-mod body_loading_tests {
-    use super::*;
-    #[tokio::test]
-    async fn metadata_and_on_demand_body_are_independent_of_analysis_and_cursor() {
-        let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(&dir.path().join("db")).unwrap();
-        let run = ReviewRun { output_language: "zh".into(),
-            id: "body-run".into(),
-            source_id: "mail".into(),
-            source_name: "Fixture".into(),
-            account_label: "fixture".into(),
-            from: "2026-10-01".into(),
-            through: "2026-10-15".into(),
-            account: "account".into(),
-            mailbox: "INBOX".into(),
-            uid_validity: 10,
-            state: "ready".into(),
-            total: 1,
-            completed: 0,
-            failed: 0,
-            error: None,
-            created_at: 1,
-            updated_at: 1,
-            attempt: String::new(),
-            model: String::new(),
-        };
-        db.create_review(run.clone(), vec![82]).await.unwrap();
-        db.set_meta("mail_cursor:fixture", "unchanged")
-            .await
-            .unwrap();
-        let mut header = MailMessage {
-            uid: 82,
-            subject: "真实标题".into(),
-            from: "sender@example.test".into(),
-            date: "2026-10-15".into(),
-            body: String::new(),
-        };
-        db.cache_review_headers(run.clone(), vec![header.clone()], vec![82])
-            .await
-            .unwrap();
-        let key = identity("account", "INBOX", 10, 82);
-        let item = db.review_item(&key).await.unwrap();
-        assert_eq!(item.header.unwrap().subject, "真实标题");
-        assert!(item.message.is_none());
-        assert_eq!(item.body_state, "not_loaded");
-        assert_eq!(item.state, "pending");
-        db.set_review_body(&run.id, &key, Err("fixture network error".into()))
-            .await
-            .unwrap();
-        assert_eq!(db.review_item(&key).await.unwrap().body_state, "failed");
-        header.body = "只读正文".into();
-        db.set_review_body(&run.id, &key, Ok(Some(header.clone())))
-            .await
-            .unwrap();
-        let item = db.review_item(&key).await.unwrap();
-        assert_eq!(item.message.unwrap().body, "只读正文");
-        assert_eq!(item.body_state, "loaded");
-        assert_eq!(item.state, "pending");
-        assert!(item.analysis.is_none());
-        assert_eq!(
-            db.meta("mail_cursor:fixture").await.unwrap().as_deref(),
-            Some("unchanged")
-        );
-        assert!(db.jobs().await.unwrap().is_empty());
-        db.set_review_body(&run.id, &key, Ok(None)).await.unwrap();
-        assert_eq!(db.review_item(&key).await.unwrap().body_state, "missing");
-        db.clear_history().await.unwrap();
-        assert!(db
-            .set_review_body(&run.id, &key, Ok(Some(header)))
-            .await
-            .is_err());
-        assert!(db.review_item(&key).await.unwrap().message.is_none());
-    }
-}
-
-#[cfg(test)]
-mod body_migration_tests {
-    use super::*;
-    #[test]
-    fn upgrades_existing_ledger_without_losing_cached_mail_or_analysis() {
-        let conn=Connection::open_in_memory().unwrap();
-        initialize(&conn).unwrap();
-        conn.execute_batch("DROP VIEW mail_review_localized; DROP TABLE mail_language_cache; ALTER TABLE mail_ledger DROP COLUMN header_json; ALTER TABLE mail_ledger DROP COLUMN body_state; ALTER TABLE mail_ledger DROP COLUMN body_error;").unwrap();
-        let message=MailMessage{uid:7,subject:"Previous title".into(),from:"fixture@example.test".into(),date:"fixture".into(),body:"Cached original".into()};
-        conn.execute("INSERT INTO mail_ledger(key,account,mailbox,uid_validity,uid,message_json,analysis_state) VALUES ('legacy','fixture','INBOX',1,7,?1,'done')",[serde_json::to_string(&message).unwrap()]).unwrap();
-        initialize(&conn).unwrap();initialize(&conn).unwrap();
-        let (header,body,state):(String,String,String)=conn.query_row("SELECT header_json,message_json,analysis_state FROM mail_ledger WHERE key='legacy'",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
-        assert_eq!(serde_json::from_str::<MailMessage>(&header).unwrap().body,"");
-        assert_eq!(serde_json::from_str::<MailMessage>(&body).unwrap().body,"Cached original");
-        assert_eq!(state,"done");
-    }
-}
-
 // Speech caches do not alter mail identity, classification, or live notification receipts.
 fn initialize_language_cache(c: &Connection) -> Result<(), String> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS mail_language_cache (
@@ -775,28 +353,43 @@ fn initialize_language_cache(c: &Connection) -> Result<(), String> {
         l.message_json,l.header_json,l.body_state,l.body_error,l.summary_owner,l.claimed_run,
         l.notification_job,l.reminded_at,l.error,
         CASE WHEN l.analysis_state='done' AND c.analysis_json IS NULL
-          AND (COALESCE(json_extract(l.analysis_json,'$.output_language'),'zh') != COALESCE(json_extract(r.data,'$.output_language'),'zh') OR length(json_extract(l.analysis_json,'$.summary')) > CASE WHEN COALESCE(json_extract(r.data,'$.output_language'),'zh')='en' THEN 500 ELSE 180 END)
+          AND (COALESCE(json_extract(l.analysis_json,'$.output_language'),'zh') != COALESCE(json_extract(r.data,'$.output_language'),'zh') OR json_extract(l.analysis_json,'$.presentation') IS NULL OR length(json_extract(l.analysis_json,'$.summary')) > CASE WHEN COALESCE(json_extract(r.data,'$.output_language'),'zh')='en' THEN 500 ELSE 180 END)
           THEN 'pending' ELSE l.analysis_state END AS analysis_state,
         CASE WHEN c.analysis_json IS NOT NULL THEN c.analysis_json
-          WHEN COALESCE(json_extract(l.analysis_json,'$.output_language'),'zh') = COALESCE(json_extract(r.data,'$.output_language'),'zh') AND length(json_extract(l.analysis_json,'$.summary')) <= CASE WHEN COALESCE(json_extract(r.data,'$.output_language'),'zh')='en' THEN 500 ELSE 180 END THEN l.analysis_json
+          WHEN COALESCE(json_extract(l.analysis_json,'$.output_language'),'zh') = COALESCE(json_extract(r.data,'$.output_language'),'zh') AND json_extract(l.analysis_json,'$.presentation') IS NOT NULL AND length(json_extract(l.analysis_json,'$.summary')) <= CASE WHEN COALESCE(json_extract(r.data,'$.output_language'),'zh')='en' THEN 500 ELSE 180 END THEN l.analysis_json
           ELSE NULL END AS analysis_json
       FROM mail_review_members m JOIN mail_reviews r ON r.id=m.run_id JOIN mail_ledger l ON l.key=m.key
       LEFT JOIN mail_language_cache c ON c.key=l.key
+        AND json_extract(c.analysis_json,'$.presentation') IS NOT NULL
         AND c.language=COALESCE(json_extract(r.data,'$.output_language'),'zh')
         AND c.base_analysis=l.analysis_json AND c.base_message IS COALESCE(l.message_json,l.header_json);") .map_err(error)
 }
 impl Database {
-    pub async fn localized_review_item(&self, key:&str, run:&str) -> Result<ReviewItem,String> {
-        let key=key.to_owned();let run=run.to_owned();self.call(move |c| {
+    pub async fn localized_review_item(&self, key: &str, run: &str) -> Result<ReviewItem, String> {
+        let key = key.to_owned();
+        let run = run.to_owned();
+        self.call(move |c| {
             decoded(c.query_row(&format!("SELECT {COLUMNS} FROM mail_review_localized l WHERE l.key=?1 AND l.run_id=?2"),params![key,run],item).map_err(error)?)
         }).await
     }
-    pub async fn cache_localized_analysis(&self,key:&str,canonical:&Analysis,message:&MailMessage,mut localized:Analysis)->Result<bool,String>{
-        let key=key.to_owned();let expected=encode(canonical)?;let message=encode(message)?;
+    pub async fn cache_localized_analysis(
+        &self,
+        key: &str,
+        canonical: &Analysis,
+        message: &MailMessage,
+        mut localized: Analysis,
+    ) -> Result<bool, String> {
+        let key = key.to_owned();
+        let expected = encode(canonical)?;
+        let message = encode(message)?;
         // Classification and exact evidence remain canonical; only prose is localized.
-        localized.category=canonical.category.clone();localized.purpose=canonical.purpose.clone();
-        localized.verification=None;localized.evidence=canonical.evidence.clone();localized.deadline=canonical.deadline.clone();
-        localized.basis=canonical.basis.clone();localized.fallback_reason=canonical.fallback_reason.clone();
+        localized.category = canonical.category.clone();
+        localized.purpose = canonical.purpose.clone();
+        localized.verification = None;
+        localized.evidence = canonical.evidence.clone();
+        localized.deadline = canonical.deadline.clone();
+        localized.basis = canonical.basis.clone();
+        localized.fallback_reason = canonical.fallback_reason.clone();
         self.call(move|c|{
             let (raw,body):(String,Option<String>)=c.query_row("SELECT analysis_json,COALESCE(message_json,header_json) FROM mail_ledger WHERE key=?1",[&key],|r|Ok((r.get(0)?,r.get(1)?))).map_err(error)?;
             let current:Analysis=decode(raw.clone())?;
@@ -807,21 +400,53 @@ impl Database {
 }
 
 impl Database {
-    pub async fn cached_live_summary(&self,event:&EventRecord,language:&str)->Result<Option<crate::integrations::services::SummaryResult>,String>{
-        let event=event.clone();let language=language.to_owned();self.call(move|c|{
-            let Some((analysis,mail))=mail_visibility::event_analysis(c,&event)? else{return Ok(None)};
-            if analysis.output_language!=language || crate::domain::spoken::validate_length(&analysis.summary,&language,1).is_err(){return Ok(None);}
-            if crate::domain::mail_policy::potential_code(&mail){return Ok(None);}
-            Ok(Some(crate::integrations::services::SummaryResult{output_language:language.clone(),text:crate::domain::spoken::mail_notice_in(&language,&mail.from,&analysis.summary),covered_event_ids:vec![event.id]}))
-        }).await
+    pub async fn canonical_mail_analysis(&self, key: &str) -> Result<Option<Analysis>, String> {
+        let key = key.to_owned();
+        self.call(move |c| {
+            let raw: Option<String> = c
+                .query_row(
+                    "SELECT analysis_json FROM mail_ledger WHERE key=?1",
+                    [key],
+                    |r| r.get(0),
+                )
+                .map_err(error)?;
+            raw.map(decode).transpose()
+        })
+        .await
     }
 }
 
 impl Database {
-    pub async fn canonical_mail_analysis(&self,key:&str)->Result<Option<Analysis>,String>{
-        let key=key.to_owned();self.call(move|c|{
-            let raw:Option<String>=c.query_row("SELECT analysis_json FROM mail_ledger WHERE key=?1",[key],|r|r.get(0)).map_err(error)?;
-            raw.map(decode).transpose()
-        }).await
+    pub async fn mail_location(&self, key: &str) -> Result<(String, String, u32, u32), String> {
+        let key = key.to_owned();
+        self.call(move |c| {
+            c.query_row(
+                "SELECT account,mailbox,uid_validity,uid FROM mail_ledger WHERE key=?1",
+                [key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .map_err(error)
+        })
+        .await
     }
 }
+
+#[cfg(test)]
+#[path = "db_mail_review/tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "db_mail_review/legacy_receipt_tests.rs"]
+mod legacy_receipt_tests;
+
+#[cfg(test)]
+#[path = "db_mail_review/filtered_receipt_tests.rs"]
+mod filtered_receipt_tests;
+
+#[cfg(test)]
+#[path = "db_mail_review/body_loading_tests.rs"]
+mod body_loading_tests;
+
+#[cfg(test)]
+#[path = "db_mail_review/body_migration_tests.rs"]
+mod body_migration_tests;

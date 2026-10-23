@@ -55,7 +55,22 @@ it("plays an audition without sensitivity approval", () => {
   expect(confirm).not.toHaveBeenCalled()
   expect(perform).toHaveBeenCalled()
 })
-it.each([['skipped','试听已跳过。'],['cancelled','试听已取消。'],['expired','试听已过期。'],['playing','正在播放试听。'],['synthesizing','正在准备试听。'],['completed','试听已结束。']])("describes %s without falsely saying it is queued",(status,label)=>{
- const previous={status:job.status,wait_reason:job.wait_reason};job.status=status;job.wait_reason=null
- try{render(<SampleStatus />);expect(screen.getByRole("status")).toHaveTextContent(label)}finally{job.status=previous.status;job.wait_reason=previous.wait_reason}
+it.each([
+  ["skipped", "试听已跳过。"],
+  ["cancelled", "试听已取消。"],
+  ["expired", "试听已过期。"],
+  ["playing", "正在播放试听。"],
+  ["synthesizing", "正在准备试听。"],
+  ["completed", "试听已结束。"],
+])("describes %s without falsely saying it is queued", (status, label) => {
+  const previous = { status: job.status, wait_reason: job.wait_reason }
+  job.status = status
+  job.wait_reason = null
+  try {
+    render(<SampleStatus />)
+    expect(screen.getByRole("status")).toHaveTextContent(label)
+  } finally {
+    job.status = previous.status
+    job.wait_reason = previous.wait_reason
+  }
 })

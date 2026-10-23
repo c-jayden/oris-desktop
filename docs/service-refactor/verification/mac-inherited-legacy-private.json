@@ -1,0 +1,14 @@
+{
+  "build_id": "mac-jVGCQm",
+  "private_installed_checks": 13,
+  "private_native_checks": 14,
+  "fixture_processes_absent": true,
+  "owned_job_unloaded": true,
+  "fixture_registrations_absent": true,
+  "synthetic_fixtures_removed": [
+    "oris-installed-fixture-jb1h6hcx",
+    "oris-native-fixture-69me9qjo"
+  ],
+  "real_data_preparation_performed": false,
+  "real_app_replacement_performed": false
+}

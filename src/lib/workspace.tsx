@@ -18,20 +18,44 @@ import {
   type SettingsPatch,
   type Snapshot,
 } from "@/lib/api"
+import { RefreshNotice } from "@/components/oris/refresh-notice"
 import { FeedbackToast } from "@/components/oris/feedback-toast"
 import { errorText } from "@/lib/presentation"
 import type { Confirmation } from "@/components/oris/confirm-dialog"
+
+function clearRemoteContent(current: Snapshot): Snapshot {
+  return {
+    ...current,
+    history_lock: {
+      ...current.history_lock,
+      locked: current.history_lock.enabled || current.history_lock.locked,
+    },
+    jobs: [],
+    events: [],
+    sources: [],
+    automations: [],
+    automation_runs: [],
+    counts: current.counts ? { unspoken: 0, queued: 0, total: 0 } : undefined,
+    refresh: { running: false, results: {} },
+  }
+}
 
 type SuccessMessage = string | ((result: unknown) => string)
 
 interface Workspace {
   snapshot: Snapshot
+  contentVersion: number
   loading: boolean
   ready: boolean
   preview: boolean
   actionCompletion: { key: string; sequence: number } | null
   pending: Set<string>
-  feedback: { id: number; message: string; error: boolean; operation?: string } | null
+  feedback: {
+    id: number
+    message: string
+    error: boolean
+    operation?: string
+  } | null
   refresh: () => Promise<boolean>
   dismissFeedback: () => void
   setFeedbackContext: (context: string) => void
@@ -51,6 +75,7 @@ const WorkspaceContext = createContext<Workspace | null>(null)
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   useLanguage()
 
+  const [contentVersion, setContentVersion] = useState(0)
   const [snapshot, setSnapshot] = useState<Snapshot>(previewSnapshot)
   const [loading, setLoading] = useState(true)
   const [ready, setReady] = useState(false)
@@ -69,9 +94,28 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const preferenceSequence = useRef(0)
   const preferenceQueue = useRef<Promise<unknown>>(Promise.resolve())
   const preferenceCount = useRef(0)
-  const preferenceWrites = useRef(new Map<"theme"|"salutation", {version:number;value:string}>())
-  const committedPreferences = useRef({theme:previewSnapshot.settings.theme,salutation:previewSnapshot.settings.salutation})
-  const projectPreferences = useCallback((next:Snapshot):Snapshot => ({...next,settings:{...next.settings,...Object.fromEntries([...preferenceWrites.current].map(([key,entry])=>[key,entry.value]))}}),[])
+  const preferenceWrites = useRef(
+    new Map<"theme" | "salutation", { version: number; value: string }>()
+  )
+  const committedPreferences = useRef({
+    theme: previewSnapshot.settings.theme,
+    salutation: previewSnapshot.settings.salutation,
+  })
+  const projectPreferences = useCallback(
+    (next: Snapshot): Snapshot => ({
+      ...next,
+      settings: {
+        ...next.settings,
+        ...Object.fromEntries(
+          [...preferenceWrites.current].map(([key, entry]) => [
+            key,
+            entry.value,
+          ])
+        ),
+      },
+    }),
+    []
+  )
 
   const setFeedbackContext = useCallback((context: string) => {
     if (feedbackContext.current === context) return
@@ -80,74 +124,95 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setFeedback(null)
   }, [])
   // Fetch backend state. The request number keeps a slow old reply from replacing newer data.
-  const refresh = useCallback(async (scope = feedbackEpoch.current) => {
-    const request = ++lastSnapshotRequest.current
-    try {
-      const next = await api.snapshot()
-      if (mounted.current && request === lastSnapshotRequest.current) {
-        committedPreferences.current={theme:next.settings.theme,salutation:next.settings.salutation}
-        setLanguage(next.settings.output_language ?? "zh")
-        setSnapshot(projectPreferences(next))
-        setReady(true)
+  const refresh = useCallback(
+    async (scope = feedbackEpoch.current, contentChanged = true) => {
+      const request = ++lastSnapshotRequest.current
+      try {
+        const next = await api.snapshot()
+        if (mounted.current && request === lastSnapshotRequest.current) {
+          committedPreferences.current = {
+            theme: next.settings.theme,
+            salutation: next.settings.salutation,
+          }
+          setLanguage(next.settings.output_language ?? "zh")
+          setSnapshot(projectPreferences(next))
+          if (contentChanged) setContentVersion((version) => version + 1)
+          setReady(true)
+        }
+        return true
+      } catch (error) {
+        if (mounted.current && request === lastSnapshotRequest.current) {
+          // A failed refresh may follow a backend lock. Never keep protected content visible.
+          setSnapshot(clearRemoteContent)
+          setReady(false)
+          setConfirmation(null)
+          if (scope === feedbackEpoch.current)
+            setFeedback({
+              id: ++feedbackSequence.current,
+              message: t("无法读取本机状态：{0}", [errorText(error)]),
+              error: true,
+            })
+        }
+        return false
+      } finally {
+        if (mounted.current && request === lastSnapshotRequest.current)
+          setLoading(false)
       }
-      return true
-    } catch (error) {
-      if (mounted.current && request === lastSnapshotRequest.current) {
-        // A failed refresh may follow a backend lock. Never keep protected content visible.
-        setSnapshot((current) => current.history_lock.enabled ? {
-          ...current,
-          history_lock: { ...current.history_lock, locked: true },
-          jobs: [], events: [], sources: [], automations: [], automation_runs: [],
-          refresh: { running: false, results: {} },
-        } : current)
-        setReady(false)
-        setConfirmation(null)
-        if (scope === feedbackEpoch.current) setFeedback({
-          id: ++feedbackSequence.current,
-          message: t("无法读取本机状态：{0}", [errorText(error)]),
-          error: true,
-        })
-      }
-      return false
-    } finally {
-      if (mounted.current && request === lastSnapshotRequest.current)
-        setLoading(false)
-    }
-  }, [projectPreferences])
+    },
+    [projectPreferences]
+  )
   useEffect(() => {
     mounted.current = true
     let active = true
-    queueMicrotask(() => {
-      if (active) void refresh()
-    })
     let removeListener: (() => void) | undefined
+    let invalidateTimer: ReturnType<typeof setTimeout> | undefined
+    let contentInvalidated = false
     void api
-      .onChanged(() => {
-        if (active) void refresh()
+      .onChanged((change) => {
+        if (!active) return
+        if (change?.connection_lost) {
+          setSnapshot(clearRemoteContent)
+          setReady(false)
+          void refresh()
+          return
+        }
+        contentInvalidated ||= change?.resource !== "runtime"
+        if (invalidateTimer === undefined)
+          invalidateTimer = setTimeout(() => {
+            invalidateTimer = undefined
+            const content = contentInvalidated
+            contentInvalidated = false
+            if (active) void refresh(feedbackEpoch.current, content)
+          }, 100)
       })
       .then((unlisten) => {
-        if (active) removeListener = unlisten
-        else unlisten()
+        if (active) {
+          removeListener = unlisten
+          void refresh()
+        } else unlisten()
       })
       .catch((error) => {
-        if (active)
+        if (active) {
+          void refresh()
           setFeedback({
             id: ++feedbackSequence.current,
             message: t("状态监听未连接：{0}", [errorText(error)]),
             error: true,
           })
+        }
       })
     // Polling is a backup in case a backend change event is missed.
     const timer = desktopAvailable()
       ? window.setInterval(() => {
-          if (active) void refresh()
-        }, 5000)
+          if (active) void refresh(feedbackEpoch.current, false)
+        }, 30000)
       : undefined
     return () => {
       active = false
       mounted.current = false
       removeListener?.()
       window.clearInterval(timer)
+      clearTimeout(invalidateTimer)
     }
   }, [refresh])
   // Run one named action at a time, show its result, and then reload backend state.
@@ -160,7 +225,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (inFlight.current.has(key)) return false
       const scope = feedbackEpoch.current
       // A new explicit action replaces feedback from the previous attempt.
-      setFeedback((current) => current?.error && current.operation === key ? current : null)
+      setFeedback((current) =>
+        current?.error && current.operation === key ? current : null
+      )
       inFlight.current.add(key)
       setPending(new Set(inFlight.current))
       try {
@@ -168,23 +235,35 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         const refreshed = await refresh(scope)
         if (refreshed && scope === feedbackEpoch.current && mounted.current)
           setActionCompletion({ key, sequence: ++actionSequence.current })
-        if (success && refreshed && scope === feedbackEpoch.current && mounted.current)
+        if (
+          success &&
+          refreshed &&
+          scope === feedbackEpoch.current &&
+          mounted.current
+        )
           setFeedback({
             id: ++feedbackSequence.current,
             message: typeof success === "function" ? success(result) : success,
             error: false,
             operation: key,
           })
-        if (!success && refreshed && scope === feedbackEpoch.current && mounted.current) setFeedback(null)
+        if (
+          !success &&
+          refreshed &&
+          scope === feedbackEpoch.current &&
+          mounted.current
+        )
+          setFeedback(null)
         return true
       } catch (error) {
         if (desktopAvailable()) void api.reportFailure(key).catch(() => {})
-        if (scope === feedbackEpoch.current && mounted.current) setFeedback({
-          id: ++feedbackSequence.current,
-          message: errorText(error),
-          error: true,
-          operation: key,
-        })
+        if (scope === feedbackEpoch.current && mounted.current)
+          setFeedback({
+            id: ++feedbackSequence.current,
+            message: errorText(error),
+            error: true,
+            operation: key,
+          })
         return false
       } finally {
         inFlight.current.delete(key)
@@ -193,40 +272,107 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     },
     [refresh]
   )
-  const saveSettings = useCallback((patch:SettingsPatch,message?:string):Promise<boolean> => {
-    const keys=Object.keys(patch)
-    if (!keys.length || !keys.every(key=>key==="theme"||key==="salutation")) return perform("settings",()=>api.settings(patch),message)
-    // Only presentation preferences are optimistic. Writes are serialized; newest UI intent wins.
-    const fields=keys as ("theme"|"salutation")[]
-    const version=++preferenceSequence.current,scope=feedbackEpoch.current
-    for(const key of fields)preferenceWrites.current.set(key,{version,value:String(patch[key])})
-    setSnapshot(current=>projectPreferences(current))
-    preferenceCount.current++;inFlight.current.add("preferences");setPending(new Set(inFlight.current))
-    const task=preferenceQueue.current.then(async()=>{
-      let currentIntent=false
-      try {
-        const saved=await api.settings(patch)
-        for(const key of fields){Object.assign(committedPreferences.current,{[key]:saved[key]});if(preferenceWrites.current.get(key)?.version===version){preferenceWrites.current.delete(key);currentIntent=true}}
-        if(mounted.current)setSnapshot(current=>projectPreferences({...current,settings:{...current.settings,...committedPreferences.current}}))
-        const refreshed=await refresh(scope)
-        if(message&&refreshed&&currentIntent&&version===preferenceSequence.current&&scope===feedbackEpoch.current&&mounted.current)setFeedback({id:++feedbackSequence.current,message,error:false,operation:"preferences"})
-        return true
-      } catch(error) {
-        for(const key of fields)if(preferenceWrites.current.get(key)?.version===version){preferenceWrites.current.delete(key);currentIntent=true}
-        if(mounted.current)setSnapshot(current=>projectPreferences({...current,settings:{...current.settings,...committedPreferences.current}}))
-        if(currentIntent&&scope===feedbackEpoch.current&&mounted.current)setFeedback({id:++feedbackSequence.current,message:t("偏好未保存，已恢复原值：{0}", [errorText(error)]),error:true,operation:"preferences"})
-        return false
-      } finally {
-        preferenceCount.current--;if(!preferenceCount.current)inFlight.current.delete("preferences")
-        if(mounted.current)setPending(new Set(inFlight.current))
-      }
-    })
-    preferenceQueue.current=task
-    return task
-  },[perform,refresh,projectPreferences])
+  const saveSettings = useCallback(
+    (patch: SettingsPatch, message?: string): Promise<boolean> => {
+      const keys = Object.keys(patch)
+      if (
+        !keys.length ||
+        !keys.every((key) => key === "theme" || key === "salutation")
+      )
+        return perform("settings", () => api.settings(patch), message)
+      // Only presentation preferences are optimistic. Writes are serialized; newest UI intent wins.
+      const fields = keys as ("theme" | "salutation")[]
+      const version = ++preferenceSequence.current,
+        scope = feedbackEpoch.current
+      for (const key of fields)
+        preferenceWrites.current.set(key, {
+          version,
+          value: String(patch[key]),
+        })
+      setSnapshot((current) => projectPreferences(current))
+      preferenceCount.current++
+      inFlight.current.add("preferences")
+      setPending(new Set(inFlight.current))
+      const task = preferenceQueue.current.then(async () => {
+        let currentIntent = false
+        try {
+          const saved = await api.settings(patch)
+          for (const key of fields) {
+            Object.assign(committedPreferences.current, { [key]: saved[key] })
+            if (preferenceWrites.current.get(key)?.version === version) {
+              preferenceWrites.current.delete(key)
+              currentIntent = true
+            }
+          }
+          if (mounted.current)
+            setSnapshot((current) =>
+              projectPreferences({
+                ...current,
+                settings: {
+                  ...current.settings,
+                  ...committedPreferences.current,
+                },
+              })
+            )
+          const refreshed = await refresh(scope)
+          if (
+            message &&
+            refreshed &&
+            currentIntent &&
+            version === preferenceSequence.current &&
+            scope === feedbackEpoch.current &&
+            mounted.current
+          )
+            setFeedback({
+              id: ++feedbackSequence.current,
+              message,
+              error: false,
+              operation: "preferences",
+            })
+          return true
+        } catch (error) {
+          for (const key of fields)
+            if (preferenceWrites.current.get(key)?.version === version) {
+              preferenceWrites.current.delete(key)
+              currentIntent = true
+            }
+          if (mounted.current)
+            setSnapshot((current) =>
+              projectPreferences({
+                ...current,
+                settings: {
+                  ...current.settings,
+                  ...committedPreferences.current,
+                },
+              })
+            )
+          if (
+            currentIntent &&
+            scope === feedbackEpoch.current &&
+            mounted.current
+          )
+            setFeedback({
+              id: ++feedbackSequence.current,
+              message: t("偏好未保存，已恢复原值：{0}", [errorText(error)]),
+              error: true,
+              operation: "preferences",
+            })
+          return false
+        } finally {
+          preferenceCount.current--
+          if (!preferenceCount.current) inFlight.current.delete("preferences")
+          if (mounted.current) setPending(new Set(inFlight.current))
+        }
+      })
+      preferenceQueue.current = task
+      return task
+    },
+    [perform, refresh, projectPreferences]
+  )
   const value = useMemo<Workspace>(
     () => ({
       snapshot,
+      contentVersion,
       loading,
       ready,
       preview: !desktopAvailable(),
@@ -250,6 +396,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }),
     [
       snapshot,
+      contentVersion,
       loading,
       ready,
       pending,
@@ -265,8 +412,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   return (
     <WorkspaceContext.Provider value={value}>
       {children}
+      <RefreshNotice
+        check={snapshot.refresh}
+        sources={snapshot.sources}
+        locked={snapshot.history_lock.locked}
+        busy={pending.has("check-and-speak")}
+        onRetry={() => void perform("check-and-speak", api.checkAndSpeak)}
+      />
       {!snapshot.history_lock.locked && (
-        <FeedbackToast feedback={feedback} onDismiss={() => setFeedback(null)} />
+        <FeedbackToast
+          feedback={feedback}
+          onDismiss={() => setFeedback(null)}
+        />
       )}
     </WorkspaceContext.Provider>
   )

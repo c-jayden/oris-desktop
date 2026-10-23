@@ -63,6 +63,7 @@ fn main() {
     println!("cargo:rerun-if-changed=native/Bridge.swift");
     println!("cargo:rerun-if-changed=native/CodeAlert.swift");
     println!("cargo:rerun-if-changed=native/Camera.swift");
+    println!("cargo:rerun-if-changed=native/Package.swift");
     println!("cargo:rerun-if-changed=native/Applications.swift");
     println!("cargo:rerun-if-changed=native/FaceBridge.cpp");
     println!("cargo:rerun-if-changed=resources/models");
@@ -76,17 +77,68 @@ fn main() {
     }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         build_windows();
+        if env::var_os("CARGO_FEATURE_DESKTOP").is_none() {
+            embed_windows_service_manifest();
+            return;
+        }
         println!("cargo:rerun-if-changed=native/windows/app.manifest");
         println!("cargo:rerun-if-env-changed=ORIS_WINDOWS_PUBLISHER");
         let publisher = env::var("ORIS_WINDOWS_PUBLISHER").unwrap_or_else(|_| "CN=Jayden H".into());
-        let publisher = publisher.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
-        let manifest = include_str!("native/windows/app.manifest").replace("__PUBLISHER__", &publisher);
-        tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(
-            tauri_build::WindowsAttributes::new().app_manifest(manifest)
-        )).expect("Could not prepare Windows application resources");
-    } else {
+        let publisher = publisher
+            .replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        let manifest =
+            include_str!("native/windows/app.manifest").replace("__PUBLISHER__", &publisher);
+        tauri_build::try_build(
+            tauri_build::Attributes::new()
+                .windows_attributes(tauri_build::WindowsAttributes::new().app_manifest(manifest)),
+        )
+        .expect("Could not prepare Windows application resources");
+    } else if env::var_os("CARGO_FEATURE_DESKTOP").is_some() {
         tauri_build::build();
     }
+}
+
+// A headless Service still needs the primary sparse-package identity. The GUI
+// manifest deliberately has no primary identity; the CLI gets no Service resource.
+fn embed_windows_service_manifest() {
+    println!("cargo:rerun-if-changed=native/windows/service.manifest");
+    println!("cargo:rerun-if-env-changed=ORIS_WINDOWS_PUBLISHER");
+    let publisher = env::var("ORIS_WINDOWS_PUBLISHER")
+        .unwrap_or_else(|_| "CN=Jayden H".into())
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
+    std::fs::write(
+        out.join("service.manifest"),
+        include_str!("native/windows/service.manifest").replace("__PUBLISHER__", &publisher),
+    )
+    .expect("Could not stage Service executable manifest");
+    // ASCII relative resource names avoid passing Unicode user paths through RC
+    // source encoding. CreateProcess receives the current directory as UTF-16.
+    std::fs::write(
+        out.join("service.rc"),
+        r#"1 24 "service.manifest"
+"#,
+    )
+    .expect("Could not stage Service resource source");
+    let status = std::process::Command::new("rc.exe")
+        .current_dir(&out)
+        .args(["/nologo", "/fo", "service.res", "service.rc"])
+        .status()
+        .expect("Windows SDK resource compiler is required");
+    assert!(
+        status.success(),
+        "Could not compile primary Service identity resource"
+    );
+    println!(
+        "cargo:rustc-link-arg-bin=oris-service={}",
+        out.join("service.res").display()
+    );
 }
 
 fn build_windows() {
@@ -100,22 +152,40 @@ fn build_windows() {
         .or_else(|| std::fs::read_to_string(&record).ok().map(|p| PathBuf::from(p.trim())))
         .expect("Run scripts/windows/prepare-native.ps1 in a Visual Studio x64 developer shell before building Windows. No toolchain or camera is started automatically.");
     let include = prefix.join("include");
-    assert!(include.join("opencv2/core.hpp").is_file(), "Windows OpenCV headers are missing");
+    assert!(
+        include.join("opencv2/core.hpp").is_file(),
+        "Windows OpenCV headers are missing"
+    );
     let libdir = prefix.join("x64/vc17/lib");
-    let libdir = if libdir.is_dir() { libdir } else { prefix.join("lib") };
+    let libdir = if libdir.is_dir() {
+        libdir
+    } else {
+        prefix.join("lib")
+    };
     let bindir = prefix.join("x64/vc17/bin");
-    let bindir = if bindir.is_dir() { bindir } else { prefix.join("bin") };
+    let bindir = if bindir.is_dir() {
+        bindir
+    } else {
+        prefix.join("bin")
+    };
     let resources = manifest.join("resources/native-windows");
     std::fs::create_dir_all(&resources).expect("Could not prepare native runtime resources");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
-    let executable_dir = out.ancestors().nth(3).expect("Cargo target profile directory");
+    let executable_dir = out
+        .ancestors()
+        .nth(3)
+        .expect("Cargo target profile directory");
     let mut copied = 0;
     for entry in std::fs::read_dir(&bindir).expect("OpenCV runtime directory is missing") {
         let path = entry.expect("Native library entry").path();
-        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dll")) {
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+        {
             let name = path.file_name().expect("DLL filename");
             std::fs::copy(&path, resources.join(name)).expect("Could not bundle OpenCV runtime");
-            std::fs::copy(&path, executable_dir.join(name)).expect("Could not stage OpenCV runtime for development");
+            std::fs::copy(&path, executable_dir.join(name))
+                .expect("Could not stage OpenCV runtime for development");
             copied += 1;
         }
     }
@@ -123,22 +193,54 @@ fn build_windows() {
     // prepare-native also stages the licensed MSVC runtime for clean installations.
     for entry in std::fs::read_dir(&resources).expect("Native resources") {
         let path = entry.expect("Native resource entry").path();
-        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dll")) {
-            std::fs::copy(&path, executable_dir.join(path.file_name().unwrap())).expect("Could not stage native runtime");
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+        {
+            std::fs::copy(&path, executable_dir.join(path.file_name().unwrap()))
+                .expect("Could not stage native runtime");
         }
     }
     let mut bridge = cc::Build::new();
-    bridge.cpp(true).std("c++17").flag("/EHsc").flag("/utf-8").flag("/permissive-")
-        .define("_WIN32_WINNT", "0x0A00").include(&include).include(manifest.join("native"));
-    for file in ["FaceBridge.cpp", "WindowsBridge.cpp", "WindowsCamera.cpp", "WindowsNotifications.cpp"] {
+    bridge
+        .cpp(true)
+        .std("c++17")
+        .flag("/EHsc")
+        .flag("/utf-8")
+        .flag("/permissive-")
+        .define("_WIN32_WINNT", "0x0A00")
+        .include(&include)
+        .include(manifest.join("native"));
+    for file in [
+        "FaceBridge.cpp",
+        "WindowsBridge.cpp",
+        "WindowsCamera.cpp",
+        "WindowsNotifications.cpp",
+    ] {
         println!("cargo:rerun-if-changed=native/{file}");
         bridge.file(manifest.join("native").join(file));
     }
     println!("cargo:rerun-if-changed=native/WindowsSupport.h");
     bridge.compile("oris_windows_native");
     println!("cargo:rustc-link-search=native={}", libdir.display());
-    for library in ["opencv_core4120", "opencv_imgproc4120", "opencv_dnn4120", "opencv_objdetect4120",
-        "user32", "wtsapi32", "crypt32", "ole32", "shell32", "uuid", "mf", "mfplat", "mfreadwrite", "mfuuid", "windowsapp", "runtimeobject"] {
+    for library in [
+        "opencv_core4120",
+        "opencv_imgproc4120",
+        "opencv_dnn4120",
+        "opencv_objdetect4120",
+        "user32",
+        "wtsapi32",
+        "crypt32",
+        "ole32",
+        "shell32",
+        "uuid",
+        "mf",
+        "mfplat",
+        "mfreadwrite",
+        "mfuuid",
+        "windowsapp",
+        "runtimeobject",
+    ] {
         println!("cargo:rustc-link-lib={library}");
     }
 }
@@ -233,6 +335,7 @@ fn build_macos() {
         .arg(manifest.join("native/Bridge.swift"))
         .arg(manifest.join("native/Camera.swift"))
         .arg(manifest.join("native/Applications.swift"))
+        .arg(manifest.join("native/Package.swift"))
         .arg(manifest.join("native/CodeAlert.swift"))
         .arg("-o")
         .arg(&swift_archive));

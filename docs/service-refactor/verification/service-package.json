@@ -1,0 +1,19 @@
+{
+  "checks": {
+    "real_headless_roles_and_embedded_client_assembled": true,
+    "native_runtime_dependency_closure_and_architectures_verified": true,
+    "outer_and_nested_signatures_verify": true,
+    "production_rejects_development_package": true,
+    "adhoc_resigning_cannot_manufacture_production_certificate_chain": true,
+    "changed_sealed_manifest_rejected": true,
+    "client_or_legacy_executor_cannot_substitute_for_service": true,
+    "existing_output_never_replaced": true,
+    "packaged_service_runs_without_desktop_feature": true,
+    "headless_identity_probe_uses_only_bundled_native_runtime": true
+  },
+  "limits": [
+    "Ad-hoc development package only; no Developer ID signing/notarization or installed permissions accepted.",
+    "Only --runtime-role and read-only package inspection executed. No GUI, collectors, business storage, login items or installed app changed.",
+    "Installation, launchd cutover and compatible-app rollback remain separate."
+  ]
+}

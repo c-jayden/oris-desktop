@@ -1,0 +1,1318 @@
+{
+  "date": "2026-10-23",
+  "build_id": "mac-QnigFH",
+  "source_snapshot": "/Users/jlung-wang/.codex/worktrees/fb6e/oris-desktop/.release-builds/mac-QnigFH/source",
+  "runtime_build_input_count": 325,
+  "runtime_build_input_digest": "3e2ac8ec20e90baaa70b9e0bf84764b3d03020c961c23f707ccd57a85e73b4a2",
+  "current_runtime_build_inputs_match_snapshot": false,
+  "inputs": [
+    {
+      "path": "package.json",
+      "sha256": "efea1ff81b5d4ff3fd47818b17e43e7f58d284fcd80cf810b604cbdc39f33f8a"
+    },
+    {
+      "path": "pnpm-lock.yaml",
+      "sha256": "c2c764524221a9bbe0086cbabce3536fe1a21f8dd6af0b583bafcdd9016b7cfa"
+    },
+    {
+      "path": "scripts/bundle-native-prepare.py",
+      "sha256": "aaeb4ba74a23077ef06eb54ca457f1c2e9810dd3c7643c365df113b9d5f7ecfb"
+    },
+    {
+      "path": "scripts/bundle-native.py",
+      "sha256": "fefdb939146325c7992f0eca827d46ca39490c6607398c76c2319585bb8f1f83"
+    },
+    {
+      "path": "scripts/package-service-mac.py",
+      "sha256": "42cecdd13503ac021cabfce3ca00f480834401c4e30d2c1d2550f681aeebbd1e"
+    },
+    {
+      "path": "src/App.test.tsx",
+      "sha256": "8c07141e028d27b8c0f1e9e3e04ec3ea070255f04212320b6dfc5f56fe8903f9"
+    },
+    {
+      "path": "src/App.tsx",
+      "sha256": "ba39e1a75d1d9cbcfffb54e3561f5c1cd60fadececc31bf74f121165d59ac177"
+    },
+    {
+      "path": "src/assets/oris-mark.json",
+      "sha256": "25727f01dc66ecf4a0588b31e8ed98d3e5b5d1a777834f1d9d7f08eeb0f7c1fa"
+    },
+    {
+      "path": "src/assets/react.svg",
+      "sha256": "35ef61ed53b323ae94a16a8ec659b3d0af3880698791133f23b084085ab1c2e5"
+    },
+    {
+      "path": "src/components/oris/analysis-config-popover.tsx",
+      "sha256": "953733e107b3212601b4d3beafd014baa2376d375c312c8328c4abdfbd4c63e6"
+    },
+    {
+      "path": "src/components/oris/app-language-settings.tsx",
+      "sha256": "ef56172d17f26d0bcd0592eb5940a65d6bf43a726676937a729817a4bc7bd38a"
+    },
+    {
+      "path": "src/components/oris/app-language.test.tsx",
+      "sha256": "1aec571075cf4e58c4376183044b0c98be7861f4ce9b7e8caf17918d6a654178"
+    },
+    {
+      "path": "src/components/oris/app-picker.test.tsx",
+      "sha256": "60486a59fd8ee00d208a96e7c9bea5010ea37bb7ebd313fde10a8f67692e0da1"
+    },
+    {
+      "path": "src/components/oris/app-picker.tsx",
+      "sha256": "fec461207610e4d19befba4acaaad865c5f04cd6e49c7ec91d80ed9dfcd10a6d"
+    },
+    {
+      "path": "src/components/oris/automation-history.tsx",
+      "sha256": "aa1c037ce50a14d85f76736ffef751477dfae52c3385e95b7c481bc7a36277a6"
+    },
+    {
+      "path": "src/components/oris/camera-panel.test.tsx",
+      "sha256": "a7ac78061dd460767208b73f1c7f392a24f69505807be1849a21ee5a803462b0"
+    },
+    {
+      "path": "src/components/oris/camera-panel.tsx",
+      "sha256": "fc62cd6c4d58e11c97dc141e426b13e66613483f903e8e39a033c6e33a7295d3"
+    },
+    {
+      "path": "src/components/oris/confirm-dialog.tsx",
+      "sha256": "15efba9883dbf4cf4ed94828ef73452d3f0bc7665287887c8d76c561ae22a909"
+    },
+    {
+      "path": "src/components/oris/expandable-body.test.tsx",
+      "sha256": "805cc8ab332ea4d1ec918b55e943702d9e5b32bb2b645a5a870e25671840080b"
+    },
+    {
+      "path": "src/components/oris/expandable-body.tsx",
+      "sha256": "fd440805a836afd6871bfba8d5a32114959ce920cd453ac42efa6dc1e3ab20ba"
+    },
+    {
+      "path": "src/components/oris/feedback-toast.test.tsx",
+      "sha256": "467efd007a85123b043bcc4f75001c26e1e5045caf2ad0731725c290284366ff"
+    },
+    {
+      "path": "src/components/oris/feedback-toast.tsx",
+      "sha256": "6ee8525aeabc94a5d2a621a097ce3290a604e8106bd789d9907c79c8330e72d2"
+    },
+    {
+      "path": "src/components/oris/form-controls.test.tsx",
+      "sha256": "6b2d66b6be3e3a458aa6d51070fc1820fbe03515a9d5d6f213a4bff5c4e30f02"
+    },
+    {
+      "path": "src/components/oris/form-controls.tsx",
+      "sha256": "d2d293220b7b5c8589931f6713a0ebe8819dcf2a6fedce06312cb7f2f3f608b3"
+    },
+    {
+      "path": "src/components/oris/history-lock-settings.test.tsx",
+      "sha256": "febbf8d03e7ab19af28bfc91c54fa308ce072c187845ff14a9ea503fa9c5c951"
+    },
+    {
+      "path": "src/components/oris/history-lock-settings.tsx",
+      "sha256": "36cd9254c15aa49b52197d1ac86aadbc8e8fd5c83b1fca5b68798928c4ac2480"
+    },
+    {
+      "path": "src/components/oris/history-lock.tsx",
+      "sha256": "c320384237a31b7942ecafbafc3d68b692cd081a529a6c493aba4224047486f8"
+    },
+    {
+      "path": "src/components/oris/info-sheet.tsx",
+      "sha256": "d45d1feb01f84ab234f69a3de5e586d6bf3d5564d96c867662a5f90467559f0d"
+    },
+    {
+      "path": "src/components/oris/mail-reader.test.tsx",
+      "sha256": "81a61b29a750006a64084684f287363d6cf83ca6d8aa45c719d12728152842ed"
+    },
+    {
+      "path": "src/components/oris/mail-reader.tsx",
+      "sha256": "033eddce265247f29bef4887c4a7a0fcd7974b1fa0704a1051c6fb066a16f1fa"
+    },
+    {
+      "path": "src/components/oris/mail-review.test.tsx",
+      "sha256": "ba01515cab85edfa534966d0b5a7af373b6d165d504e3388d7ba8684af3763ff"
+    },
+    {
+      "path": "src/components/oris/mail-review.tsx",
+      "sha256": "729a399c0456619a0c767c7687bdcea988c2f99c407e085b05981945c6c2672b"
+    },
+    {
+      "path": "src/components/oris/message-text.test.tsx",
+      "sha256": "c8672cd3728e653470cc31d0888906aee1adceea04e5ee510d47044b0e827115"
+    },
+    {
+      "path": "src/components/oris/message-text.tsx",
+      "sha256": "ce6eb10e89fcc4a0595546c125487305ef7cf55924ca93d1b7e5a6f9d5abb94d"
+    },
+    {
+      "path": "src/components/oris/permission-gate.test.tsx",
+      "sha256": "3a43f1f77fb2f1e1f62bb66ca07578bf4c85b1cd548d1631cd0fcbf7fbdd6665"
+    },
+    {
+      "path": "src/components/oris/permission-gate.tsx",
+      "sha256": "f63a7215aa300920fc7c597a76a63d16e57978ba0daf632541dc438b6f2f6f46"
+    },
+    {
+      "path": "src/components/oris/permission-summary.test.tsx",
+      "sha256": "f66fadadf823a6d8c92bc1743daeb72c0fe8c16c7b0f0a4dfc1bbfc56b78b28d"
+    },
+    {
+      "path": "src/components/oris/pixel-core.tsx",
+      "sha256": "a48b3e1c9f09cdf10f6c34954af76ec45e0976e44c16d7967623368d7b0d46fd"
+    },
+    {
+      "path": "src/components/oris/reading-points.test.tsx",
+      "sha256": "9ed9c78ac72bdeac7f434fef6e971e3b0344ca10b4dae96765c9bc7d52625074"
+    },
+    {
+      "path": "src/components/oris/reading-points.tsx",
+      "sha256": "db04854833bce8975e2fd5802ddc7ca16c65b2e673e50b73e1f0fd3a8b47b53e"
+    },
+    {
+      "path": "src/components/oris/refresh-notice.test.tsx",
+      "sha256": "2edfd6bd35e7e4437b71112da8b3cc0e0f7ae0a78cdee5b9adbcd30bb8175335"
+    },
+    {
+      "path": "src/components/oris/refresh-notice.tsx",
+      "sha256": "7bfb960e1d0192d50039f6366853a2b8bd302b6f2c16bb206fb733110f23ee4f"
+    },
+    {
+      "path": "src/components/oris/review-date-field.test.tsx",
+      "sha256": "b564e20db6edd238207cec17ad5ec0e36c04707ad9bead6d20c42453541139b7"
+    },
+    {
+      "path": "src/components/oris/review-date-field.tsx",
+      "sha256": "7d942fcdb80399decd619e4fbb6b4336fc1788ec02736db93d5395847760c20c"
+    },
+    {
+      "path": "src/components/oris/sample-status.test.tsx",
+      "sha256": "3c5f5ea6b82602a4c393164ba5db6ca8ee82eea6dbb3edf6e09b5df902c7d3dd"
+    },
+    {
+      "path": "src/components/oris/sample-status.tsx",
+      "sha256": "965da2d45554bc7a34975b162d04b53df102f866d972ab63307607885ee73c0c"
+    },
+    {
+      "path": "src/components/oris/shortcut-settings.test.tsx",
+      "sha256": "712cd2fa28060cb5dfcf23700e1f4e60bccc7959a63e9ff21d5018870fd1eaac"
+    },
+    {
+      "path": "src/components/oris/shortcut-settings.tsx",
+      "sha256": "fdbd216c9fae6a25e2bbb42b7a2afcbcc91e17a61c43e59a8b5ca5856949ac05"
+    },
+    {
+      "path": "src/components/oris/sms-settings.test.tsx",
+      "sha256": "9a5e9fd9d2161f4a692c4a7e419f59f47aaec265861ee8b3d5fd77d7aff12a1d"
+    },
+    {
+      "path": "src/components/oris/sms-settings.tsx",
+      "sha256": "6ce0cce2751b6d4857a62904b9f627f9ec7e52d0461d3ecd766dab299c208742"
+    },
+    {
+      "path": "src/components/oris/sms-topic-editor.tsx",
+      "sha256": "c94cf69845160c5221ea37361b5e22dabac207ac3be7662ded30418c7925fe1a"
+    },
+    {
+      "path": "src/components/oris/voice-parameters.tsx",
+      "sha256": "de8dc430b87d632634e706204957b2f39a05eb7caaaa1ff087c487db26e523ca"
+    },
+    {
+      "path": "src/components/oris/voice-picker.test.tsx",
+      "sha256": "b0c9c183ed79156f9a0f0bb9402ab45ec67afb08af5667c567d645aca7b990e9"
+    },
+    {
+      "path": "src/components/oris/voice-picker.tsx",
+      "sha256": "c12a5490fb6551c28ebce7cd3d760df06691226190ec5131967c93545bf0bbae"
+    },
+    {
+      "path": "src/components/oris/voice-settings.test.tsx",
+      "sha256": "bf4bc4ebe09ca1ffad1b32a2917a3e6aba22c86f620ac1e56d7ebb67599ed8ac"
+    },
+    {
+      "path": "src/components/oris/voice-settings.tsx",
+      "sha256": "07fe5c073b179be93500d3e50352365ac97b8770233f5e9bba9a13258a131315"
+    },
+    {
+      "path": "src/components/theme-provider.test.tsx",
+      "sha256": "dc6d9a2ba7ee838e1d42540e850496b484fcae1033c1bf383546e913930162c3"
+    },
+    {
+      "path": "src/components/theme-provider.tsx",
+      "sha256": "84edae48748d4a3154064090b2800d7d56d0d805010c01404a9ca127c907a27e"
+    },
+    {
+      "path": "src/components/ui/alert.tsx",
+      "sha256": "063d7a3f65bbf137de4a309132e2b7905644bacb300b6c43ccae26db4a394df0"
+    },
+    {
+      "path": "src/components/ui/badge.tsx",
+      "sha256": "566cb8f8726586c86ce7594d5e7e2263782543dfcdfe8cccadfcabaeae9ca5e4"
+    },
+    {
+      "path": "src/components/ui/button.test.tsx",
+      "sha256": "8905b9bbf557ea8b4447c2e1aefdb5fe120093dec18a1c9b97e2785cdd5917fb"
+    },
+    {
+      "path": "src/components/ui/button.tsx",
+      "sha256": "0f9153703bcdd555df2b42f9c5791fb03ed8de458c3ba85b731df059861e66ef"
+    },
+    {
+      "path": "src/components/ui/calendar.tsx",
+      "sha256": "212523b41bb38ea76af2ae948689f35754c3d0a3e4de8386ece11ce3d744e556"
+    },
+    {
+      "path": "src/components/ui/checkbox.test.tsx",
+      "sha256": "9e6a4040dca6cb79e5f5b88cf1dbdd94793f79381ddff0dbbff11d3613f27114"
+    },
+    {
+      "path": "src/components/ui/checkbox.tsx",
+      "sha256": "0febc4a6c8436f02f29649a9bddf1a3d77dea31bf607e68cb0384e22d32727c8"
+    },
+    {
+      "path": "src/components/ui/dialog.tsx",
+      "sha256": "aa2e1c2716e4bb21e129783222f634c50e14abc2a8ad96464a6fd8c7d862bcb3"
+    },
+    {
+      "path": "src/components/ui/empty.tsx",
+      "sha256": "348e7745e4718587a7d45e8b915118cd7b3a8e4fd665ecba54d069181441c15e"
+    },
+    {
+      "path": "src/components/ui/field.tsx",
+      "sha256": "dbea1a3009996cbb980cbde1533442af511b7eb314e16f880d06caa208c1405a"
+    },
+    {
+      "path": "src/components/ui/input-group.tsx",
+      "sha256": "a372eec27c55cebd8fb85b588f6fc7613a6b26392fc28e6689c03f9ad9be7cc6"
+    },
+    {
+      "path": "src/components/ui/input.tsx",
+      "sha256": "fc27ee0c9a11d4fc2837444fdd1f0dfe9b3e470eb290da8bd0add9ffe3e6a654"
+    },
+    {
+      "path": "src/components/ui/label.tsx",
+      "sha256": "2b8eece6010e9f16f2097cbad2360cea44fb07f0609e0065797c62ffa828b571"
+    },
+    {
+      "path": "src/components/ui/popover.tsx",
+      "sha256": "adfe7bd916596c7e73388ad5e184db5f6f7a47288abe3c04e2f4a6b2090be981"
+    },
+    {
+      "path": "src/components/ui/scroll-area.tsx",
+      "sha256": "be07809729a5b53f856c08ecda032eceb81b6094664c2ae15c4d77c8a24e31d0"
+    },
+    {
+      "path": "src/components/ui/select.tsx",
+      "sha256": "364a8cfade12c52fe04d5310e6ff9518e44eac2af80b8340d329530cf3dde49b"
+    },
+    {
+      "path": "src/components/ui/separator.tsx",
+      "sha256": "0a71e230728654087fe2354dc1b6a590eaef21cd332b6dfb19440a91c897895a"
+    },
+    {
+      "path": "src/components/ui/sheet.tsx",
+      "sha256": "766ecbc9baa005d68a6859f046decdc1ff04d14ab7dfbd9e57b1bb1e93355dc3"
+    },
+    {
+      "path": "src/components/ui/skeleton.tsx",
+      "sha256": "23c789527a88c305ec7d9f01624223d31d04ab057e9865d0c92e4664d58141ff"
+    },
+    {
+      "path": "src/components/ui/switch.tsx",
+      "sha256": "b51cc6e1f545c92ecf7423a45563e2aa15f0417929a79307d66eceaa90baee62"
+    },
+    {
+      "path": "src/components/ui/tabs.tsx",
+      "sha256": "6473546dd1f5a22c50f4f85ee459714a5c2a4cf621bd902ea9ac662cb5ce104f"
+    },
+    {
+      "path": "src/components/ui/textarea.tsx",
+      "sha256": "a15ff8279b328bd4e6c1ce8fb6cdf4cc2b9d2ed47478a7abe4a12bbd0aec335e"
+    },
+    {
+      "path": "src/components/ui/toggle-group.tsx",
+      "sha256": "7177ecc696ab34eb54a219e4cf4a4bc2ef1610b4efb5c21d3e9e906a286e3233"
+    },
+    {
+      "path": "src/components/ui/toggle.tsx",
+      "sha256": "985229939a9a42d7c6670f5f76dd47b497cfd25a3138a9e00059f9ae4ce206ee"
+    },
+    {
+      "path": "src/components/ui/tooltip.tsx",
+      "sha256": "19a1114c0cb56ba3a1516084c911ddf46afbe87c673772f7f7d3d4779947173e"
+    },
+    {
+      "path": "src/index.css",
+      "sha256": "3446e5e8557dd517a93f1e028f7478c6ca5b029d56432ee2169afcfb9305f50a"
+    },
+    {
+      "path": "src/lib/api.test.ts",
+      "sha256": "29614b9e6bfacd81bba311bdb7cb6b5556d2f93fa05dfa7d18ca77c760e15e76"
+    },
+    {
+      "path": "src/lib/api.ts",
+      "sha256": "07a1609ce4d553c38962be7823953b1a50f525f5b107a56dd6abc154c4608477"
+    },
+    {
+      "path": "src/lib/app-search.test.ts",
+      "sha256": "8a439c78fe2d75c574a20e3a0f189812e7717f21322116b593d80b9a4f2496b0"
+    },
+    {
+      "path": "src/lib/app-search.ts",
+      "sha256": "8409ff2e9876949e940de9bda36684c05a2210ee24b25b31ba3f67a800079ef4"
+    },
+    {
+      "path": "src/lib/automation-runs.ts",
+      "sha256": "c242a9299848d49b95b52fde98a6bd3fc046d501fc63fa8bc9d7f36d4a36eb00"
+    },
+    {
+      "path": "src/lib/batch-jobs.test.ts",
+      "sha256": "f8587236d50ef478dd3b6f28985674b2f5ec8775b24ee88a57df75020be3ece3"
+    },
+    {
+      "path": "src/lib/batch-jobs.ts",
+      "sha256": "6e917a1575d730aeb63f6828175b285822a2a9999ec8368825ea12ff29ccfa1f"
+    },
+    {
+      "path": "src/lib/editor-tabs.ts",
+      "sha256": "22e622726bc23a20e0477f57a42482e17eaa0c1f1ee7eb04cdb2b3258fcad1da"
+    },
+    {
+      "path": "src/lib/i18n.test.ts",
+      "sha256": "941d2ed1debf16e7a94c0709d82e08ea885667b10eeb5490ef4a17da2c422cf8"
+    },
+    {
+      "path": "src/lib/i18n.ts",
+      "sha256": "58c2af1b65d3e3343a7adecd967f9100acb5ed69a81106ffc5adb5699abc209a"
+    },
+    {
+      "path": "src/lib/mail-body-display.test.ts",
+      "sha256": "bc5010d23ad44c991e43f6c6f8e77837e0a87488c787b1cd6c668ae953494972"
+    },
+    {
+      "path": "src/lib/mail-body-display.ts",
+      "sha256": "ecada826f287e84ea3993476b03bc8bfd21333dee4a40d1a2fc7ad43b8a629d8"
+    },
+    {
+      "path": "src/lib/mail-draft-id.test.ts",
+      "sha256": "d9b6cf987d15b97e033886d424fdd071290cac3c54a3a658af2a6da92f010da6"
+    },
+    {
+      "path": "src/lib/mail-draft-id.ts",
+      "sha256": "d8a4d07bc3535b158716e5cc510990de1f27495187fded4cbed0b917f2c830a7"
+    },
+    {
+      "path": "src/lib/mail-presentation.test.ts",
+      "sha256": "7026725a305a4e453ce4df268ca26b19314d8f30e3cc7519b8ba812efe5ca52c"
+    },
+    {
+      "path": "src/lib/mail-presentation.ts",
+      "sha256": "8711adc0b4afc093ce1d5174468646ec166098347bee1840eb9ee0f0af4631b8"
+    },
+    {
+      "path": "src/lib/mail-reading.test.ts",
+      "sha256": "35094f84c276cc4c6a102d0aeeb95557623900a9ee60cbc6929302803aacbb3a"
+    },
+    {
+      "path": "src/lib/mail-reading.ts",
+      "sha256": "5446dd0bf3ef0e3e5adf393264e2ec9c34bffd604c2c5be2f2b0d2fa2e004354"
+    },
+    {
+      "path": "src/lib/message-links.test.ts",
+      "sha256": "c53872c16c3ac13d566a11d3ef19404c6bef1d395a2b965329250e4b28b1c2b3"
+    },
+    {
+      "path": "src/lib/message-links.ts",
+      "sha256": "96f6cac74bbc07ae9fca68d91de9dd70af367b9c85ebeac5f69dc18550b02f8e"
+    },
+    {
+      "path": "src/lib/message-pages.ts",
+      "sha256": "9456c7116973bf12e030475684b87694cddb5eb924f266b24a8d850f31aefec7"
+    },
+    {
+      "path": "src/lib/notification-access.test.ts",
+      "sha256": "d663175ec463f7f2fee7d13ae4de0091cffe2e2d577bab76a516da4ae55fff37"
+    },
+    {
+      "path": "src/lib/notification-access.ts",
+      "sha256": "6ac7678e9e923c131eb32e9f7e32f8870eadfb8b199e6b967a60a657d07aa898"
+    },
+    {
+      "path": "src/lib/onboarding.test.ts",
+      "sha256": "43927effa08a63bb6a02dff8e937ace6d9d5be594aa93d4b59185731d2f3dc90"
+    },
+    {
+      "path": "src/lib/onboarding.ts",
+      "sha256": "3afaa35a14d50aca07e3c5823cde8b05c34c2adddf4f980ce409093b9aa6faf1"
+    },
+    {
+      "path": "src/lib/permission-status.test.ts",
+      "sha256": "2c4ed44876e378bac7b1c5134d9948568995d76377e550c194ea0c0a1f883351"
+    },
+    {
+      "path": "src/lib/permission-status.ts",
+      "sha256": "67f7d7e39ed49184c136fceb9c3d0af23ce36fa005aff8da34cbc8a7b9ad5a75"
+    },
+    {
+      "path": "src/lib/permissions.test.tsx",
+      "sha256": "a3dacbeca8da25341f4660b4776bebe49b913d7c943728045e62c4a95403923a"
+    },
+    {
+      "path": "src/lib/permissions.tsx",
+      "sha256": "5ba4a319f5f64f413e6433c0e8d31dd97997c3f29138d8b29f0a82fc92a9338d"
+    },
+    {
+      "path": "src/lib/presentation.test.ts",
+      "sha256": "8771235dbfdcb4f736921ae9bd50c53b7ac459d59a8a17339b1c6996b5397383"
+    },
+    {
+      "path": "src/lib/presentation.ts",
+      "sha256": "9587419b9658b547d651c45500bc6663ee94fb88c99978e34f55d7175ca72a58"
+    },
+    {
+      "path": "src/lib/pronunciation-entries.test.ts",
+      "sha256": "f2d2136b3d2896b13da3ba9b32cffadb4f507562b89f36ad9f3f47fefe1f4f47"
+    },
+    {
+      "path": "src/lib/pronunciation-entries.ts",
+      "sha256": "7349a5b5174b5bf021232cd735f64299e478c163f96470706aad648c4446b723"
+    },
+    {
+      "path": "src/lib/review-task.test.ts",
+      "sha256": "48e8263927b8f213a4c49678a0815d22bbb07dfc3029fccec1706980ef8f1f1c"
+    },
+    {
+      "path": "src/lib/review-task.ts",
+      "sha256": "20b3d4899f5e38f5eb8c529ff93a3fa22c04c67f53a056f7d12c1f8201b21ca5"
+    },
+    {
+      "path": "src/lib/setup-navigation-flow.test.tsx",
+      "sha256": "461a842bfd2bc27ea8d0cac401cd5258442699c591aa24b155be48cfa28daa89"
+    },
+    {
+      "path": "src/lib/setup-navigation.test.ts",
+      "sha256": "f917e90e54127ba79ecf0711e8aafc1ca92986db593aaa1f8ae71e43f02ba8c5"
+    },
+    {
+      "path": "src/lib/setup-navigation.ts",
+      "sha256": "b333f216ed0bd253f438743088f2096040f1e4cc8a795d35e951b974df159637"
+    },
+    {
+      "path": "src/lib/shortcut-display.ts",
+      "sha256": "5be794bd4d6c5c4cceaacacb7b97f550b63e21f2b8e3d3c3cc5665e1734f39c9"
+    },
+    {
+      "path": "src/lib/sms-access.test.ts",
+      "sha256": "23ff6f440c36a77ad4e431a46dc08f8f702d80d5b42719846ceb26365defb9f5"
+    },
+    {
+      "path": "src/lib/sms-access.ts",
+      "sha256": "7cd329aeb29e123de47477e9afbb03038bee9ad8239f54117ba45e8feab4ceb1"
+    },
+    {
+      "path": "src/lib/summary-readiness.test.ts",
+      "sha256": "42d8da552a56f818a64db0964d2c7b73072ee5166fd9c1fc006acf466ea6199e"
+    },
+    {
+      "path": "src/lib/summary-readiness.ts",
+      "sha256": "8180327dc929c64bfeffb9d705d9ebbd2252d76342dcac7421f4c186325f452f"
+    },
+    {
+      "path": "src/lib/summary-state.test.ts",
+      "sha256": "3fbd9c667f4e8bafde49b10bbb952461f7f4bc48d635f5bb72e2671e4f3a26cc"
+    },
+    {
+      "path": "src/lib/summary-state.ts",
+      "sha256": "c622c4ed38fa9a8b7c0a932cf2003e5bcb06031190358f93b982647b4b90c8d1"
+    },
+    {
+      "path": "src/lib/use-language.ts",
+      "sha256": "191f55bac00b7d24a734c9eab855dfa6008fb7950732f6ac21d1d49ec81b9875"
+    },
+    {
+      "path": "src/lib/utils.ts",
+      "sha256": "0de365285dbd0b0829435f4b60b99f5912f3b237d7eed4218ab9f7c3a0935a7f"
+    },
+    {
+      "path": "src/lib/workspace.test.tsx",
+      "sha256": "730ac043c4d5adf0d4bb42b0cef040f963fc0885f11eeb287d6de6834e0f31ab"
+    },
+    {
+      "path": "src/lib/workspace.tsx",
+      "sha256": "de06bb1cb2cfa3ad863a8a622edfcee655b50bb572b9d2efa4a9d0851d4109c5"
+    },
+    {
+      "path": "src/locales/en.json",
+      "sha256": "275cb0883ac0b5d799306d3adb6f98608acb944a04b5c4c6e62e3b97ed908a8e"
+    },
+    {
+      "path": "src/main.tsx",
+      "sha256": "a77db4938d375d84d8c30cbc23b1764f7d85526f0833580de56ade1501278551"
+    },
+    {
+      "path": "src/pages/automations.test.tsx",
+      "sha256": "64e0ffac1097778c3d1756fbc7990929e9de81858600a626080c3fd38a0b70bf"
+    },
+    {
+      "path": "src/pages/automations.tsx",
+      "sha256": "1fcae28bdbb51b9ca6f09287c8a5ce2fd6a843501f2323e51c5803aa8a15ce75"
+    },
+    {
+      "path": "src/pages/connections.test.tsx",
+      "sha256": "e0f4521022207e4144549838deb509485164b1a53d963573e81f64ef3732d69b"
+    },
+    {
+      "path": "src/pages/connections.tsx",
+      "sha256": "07f7281a4f009dcc04ed8c9c1a1b27b1fd8751837983a08d40ac096549ee074d"
+    },
+    {
+      "path": "src/pages/inbox.test.tsx",
+      "sha256": "c84ed24355cd68be0f2b0f806f746c8afef753231e0c208ccb1a55c2a57f75ac"
+    },
+    {
+      "path": "src/pages/inbox.tsx",
+      "sha256": "5a25e84043b398dc63d50a0c76842b4936e992059f876969323efe4e4b5ce676"
+    },
+    {
+      "path": "src/pages/settings-credentials.test.tsx",
+      "sha256": "3a63d8f29b1f8ee5c329ae733ed98e1cf4e060f6a447adfb88b9d831266e4119"
+    },
+    {
+      "path": "src/pages/settings-privacy.test.tsx",
+      "sha256": "a418e7cbd73b66878f7e986fd4c90a2729e097f83e2645573e047ced1c3218ff"
+    },
+    {
+      "path": "src/pages/settings.test.tsx",
+      "sha256": "176b9eda64f7120aa226367649ad8c1b0a3bc8f65f3baf307665edd8ea97c756"
+    },
+    {
+      "path": "src/pages/settings.tsx",
+      "sha256": "b91972525015203827fe638c8dc0788d6ec41c3c4550642d53376f0d90321809"
+    },
+    {
+      "path": "src-tauri/Cargo.lock",
+      "sha256": "48669bf42e80ff465b822ce7cd17d0929ff83dab3c97d594b0e8908ccad58ba3"
+    },
+    {
+      "path": "src-tauri/Cargo.toml",
+      "sha256": "b59cbcbb57e26523f5680b85045c2807b615c8246190ce38a64a1ebdf15fbc78"
+    },
+    {
+      "path": "src-tauri/build.rs",
+      "sha256": "8a6b531828790d69c330d13e523175fdc48b212c4de57edba7cabb3738c5632c"
+    },
+    {
+      "path": "src-tauri/capabilities/default.json",
+      "sha256": "3274cf173d071a9596b3a5a49273a3695cf74c97ba2ccee118c0c69a4e492cb3"
+    },
+    {
+      "path": "src-tauri/native/Applications.swift",
+      "sha256": "d4ef8f986acf4622aa11ede7c13b8ab5c7f3bc109fc3b1bb3057b42f9d0778bb"
+    },
+    {
+      "path": "src-tauri/native/Bridge.swift",
+      "sha256": "7327d1752b1752260340d1257411165f296070eff09d2d7ad3ee5660e5d44fe9"
+    },
+    {
+      "path": "src-tauri/native/Camera.swift",
+      "sha256": "5a5d45878209534d04d772d3be12705d8cd5cdb00426f433aa3f03a49e4c48e3"
+    },
+    {
+      "path": "src-tauri/native/CodeAlert.swift",
+      "sha256": "df084ae8c505d6fd6f80b7185cb88abbdd401e375bd30d8a531494c688f7b466"
+    },
+    {
+      "path": "src-tauri/native/Entitlements.plist",
+      "sha256": "ac9e662d38613ab759032cee8d25efaf6fad87291e249ad7d47f4b423fd939ef"
+    },
+    {
+      "path": "src-tauri/native/FaceBridge.cpp",
+      "sha256": "0784408cb0a2920ab271801c490946db2c9041b284fdb9fe07ced18b07703ef1"
+    },
+    {
+      "path": "src-tauri/native/Package.swift",
+      "sha256": "c3e1a058b14d271d81822e243bec634bcbfc07d3890088c4e3739b8b102d397b"
+    },
+    {
+      "path": "src-tauri/native/WindowsBridge.cpp",
+      "sha256": "eeb9c4bdeeaab42bb26473d6d0f64dd77d8f598dc5401afcf3cdb2b5c0e5de70"
+    },
+    {
+      "path": "src-tauri/native/WindowsCamera.cpp",
+      "sha256": "3d5494283712c5244b3166977f76b24e68c28e98d61a17dea72601133a8f091f"
+    },
+    {
+      "path": "src-tauri/native/WindowsNotifications.cpp",
+      "sha256": "a3a84c5530bb8c7a561b55cdddfe75fe4364cc0d00a1e37a61fb15eab2bcffea"
+    },
+    {
+      "path": "src-tauri/native/WindowsSupport.h",
+      "sha256": "6e2fd67a5ceaac0c53e04da7c536c3ba97ee28297dfbb304fb7efba67ba26dac"
+    },
+    {
+      "path": "src-tauri/native/windows/app.manifest",
+      "sha256": "7de473af043197e9cbb54ddeab8ec09ad41da57c038d8f4009c031c9cb9d001e"
+    },
+    {
+      "path": "src-tauri/native/windows/identity.appxmanifest",
+      "sha256": "f123886ace91a810ae60b771cbca00dc7c41b313aa6423ff6e08649a76b8fe00"
+    },
+    {
+      "path": "src-tauri/native/windows/installer-hooks.nsh",
+      "sha256": "199b8cc4ec6008a3cb8e153b29db43561e479f257d542a7f97bae53a87fd025e"
+    },
+    {
+      "path": "src-tauri/native/windows/register-identity.ps1",
+      "sha256": "e06c93aa816550a1c45e05822e8cd42b1c7fd7c876719c94a617326d83bf5971"
+    },
+    {
+      "path": "src-tauri/native/windows/service.manifest",
+      "sha256": "f53a9a65d423a27e7aec7eb7c1f1f0e03098de01537de64abfdeacd5eedc7e67"
+    },
+    {
+      "path": "src-tauri/src/app/actions.rs",
+      "sha256": "ce63f99603e04ff96c7371042b32848b6beb2e8dee9c57e5706bfbca948ca94b"
+    },
+    {
+      "path": "src-tauri/src/app/automation.rs",
+      "sha256": "8e6b0e691d996390a7be9b7fb2a5f9e110f6a62e757d16ba05ca3859b7b28904"
+    },
+    {
+      "path": "src-tauri/src/app/commands.rs",
+      "sha256": "4827fbcb34fdb646c46aacbbf6d80e977b1c9d70b28699e1b20544427b24001a"
+    },
+    {
+      "path": "src-tauri/src/app/context.rs",
+      "sha256": "bff51fb35b26ef2f6606a072c7473f668730bfeafeaf937791a1f42b3aa82fb6"
+    },
+    {
+      "path": "src-tauri/src/app/core.rs",
+      "sha256": "a7188e7ccfa5a18760874378ea989be309a7186d5ab67f35cdbf1893e3535a48"
+    },
+    {
+      "path": "src-tauri/src/app/diagnostics.rs",
+      "sha256": "3f66e9f4da69213ab8eae3bf02e9e2468921069f5fd13443a3389587d414725a"
+    },
+    {
+      "path": "src-tauri/src/app/gate_tests.rs",
+      "sha256": "0352e80f98068e93d0a6e4408b677adaf7f10d93d0f59b4c6c891c973a36d92e"
+    },
+    {
+      "path": "src-tauri/src/app/gui_client.rs",
+      "sha256": "b5155f1d6fa1b2c2551ef322ba45cc94385177456fe00b44af1be5600ca95755"
+    },
+    {
+      "path": "src-tauri/src/app/health.rs",
+      "sha256": "163571030e740d6ac24930d67d6e642d52f33cace1d97ae72bb2f4eb9d580689"
+    },
+    {
+      "path": "src-tauri/src/app/history.rs",
+      "sha256": "374b3b0b4dc12b1fdb5a0b77f326efc70ff3b495c400903add1d726050c62a59"
+    },
+    {
+      "path": "src-tauri/src/app/host.rs",
+      "sha256": "9db9efd550cb00550e38e14e1631719845c4686d8f58937e8fde2aba69935b76"
+    },
+    {
+      "path": "src-tauri/src/app/live_mail.rs",
+      "sha256": "ef14989d6579e47bf6d20033bb7eb5a7029524b36cdd61815d19061be320c8a0"
+    },
+    {
+      "path": "src-tauri/src/app/live_sms.rs",
+      "sha256": "96b184b8de528cc76739118f5f46d8d928f11ff59db650b2dfec9dade313e6a9"
+    },
+    {
+      "path": "src-tauri/src/app/mail_review.rs",
+      "sha256": "2c7231deb7a578be1907fcbac5af25030cbaefeeb98908b3adb2ce4f3b824f5d"
+    },
+    {
+      "path": "src-tauri/src/app/mail_setup.rs",
+      "sha256": "a6fbc5f032b86e82e2ba600f4aeaa56be57d1595801c8efdfdcaa66efbeb498a"
+    },
+    {
+      "path": "src-tauri/src/app/mod.rs",
+      "sha256": "a1a94c918cd32458c73fec6bd93d61119a8d6b61512f3a93f3ba302f273115e0"
+    },
+    {
+      "path": "src-tauri/src/app/notification_sources.rs",
+      "sha256": "834e6c43bd3527848acb06866e207f30dee88cff1ae88a3cdd6ae474d59b765b"
+    },
+    {
+      "path": "src-tauri/src/app/scheduler.rs",
+      "sha256": "ebbd418427dfc6225d3b23fbd607e56e285bfb1a88318272169e880318d556a5"
+    },
+    {
+      "path": "src-tauri/src/app/shortcuts.rs",
+      "sha256": "b68e67aa6556085b03f8acfe1f2e6d521af48be9533303cba05a6b2425580ae5"
+    },
+    {
+      "path": "src-tauri/src/app/tasks.rs",
+      "sha256": "62ac7102715ceaa0203a1678ce6f824458b82f958e9cf4100b1affd1b5902cfa"
+    },
+    {
+      "path": "src-tauri/src/bin/oris-service.rs",
+      "sha256": "17ba8db8bddfdfcf099c20e7721d62a86fd6a99f3448af1668042e0056ba6dd2"
+    },
+    {
+      "path": "src-tauri/src/bin/oris.rs",
+      "sha256": "6c59137a3a1f421abab5f50103b7c7595fb371aeff69a36846d7a6e4a4fe632d"
+    },
+    {
+      "path": "src-tauri/src/cli.rs",
+      "sha256": "67878a6953b64f4dec5096ccf86107d8a8198fb783387ecc3c2c5c5d4d38402c"
+    },
+    {
+      "path": "src-tauri/src/control/cli_routes.rs",
+      "sha256": "ee53a5c1cf17cfcb15e0ebf634bda5d5b3e192edc56e0531735368a7910ad40d"
+    },
+    {
+      "path": "src-tauri/src/control/client.rs",
+      "sha256": "83da4d709100d395a2966df2793808dc1cbc7885c4d82236cae2df752f3f1b34"
+    },
+    {
+      "path": "src-tauri/src/control/dispatch.rs",
+      "sha256": "d7cf853698ec4bb4c5a371d0beb015bfff819e1a36fe902ae152ccab6694237b"
+    },
+    {
+      "path": "src-tauri/src/control/events.rs",
+      "sha256": "7a8ff8013aef19622888d080f0e049e05f895bec1f36d28c0eee60d3dbbeeb47"
+    },
+    {
+      "path": "src-tauri/src/control/framed_writer.rs",
+      "sha256": "4eb5850a0dcca89fa8b805a9eb0d4386e50610b0ea71b99ab4ef35d356619c70"
+    },
+    {
+      "path": "src-tauri/src/control/leases.rs",
+      "sha256": "ceba414e99ec360768d60b28841a703e8db41e39dce17ee9d8a321f9dd4c10f8"
+    },
+    {
+      "path": "src-tauri/src/control/lifecycle.rs",
+      "sha256": "3b86f4914e1b858f105dc617e88386a4d1e78c8854ccf0f160dc7e1b241f711e"
+    },
+    {
+      "path": "src-tauri/src/control/mod.rs",
+      "sha256": "2bcc86038cc650342158625e0695d3def666377057e607f4b03f59db595cf4d8"
+    },
+    {
+      "path": "src-tauri/src/control/preview.rs",
+      "sha256": "a5e71ba8527dca6df41cef2e3f65f26759e9b1ebd60e9ac1257f08cbb922e31a"
+    },
+    {
+      "path": "src-tauri/src/control/protocol.rs",
+      "sha256": "5fcb9ea806691df129943a37e14b1775ab6c44d77f2da8833a718a3ee5cac668"
+    },
+    {
+      "path": "src-tauri/src/control/server.rs",
+      "sha256": "cdca4da9ed195125de0ec9e2b5f72d36f48b74763d7dcecc9429e51e445aa258"
+    },
+    {
+      "path": "src-tauri/src/control/shared_client.rs",
+      "sha256": "8f972c2623b9700e6a73c69997ddb828f458c419952086e12b05750ad3bf0d6d"
+    },
+    {
+      "path": "src-tauri/src/control/windows_pipe.rs",
+      "sha256": "7732b6acee2b02b8ea13e05d6295f02a272a7fdaf06cb534f861d46b150107a0"
+    },
+    {
+      "path": "src-tauri/src/desktop.rs",
+      "sha256": "f7bc298a7203cb51cc7359b4c04c13ddc0d044786d3b0d6d5d304d5796853ba4"
+    },
+    {
+      "path": "src-tauri/src/domain/content.rs",
+      "sha256": "80e67ccade9d3f2a7bfc247fbbd38f99899eecc14e75d7f987ee525b68eb152b"
+    },
+    {
+      "path": "src-tauri/src/domain/mail_policy.rs",
+      "sha256": "e7e2d8ac7777fc0c828b72daf8bc54db6ea0136d448cb2d47f2c3db1413c6b49"
+    },
+    {
+      "path": "src-tauri/src/domain/mail_review.rs",
+      "sha256": "415c7795ed3dd353cbef0cd7e475720596fca326195883d3b91074b8f61e9d9e"
+    },
+    {
+      "path": "src-tauri/src/domain/mod.rs",
+      "sha256": "7df40e40d88e3dcf5a80623ad79e889b615134f4fbf1ceac3030d0bbddf62a28"
+    },
+    {
+      "path": "src-tauri/src/domain/model.rs",
+      "sha256": "fbf04477ba78b12634b970354ef3a9a44cd4f0bdfcf45d10035c12f6f2d8024b"
+    },
+    {
+      "path": "src-tauri/src/domain/operation.rs",
+      "sha256": "d575911d94e7622ac0b8bd4afdfc95a3a6d8398dfd6b2a7d84baad4bfc52b788"
+    },
+    {
+      "path": "src-tauri/src/domain/reading.rs",
+      "sha256": "3fb7bab6fce7a1da038fe65bb9e883e51ed3361f7fa0a848cdf7c0e6dced436e"
+    },
+    {
+      "path": "src-tauri/src/domain/sms_policy.rs",
+      "sha256": "e2dc442a49d655452c7de6c801174fcd8688c1dd36f67aca92cc5c035cc6fd5e"
+    },
+    {
+      "path": "src-tauri/src/domain/spoken.rs",
+      "sha256": "7b59f1fb59c0ee0152426f44fb0288210dbb8798d883509656cd3d71ba6c037a"
+    },
+    {
+      "path": "src-tauri/src/domain/summary_retry.rs",
+      "sha256": "02ded559b1307759b0977e8914081040980b6be3e83cc16d4ab89536ded1e900"
+    },
+    {
+      "path": "src-tauri/src/domain/ui_language.rs",
+      "sha256": "830c004200709fc690f8dfe3e046e5c96ff0acf3e64ea64860a7abcd829c20d8"
+    },
+    {
+      "path": "src-tauri/src/instance.rs",
+      "sha256": "5984ef820ee237722326b57851f7d3cf9a94d45a4e1135d034fb1a3ea200072c"
+    },
+    {
+      "path": "src-tauri/src/integrations/api.rs",
+      "sha256": "39596d199a0a205f44ec14fe208d8a2f796a6086fd57a1f522d913381b488ffc"
+    },
+    {
+      "path": "src-tauri/src/integrations/automation.rs",
+      "sha256": "e286ff22baec3a1bd6847f41b5106974c5a8f4f3d22ca7b23e00c154dab7f7b5"
+    },
+    {
+      "path": "src-tauri/src/integrations/codex_hook.rs",
+      "sha256": "7d1e3c72b2711129e62cf406f0d5ecbe40d9390b403e37be19dacc677bc0754b"
+    },
+    {
+      "path": "src-tauri/src/integrations/content.rs",
+      "sha256": "d947797659ad757d3f0d234390b5e5610dfa99452000228e8e820bccd97d4327"
+    },
+    {
+      "path": "src-tauri/src/integrations/mail.rs",
+      "sha256": "444456d3cf170646cf1a56561286618d61c464c06b0dfa6f2d6ea5e8e6cf649a"
+    },
+    {
+      "path": "src-tauri/src/integrations/mail_protocol.rs",
+      "sha256": "6619df51fa34311ee64854b66cf5bb47d06b0603655d74b69f6eb9558b98199b"
+    },
+    {
+      "path": "src-tauri/src/integrations/mod.rs",
+      "sha256": "fdb9a7930f76103ccf88a7e9e40914b2fb1e71f04b81bd6e65853dffdcd0c4cb"
+    },
+    {
+      "path": "src-tauri/src/integrations/reading.rs",
+      "sha256": "bdd626d3f81aeb3ddba607c3d2006f2b7ce2ab7fbfc9b3931ee62e89a1f7df02"
+    },
+    {
+      "path": "src-tauri/src/integrations/services.rs",
+      "sha256": "b6dfdb079873408a9004e891624f33ad4800cad5159e1e8ed02138b9e473800b"
+    },
+    {
+      "path": "src-tauri/src/integrations/voice_language.rs",
+      "sha256": "ac8d2ca436ac382ee7afb0816d30602a7561ead7029ff19308a4aa8675a2d01d"
+    },
+    {
+      "path": "src-tauri/src/integrations/voices.rs",
+      "sha256": "2edc6636203f8f1b7ed48052fb2cb89c1f5aacbad3c0c5f1cc743f2eddb25bbf"
+    },
+    {
+      "path": "src-tauri/src/lib.rs",
+      "sha256": "decb4a538c42a73d9e961a9833b3624fd2d759065d9cd87524d5b70e8e04b46c"
+    },
+    {
+      "path": "src-tauri/src/main.rs",
+      "sha256": "2bedc47d78d3ebc4f68b5fcb2e05d32081565e68a997dc94c9a0704276bdf162"
+    },
+    {
+      "path": "src-tauri/src/platform/camera.rs",
+      "sha256": "cd26df5ca06b32903da7136cc63895e9fd253f997acb7c928ea81aa9028c8d75"
+    },
+    {
+      "path": "src-tauri/src/platform/deployment.rs",
+      "sha256": "abcbe9342203be06fc6b1cdfe1f692150d2a434dddd1c38d0f99d7f9d49d6d22"
+    },
+    {
+      "path": "src-tauri/src/platform/face.rs",
+      "sha256": "77df37888890ff4b927f8f7075791f42dacd88ca4d18dc43111cb31a28ec3b68"
+    },
+    {
+      "path": "src-tauri/src/platform/install.rs",
+      "sha256": "ea20a355809e507cc88a27abef8ce84b3df00e4f4b77fe18a948e3fb879885f5"
+    },
+    {
+      "path": "src-tauri/src/platform/launch.rs",
+      "sha256": "7fb31ec96cdac9c93da9cc0efeeff637358cb4c23456d330f7af2fe22536e193"
+    },
+    {
+      "path": "src-tauri/src/platform/mod.rs",
+      "sha256": "216a7caddaad2e61c7f6f87a46bd154eae0d88e3b38e801a9a248225dfd874c4"
+    },
+    {
+      "path": "src-tauri/src/platform/native.rs",
+      "sha256": "ab860f6d4da8af3c1aa5b37a0a3b01d9bf6309a74c4f45b7bb675661f42710ec"
+    },
+    {
+      "path": "src-tauri/src/platform/network.rs",
+      "sha256": "5b47ab04f0ff4e44b06f92212a14b03013c6f724879b88fd3c6d3ef5f1a28824"
+    },
+    {
+      "path": "src-tauri/src/platform/notifications.rs",
+      "sha256": "6660a9ae4b5116fa5e4efc48aba64824b03559a0061fb8affff49773c3ed8bda"
+    },
+    {
+      "path": "src-tauri/src/platform/package.rs",
+      "sha256": "30b2eab944ce279b4ce44737233c7e4b99b54b864fcf4fe616ac5d26aefaf71b"
+    },
+    {
+      "path": "src-tauri/src/platform/session.rs",
+      "sha256": "c27b5a98e687ed30453614e4d4fe0c040f8e3385752aa3e47705f7f410403a43"
+    },
+    {
+      "path": "src-tauri/src/platform/sms.rs",
+      "sha256": "d5f7a7e46e0e955e7bc7bb4dd2bed03b105ed274bbf384121de0a9b56c31524f"
+    },
+    {
+      "path": "src-tauri/src/platform/sms_body.rs",
+      "sha256": "3b7ea56bcace20c57b8c920ceefa5e0ddd679b2a8014c0bb0216d8e587cdb89a"
+    },
+    {
+      "path": "src-tauri/src/platform/speech.rs",
+      "sha256": "c0af229b12e04387078c4f3b4d5e8265210124f37ac4598f87f19bca69fb6e0b"
+    },
+    {
+      "path": "src-tauri/src/platform/supervisor.rs",
+      "sha256": "d361e73abd966021eab319fb144219e676132e0cb8fca661b4c764a331155c72"
+    },
+    {
+      "path": "src-tauri/src/platform/supervisor_managed.rs",
+      "sha256": "cc581f1eba657fd382be1a6f967ecf5059539f5971fb05195b9f37ed487bec55"
+    },
+    {
+      "path": "src-tauri/src/platform/tray.rs",
+      "sha256": "489aca74f8fc0b0320ab2835328817f9d9c00304b66fc2e61a77e75048fcb9d4"
+    },
+    {
+      "path": "src-tauri/src/platform/windows.rs",
+      "sha256": "d6d9ae00145169d16cce7a5b6bd8fc654bdae8fb677789cd3e01f2bee97bd23e"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_binding.rs",
+      "sha256": "ccf6874639595a812bca74285c19e4f3c777f60ef4aaf14e346d3400925f342d"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_camera.rs",
+      "sha256": "824a0e6a83e8b2098527866238dfdb39529d350c261f03bb363df6aa6bec4ba2"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_catalog.rs",
+      "sha256": "f51c1f06791beade1cd6308e48deb1f88224fdcd6057942211812982fbfd34a4"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_credentials.rs",
+      "sha256": "9a0480213eb2bef7e51d2c3db31a5e6d84c228abdc702b4ee8f82da6385ec7f8"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_discovery.rs",
+      "sha256": "5a7a987c9d2eb8cab0a6f2e76e5088076241e0e5e919bb7f14d85c83855a4c60"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_files.rs",
+      "sha256": "873e45282a6df3b6aa3e04df49eda80ff1edd169ab03c637d4202ef26068440c"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_identity/native.rs",
+      "sha256": "b333fbd387704514c395065f9780e1e2d55a5ad97ac722d9956c07845cb38623"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_identity.rs",
+      "sha256": "c28efad91cc047ca1106a030c7d5c740b822638494686b226485804d0ee0778e"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_install.rs",
+      "sha256": "cbec444915ad642850d245edeb2f4458e7fe7e2f11870c82b21bd6a3e249631e"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_legacy.rs",
+      "sha256": "ced1c9cc92c37542e8affcaf9575b96b3e2510b8e7d74da16f71123f49a5030b"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_legacy_helper.rs",
+      "sha256": "dbb2beb8bcb0372ef3c1ed376c08b78a0f170828483c20c836f00e8daccaef1b"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_msix.rs",
+      "sha256": "9789518f1ba73fbb0a768ad47f3f4930c05c47ca9ea540397bf7809666bcaa10"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_notifications.rs",
+      "sha256": "3309a14d7e16262aeed751a0795ca7655ec3a27e4f8e84be00e876c023ad2947"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_package.rs",
+      "sha256": "379587926ca3491b466047043417dba5d680405a1d90e8ebe8c3beea71c67eee"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_preparation.rs",
+      "sha256": "15081a73583a255f7b84c92e88604d52b048e955803b961f7c75797dd42fdd66"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_programs/native.rs",
+      "sha256": "6e70b5262b6d7434dd0bea30abd23a22a76eaaefe48fcf9d6fb47cde2fa6a641"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_programs.rs",
+      "sha256": "284f58ea4d431afa2b6c25e87a72800484a4e462e1f25331352cf9e28d411672"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_publication.rs",
+      "sha256": "5688d860292eade06c87896772c9eef61155e5b11adff5152776680856649fd4"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_runtime.rs",
+      "sha256": "4111212cd14e7d7b4b9ade778e1f3da59b56c8a7524ce6e6497ff31fd9e82185"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_scheduler.rs",
+      "sha256": "141f3651f5acf544cd2b098f3535732ecc888af9062ee01750ca029d00b231ea"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_security.rs",
+      "sha256": "d1a8683ea37579e2deb93c320ab94376a0c06d141b1e75b1dc94f50b10882702"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_service.rs",
+      "sha256": "517292093e549324691f447e82666a46e471928f9b3536d56ad67dd831960301"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_session.rs",
+      "sha256": "5febc9826236f3f1296fc87118549a7ec0da4c2d7f5dc1fdc6d1d87efd656863"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_shortcuts/native.rs",
+      "sha256": "2b18cc90fe658dfdcb1314cc3ab7fd5727bfce26b94c3bce0202abc371dff2fb"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_shortcuts.rs",
+      "sha256": "3f4ae0f8aff94436626b3e90b4a4e477539bb4fe88e7116ba6d139ce5a3b0d3d"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_startup.rs",
+      "sha256": "3e11d2011793405aeb73f786a2bcc30107f168892a6aaf9c8a5234f90fefd9dd"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_task.rs",
+      "sha256": "e72ba8013757401116e7a611a14e974f5304657c4a68a37edbe5f46d8e564865"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_uninstall/native.rs",
+      "sha256": "36da34ef7389e374004c046be58010244dd237f0101e66cf3b1fbffe7434fe0d"
+    },
+    {
+      "path": "src-tauri/src/platform/windows_uninstall.rs",
+      "sha256": "de95a3a36d4e7baed16c9d61b13b76e602624375795213ac21854d8d0c2f1a15"
+    },
+    {
+      "path": "src-tauri/src/service.rs",
+      "sha256": "cd282cb91a7ae2595f4e05fc229c88c74ff3f765e45d0dfc866a862ba9380f94"
+    },
+    {
+      "path": "src-tauri/src/storage/config.rs",
+      "sha256": "ade223a4f07264734ba951169c1345a77425446754ceeca1fccaaa276351ec0a"
+    },
+    {
+      "path": "src-tauri/src/storage/config_file.rs",
+      "sha256": "26b49ea01978268fb8d604be6dad6a496a9d3cea7cef0b4b474239555221b4cf"
+    },
+    {
+      "path": "src-tauri/src/storage/db.rs",
+      "sha256": "2bdd26310dcb1a340279a63292faecce7af5db533840c455e0126b7a33417abd"
+    },
+    {
+      "path": "src-tauri/src/storage/db_automation.rs",
+      "sha256": "9be74ab36bf516ba5d128228d74af149c40191c3f682c054455617cdb881acf7"
+    },
+    {
+      "path": "src-tauri/src/storage/db_briefings.rs",
+      "sha256": "62730330ffa6a36de15e7a15bb2ea43e2c6f316e3602ccf9fddba3de5fa053c2"
+    },
+    {
+      "path": "src-tauri/src/storage/db_config.rs",
+      "sha256": "62fbd47f3e161f34546c26fec303b641951e00c1ec726b2d9d498a5a9156b007"
+    },
+    {
+      "path": "src-tauri/src/storage/db_content.rs",
+      "sha256": "1393a89dd7ba4694a74c5b9da41e6b6f5001ebc54c6476b22f35fa5c78b877d6"
+    },
+    {
+      "path": "src-tauri/src/storage/db_credentials.rs",
+      "sha256": "14451ea378a765951281f35fd4e59884722204ce917041a3643f41cb37bdd6a3"
+    },
+    {
+      "path": "src-tauri/src/storage/db_external_batches.rs",
+      "sha256": "90288cfd9c80ac6026894153f880dcd9593a5c2b27e5278a7c36612c6ca94968"
+    },
+    {
+      "path": "src-tauri/src/storage/db_live_mail.rs",
+      "sha256": "8eb3d2de96da5417a5d6b78527e692c93783a4456ef97b5bd9a920633584f548"
+    },
+    {
+      "path": "src-tauri/src/storage/db_mail_acceptance_tests.rs",
+      "sha256": "9795e1f99db0b4518d94d8a7a09044491d26dc838934e6ee41e66363293f9106"
+    },
+    {
+      "path": "src-tauri/src/storage/db_mail_credentials.rs",
+      "sha256": "db4db7275f242a4ab55cf6f5d3af3b292e62687cd92378863f516a5092db4160"
+    },
+    {
+      "path": "src-tauri/src/storage/db_mail_drafts.rs",
+      "sha256": "45f4fedd5d48e028061c380ed329008982cd88415ecafaf8f2dd94f64c5301f1"
+    },
+    {
+      "path": "src-tauri/src/storage/db_mail_review.rs",
+      "sha256": "6d5fa939f81f704558b69e0d37395b76c7e1e9e4848b79755dabd3962576726f"
+    },
+    {
+      "path": "src-tauri/src/storage/db_mail_setup.rs",
+      "sha256": "e5e5b0f8d5c640e00e9e0d3182806448124a19b56e593a3569eab9112eb1631b"
+    },
+    {
+      "path": "src-tauri/src/storage/db_mail_visibility.rs",
+      "sha256": "df3adbc6d5923edb8d53beb64d1ff2434ebe649d65685ff9958c3320d3a3b0da"
+    },
+    {
+      "path": "src-tauri/src/storage/db_migrations.rs",
+      "sha256": "2b922ed1464cb43f835958e64a2bade007b496ba2e98b700a1db5174803955f1"
+    },
+    {
+      "path": "src-tauri/src/storage/db_notifications.rs",
+      "sha256": "8dd168c9735ac57b70ffb6b644ffaa7fed73e46e60a7c5699224efabeecd6327"
+    },
+    {
+      "path": "src-tauri/src/storage/db_operations.rs",
+      "sha256": "cb63394dee8126fbfd9fd234b31dd67f6b1d572d3d40d48a09c27693d245ce76"
+    },
+    {
+      "path": "src-tauri/src/storage/db_playback.rs",
+      "sha256": "b41d70f41a97eb84c45d6f138e436d0f02c9f941782a6b2eac6c5c4cde8240e0"
+    },
+    {
+      "path": "src-tauri/src/storage/db_queries.rs",
+      "sha256": "9df4f741862608dd0c6b4ad29bb68e94f36375d552228e10c0b89c6e7ed068e7"
+    },
+    {
+      "path": "src-tauri/src/storage/db_reading.rs",
+      "sha256": "aa82261d00022493b612853de633abb96a9260fd68798dea750c250aedf326e5"
+    },
+    {
+      "path": "src-tauri/src/storage/db_receipts.rs",
+      "sha256": "0ad2a17985f264568a687819ca988f6e451f3679e9a13c56dc459b7345a395b7"
+    },
+    {
+      "path": "src-tauri/src/storage/db_review_delivery.rs",
+      "sha256": "cdb7625a8acda32a5ff6903c6fcf26c4fc0bf5cca0be71d306737b0583d4083c"
+    },
+    {
+      "path": "src-tauri/src/storage/db_review_history.rs",
+      "sha256": "1ee8ab4414d91e66b53f1ea7fff35e7ba0f5384d7a542aec88578b535f0075d1"
+    },
+    {
+      "path": "src-tauri/src/storage/db_review_reuse.rs",
+      "sha256": "d368bc505b03ad973cd9fb25dd37b967e5a1b778c6f22546a1958add9c0350ec"
+    },
+    {
+      "path": "src-tauri/src/storage/db_revisions.rs",
+      "sha256": "a5a0c059a675e72021ac613efdba0f5476026cb1b2fe05fcb49c383513d78ed4"
+    },
+    {
+      "path": "src-tauri/src/storage/db_settings.rs",
+      "sha256": "2e9bcf28939380626dad8a9c3d82e32f23abcf7637e817c2fa57039ff13f075d"
+    },
+    {
+      "path": "src-tauri/src/storage/db_sms.rs",
+      "sha256": "990f29500bb59160fca66ca4fcf287cca00ee16843975cf27e8ce29e2891c831"
+    },
+    {
+      "path": "src-tauri/src/storage/db_summary.rs",
+      "sha256": "7fc867a2db46f4563ec06257be75bae1dfcb86d2fedeb5a4be7031e8c03f0ef4"
+    },
+    {
+      "path": "src-tauri/src/storage/env_file.rs",
+      "sha256": "73de43391a913f3d46db8b8e30977aa38a0cd3a032b9e4f931098ecf0078c75d"
+    },
+    {
+      "path": "src-tauri/src/storage/legacy_credentials.rs",
+      "sha256": "29f209f63e25d1d6f794989eda9692c57cb4e2c722ae8c186e61a2d1755af8df"
+    },
+    {
+      "path": "src-tauri/src/storage/migration.rs",
+      "sha256": "4b8c8940c0b4cb798f1337f05d1b28979ce8a58eb2ebf8ccabef34d536616264"
+    },
+    {
+      "path": "src-tauri/src/storage/mod.rs",
+      "sha256": "6e913ae556d5e48e9dd579f76443fc3f5ae1c851fa3d565159b80acb75909761"
+    },
+    {
+      "path": "src-tauri/src/storage/paths.rs",
+      "sha256": "2bcc476bd141fb9e62a5ed5b4d92e36cf9b979b79cf4a3291c35e9f6e5f90adf"
+    },
+    {
+      "path": "src-tauri/src/storage/private_files.rs",
+      "sha256": "19db5e76ee2ba882db8e69bdf197a3d2c65d5a3491bd18bed703ea06544388b5"
+    },
+    {
+      "path": "src-tauri/src/storage/recovery.rs",
+      "sha256": "7a2a794ec0a43756af041a22fedc91b3948727b3ab34df1b93191028acd650c4"
+    },
+    {
+      "path": "src-tauri/src/storage/replay_fence.rs",
+      "sha256": "541718ea79839ec79ddd998917897370e05b3d9878aba698548bd8a6e513c60a"
+    },
+    {
+      "path": "src-tauri/src/storage/secrets.rs",
+      "sha256": "50c142f2f11ec6c39e5ac5065cc7d3e6a8d91cfe71ac6c7062dc12840f8834d9"
+    },
+    {
+      "path": "src-tauri/src/storage/service_log.rs",
+      "sha256": "7c79b4aa15b4e055a214b5183e422af892169c8b544f619850f2223e037aa617"
+    },
+    {
+      "path": "src-tauri/src/storage/windows_import.rs",
+      "sha256": "e64f0ad2fd6cccf16a524ca01e7d2047e7e4527c567624b7766582d267c7c6cc"
+    },
+    {
+      "path": "src-tauri/src/storage/windows_migrate.rs",
+      "sha256": "bc7222aa31b8c467810c8bf56b8f345cd83beafd34feb86e7ea9b5246f747434"
+    },
+    {
+      "path": "src-tauri/tauri.conf.json",
+      "sha256": "6dfd1e320cc12bea7e53c7ca37aa0f6ee329ba0e43d99c4cdcd95b2b7a4a75e1"
+    },
+    {
+      "path": "src-tauri/tauri.macos.conf.json",
+      "sha256": "e27669e3a51fc8c2868da473577eef706a80e6d6c4205a4dc3e8ae8c2634ab59"
+    },
+    {
+      "path": "src-tauri/tauri.windows-identity.conf.json",
+      "sha256": "73199d5208d126f1cb3157e14b01966504c7f02300c8cc7258f8f486ad2fe591"
+    },
+    {
+      "path": "src-tauri/tauri.windows.conf.json",
+      "sha256": "cae018176b6d517fb8fccd2c5378a597baceb1c5dd283a76abcaa3b76897773b"
+    },
+    {
+      "path": "tsconfig.app.json",
+      "sha256": "738d03d34009006a997e9e80bd3d38bd1eb4dfbbe33a7d15ec9ca232ddf31408"
+    },
+    {
+      "path": "tsconfig.json",
+      "sha256": "23c57da26bcec4996c4168f01187840c8ec08a1d60c2dd0edad6d984f5c33680"
+    },
+    {
+      "path": "tsconfig.node.json",
+      "sha256": "90a22c920cbc14624fb4658b58f15c875abf3234224f3933f211849c3ada3242"
+    },
+    {
+      "path": "vite.config.ts",
+      "sha256": "5ee1c9ac81623331e90d2e8860f385d2d1038907e686521cfb76c8fbafead247"
+    }
+  ],
+  "limits": [
+    "Source-input equivalence, not completed compilation or runtime acceptance.",
+    "Documentation, test-harness and release-orchestration-only changes after snapshot do not change the recorded compiled/packaged runtime inputs.",
+    "Generated native resources and final code signatures are verified separately during packaging."
+  ],
+  "current_mismatches": [
+    "src-tauri/src/storage/recovery.rs"
+  ]
+}

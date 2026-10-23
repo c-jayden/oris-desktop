@@ -1,0 +1,270 @@
+{
+  "date": "2026-10-23T11:46:57.172727+00:00",
+  "build_id": "mac-jVGCQm",
+  "installation_id": "51c62723-7f02-4ca0-bde2-e34c2d87ed6c",
+  "real_cutover_completed": true,
+  "original_complete_job_documents_preserved": 64,
+  "original_sources_preserved": 6,
+  "credential_security_identity_bytes_preserved_at_cutover": true,
+  "permissions": {
+    "accessibility": true,
+    "camera": "authorized",
+    "full_disk_access": "authorized",
+    "full_disk_detail": "已验证当前应用可只读访问通知存储；检查没有读取文件内容。",
+    "input_monitoring": true
+  },
+  "service_status": {
+    "acceptance": "unverified",
+    "capabilities": {
+      "camera_assist": {
+        "state": "ready"
+      },
+      "notification_collection": {
+        "state": "ready"
+      },
+      "shortcuts": {
+        "state": "ready"
+      },
+      "sms_collection": {
+        "state": "ready"
+      },
+      "source_http": {
+        "state": "ready"
+      },
+      "tray": {
+        "state": "ready"
+      }
+    },
+    "host": {
+      "installed": true,
+      "native_shell_enabled": true,
+      "parent_pid": 1,
+      "pid": 16008,
+      "session_ready": true,
+      "shortcuts_ready": true,
+      "tray_ready": true
+    },
+    "installation": {
+      "bound": true
+    },
+    "protocol": 1,
+    "readiness": {
+      "control": true,
+      "storage": true
+    },
+    "state": "ready",
+    "unavailable": [
+      "windows_host"
+    ],
+    "unverified": [
+      "real_user_installation",
+      "signed_host_permissions",
+      "physical_devices",
+      "session_sleep_wake"
+    ],
+    "workers_enabled": true
+  },
+  "gui_settings_loaded": true,
+  "gui_history_record_count": 8,
+  "gui_disconnection_notice_absent": true,
+  "gui_quit_process_absent": true,
+  "gui_quit_keeps_same_service_pid": true,
+  "current_and_legacy_locks_held": true,
+  "real_sms_event_delivery_tested": false,
+  "real_audio_playback_tested": true,
+  "physical_shortcut_delivery_tested": false,
+  "session_sleep_wake_tested": false,
+  "public_distribution_accepted": false,
+  "windows_native_acceptance": "deferred_by_user",
+  "finder_root_app_opened_client": true,
+  "finder_reopen_kept_same_service_pid": true,
+  "camera_device_count": 2,
+  "audio_output_device_count": 5,
+  "existing_provider_credentials_configured": true,
+  "configured_global_shortcuts": 0,
+  "microphone_busy_during_acceptance": true,
+  "playback_gate_overridden": false,
+  "explicit_stop_reconnect_acceptance": {
+    "observed_at": "2026-10-23T11:52:05.728805+00:00",
+    "before_pid": 16008,
+    "no_active_playback_or_automation_before_stop": true,
+    "explicit_stop_owner_process_absent": true,
+    "explicit_stop_source_http_unbound": true,
+    "gui_reconnect_kept_service_stopped": true,
+    "gui_disconnected_content_cleared": true,
+    "explicit_start_supervised": true,
+    "after_pid": 17188,
+    "gui_automatically_reconnected": true,
+    "gui_settings_restored": true,
+    "current_service_status": {
+      "acceptance": "unverified",
+      "capabilities": {
+        "camera_assist": {
+          "state": "ready"
+        },
+        "notification_collection": {
+          "state": "ready"
+        },
+        "shortcuts": {
+          "state": "ready"
+        },
+        "sms_collection": {
+          "state": "ready"
+        },
+        "source_http": {
+          "state": "ready"
+        },
+        "tray": {
+          "state": "ready"
+        }
+      },
+      "host": {
+        "installed": true,
+        "native_shell_enabled": true,
+        "parent_pid": 1,
+        "pid": 17188,
+        "session_ready": true,
+        "shortcuts_ready": true,
+        "tray_ready": true
+      },
+      "installation": {
+        "bound": true
+      },
+      "protocol": 1,
+      "readiness": {
+        "control": true,
+        "storage": true
+      },
+      "state": "ready",
+      "unavailable": [
+        "windows_host"
+      ],
+      "unverified": [
+        "real_user_installation",
+        "signed_host_permissions",
+        "physical_devices",
+        "session_sleep_wake"
+      ],
+      "workers_enabled": true
+    },
+    "full_disk_access_after_restart": "authorized"
+  },
+  "external_http_readonly_compatibility": {
+    "observed_at": "2026-10-23T11:53:56.583483+00:00",
+    "existing_source_token_preserved_and_accepted": true,
+    "existing_job_read_http_status": 200,
+    "existing_job_identity_and_status_match": true,
+    "missing_token_http_status": 401,
+    "invalid_token_http_status": 401,
+    "new_source_created": false,
+    "speech_submitted": false,
+    "business_message_content_emitted": false,
+    "new_event_delivery_accepted": false
+  },
+  "real_audio_acceptance": {
+    "job_id": "6b018925-3e23-4810-bd1e-098151aa3992",
+    "operation_id": "8ca6eb64-8b60-492c-9a35-4840a74b5cf6",
+    "fixed_public_phrase": true,
+    "playback_completed_at_ms": 1792756477130,
+    "playback_successes": 1,
+    "handled_after_completion": false,
+    "user_confirmed_audible_and_normal": true,
+    "user_confirmation": "已听到，声音正常",
+    "microphone_busy_before_submission": false,
+    "presence_before_submission": "present",
+    "protection_overridden": false
+  },
+  "session_lock_acceptance": {
+    "observed_locked": true,
+    "observed_unlocked_after": true,
+    "locked_samples_camera_not_busy": true,
+    "locked_samples_playback_idle": true,
+    "observed_duration_seconds": 4.438609,
+    "active_playback_interruption_exercised": false
+  },
+  "sleep_wake_observation": {
+    "user_confirmed_sleep_wake_unlock": true,
+    "native_block_unblock_observed": true,
+    "transient_query_timeout_seen": true,
+    "same_backend_pid_after": 17188,
+    "all_capabilities_ready_after": true,
+    "full_disk_access_retained": true,
+    "os_power_log_sleep_wake_pair_found": false,
+    "full_system_sleep_acceptance": "unverified_no_power_log_pair",
+    "client_visible_and_settings_loaded_after": true,
+    "kernel_sleeptime_sec": 0,
+    "kernel_waketime_sec": 0,
+    "both_executor_guards_held_after": true
+  },
+  "latest_service_status": {
+    "acceptance": "unverified",
+    "capabilities": {
+      "camera_assist": {
+        "state": "ready"
+      },
+      "notification_collection": {
+        "state": "ready"
+      },
+      "shortcuts": {
+        "state": "ready"
+      },
+      "sms_collection": {
+        "state": "ready"
+      },
+      "source_http": {
+        "state": "ready"
+      },
+      "tray": {
+        "state": "ready"
+      }
+    },
+    "host": {
+      "installed": true,
+      "native_shell_enabled": true,
+      "parent_pid": 1,
+      "pid": 17188,
+      "session_ready": true,
+      "shortcuts_ready": true,
+      "tray_ready": true
+    },
+    "installation": {
+      "bound": true
+    },
+    "protocol": 1,
+    "readiness": {
+      "control": true,
+      "storage": true
+    },
+    "state": "ready",
+    "unavailable": [
+      "windows_host"
+    ],
+    "unverified": [
+      "real_user_installation",
+      "signed_host_permissions",
+      "physical_devices",
+      "session_sleep_wake"
+    ],
+    "workers_enabled": true
+  },
+  "user_deferrals": {
+    "new_real_source_event": "暂不触发，先列待办",
+    "formal_signing_and_notarization": "没有，正式签名和公证先列待办",
+    "windows_native_acceptance": "先不验收windows了，列为待办，等我有时间再去找个windows来测",
+    "actual_logout_login": "先列待办，保持当前会话"
+  },
+  "latest_evidence_update": "2026-10-23T12:03:21.568540+00:00",
+  "login_policy_acceptance": {
+    "observed_at": "2026-10-23T12:04:40.097927+00:00",
+    "pre_cutover_autostart": false,
+    "installed_autostart": false,
+    "managed_login_file_absent": true,
+    "old_gui_login_file_absent": true,
+    "cached_supervisor_label_matches_installation": true,
+    "cached_supervisor_background_only": true,
+    "cached_supervisor_restarts_only_failure": true,
+    "cached_supervisor_primary_matches_installation": true,
+    "actual_logout_login_exercised": false,
+    "actual_logout_login": "deferred_by_user"
+  }
+}

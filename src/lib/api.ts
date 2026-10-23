@@ -1,342 +1,47 @@
+import { previewSnapshot } from "./api-preview"
+import type {
+  AutomationRule,
+  AutomationRun,
+  CameraDevice,
+  CameraFrame,
+  CameraPreview,
+  EventPage,
+  EventRecord,
+  FaceResult,
+  Job,
+  JobAction,
+  MailOriginal,
+  MailReviewItem,
+  MailReviewRun,
+  MessageDetail,
+  MessagePage,
+  MessageQuery,
+  NotificationApp,
+  OutputDevice,
+  PermissionReport,
+  PresenceAction,
+  ResourceChange,
+  Settings,
+  SettingsPatch,
+  Snapshot,
+  Source,
+  SourceKind,
+  Voice,
+} from "./api-types"
+export { defaultSettings, previewSnapshot } from "./api-preview"
+export type * from "./api-types"
 // Typed calls from React to Tauri. The real app state and queue stay in Rust.
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 
 export const MINIMAX_CONSOLE_URL = "https://platform.minimax.cn/console/plan"
 
-export type SourceKind = "webhook" | "mail" | "notification" | "sms"
-export type JobAction =
-  | "play"
-  | "play_original"
-  | "pause"
-  | "skip"
-  | "retry"
-  | "replay"
-  | "handled"
-  | "unhandled"
-  | "cancel"
-  | "archive"
-  | "restore"
-  | "delete"
-export type PresenceAction =
-  | "enroll"
-  | "enroll_add"
-  | "verify"
-  | "forget"
-  | "unlock_identity"
-  | "request_camera"
-  | "request_accessibility"
-  | "request_input_monitoring"
-  | "open_input_monitoring_settings"
-  | "open_camera_settings"
-  | "open_accessibility_settings"
-  | "open_full_disk_settings"
-  | "request_notifications"
-  | "open_notifications_settings"
-export interface NotificationApp {
-  aliases?: string[]
-  bundle_id: string
-  name: string
-  icon?: string | null
-}
-export interface CameraDevice {
-  id: string
-  name: string
-  is_default: boolean
-}
-export interface CameraPreview {
-  session_id: string
-  device_id: string
-  device_name: string
-}
-export interface CameraFrame {
-  active: boolean
-  image: string | null
-  sequence: number
-  error: string | null
-}
-export interface FaceResult {
-  outcome: string
-  detail: string
-  enrolled: boolean
-  elapsed_ms: number
-  captured_frames: number
-  detected_frames: number
-  usable_frames: number
-  enhanced_frames: number
-  profile_count: number
-}
-
-export interface PermissionReport {
-  camera: string
-  accessibility: boolean
-  input_monitoring: boolean
-  full_disk_access: string
-  full_disk_detail: string
-}
-export interface Settings {
-  output_language: "zh" | "en"
-  theme: "light" | "dark" | "system"
-  show_in_dock: boolean
-  salutation: string
-  speech: {
-    base_url: string
-    model: string
-    voice_id: string
-    speed: number
-    pitch: number
-    volume: number
-    pronunciation_dict: { tone: string[] }
-  }
-  summary: { base_url: string; model: string }
-  server: { enabled: boolean; host: string; port: number }
-  notifications_enabled: boolean
-  presence_enabled: boolean
-  camera_assist_enabled: boolean
-  muted: boolean
-  shortcuts: {
-    check_and_speak: string | null
-    toggle_mute: string | null
-  }
-  paused: boolean
-  quiet: boolean
-  quiet_schedule_enabled: boolean
-  quiet_start: string
-  quiet_end: string
-  pause_during_meetings: boolean
-  retention_days: number
-  merge_window_seconds: number
-  idle_seconds: number
-  identity_ttl_seconds: number
-  away_poll_seconds: number
-  output_device: string
-  camera_device_id: string
-  onboarding_completed: boolean
-  autostart: boolean
-}
-export type SettingsPatch = Partial<
-  Omit<Settings, "speech" | "summary" | "server" | "shortcuts">
-> & {
-  shortcuts?: Partial<Settings["shortcuts"]>
-  speech?: Partial<Settings["speech"]>
-  summary?: Partial<Settings["summary"]>
-  server?: Partial<Settings["server"]>
-}
-export interface Source {
-  id: string
-  name: string
-  kind: SourceKind | "local"
-  enabled: boolean
-  sensitivity: string
-  summary_enabled: boolean
-  token_hint: string | null
-  config: Record<string, unknown>
-  created_at: number
-}
-export interface EventRecord {
-  id: string
-  source_id: string
-  source: string
-  title: string
-  body: string
-  conversation_id: string
-  priority: string
-  sensitivity: string
-  created_at: number
-  handled: boolean
-}
-export interface Job {
-  output_language?: "zh" | "en" | ""
-  summary_mode?: "ai" | "original" | "fallback" | "filtered" | "notice" | null
-  archived?: boolean
-  deleted?: boolean
-  id: string
-  source_id: string
-  source_name: string
-  kind: string
-  title: string
-  text: string
-  original_text: string
-  event_ids: string[]
-  status: string
-  wait_reason: string | null
-  error: string | null
-  priority: string
-  sensitivity: string
-  created_at: number
-  updated_at: number
-  ready_at: number
-  expires_at: number | null
-  handled: boolean
-}
-export interface AutomationRule {
-  id: string
-  name: string
-  trigger: string
-  source_id: string | null
-  enabled: boolean
-  executable: string
-  args: string[]
-  timeout_seconds: number
-}
-export interface AutomationRun {
-  id: string
-  rule_id: string
-  rule_name: string
-  event: string
-  started_at: number
-  finished_at: number | null
-  success: boolean
-  output: string
-  error: string | null
-}
-export interface Presence {
-  state: string
-  identity_valid: boolean
-  identity_expires_at: number | null
-  last_verified_at: number | null
-  last_verification_ms?: number | null
-  reason: string
-  locked: boolean
-  idle_seconds: number
-  camera_permission: string
-  camera_busy: boolean
-  accessibility: boolean
-  input_monitoring: boolean
-  enrolled: boolean
-  identity_storage_error?: string | null
-  identity_samples?: number
-}
-export interface Voice { id: string; name: string; description: string[]; kind: "system" | "cloning" | "generation"; language: "zh" | "en" }
-
-export interface OutputDevice {
-  id: string
-  name: string
-  is_default: boolean
-}
 // One complete view of backend state used to render the app.
-export interface Snapshot {
-  summary_readiness?: {ready:boolean;missing:string[]}
-  configuration?: {
-    store: "files"
-    config_path: string
-    env_path: string
-    log_path: string
-    client_theme_pending: boolean
-    overrides: { field: string; variable: string; origin: string }[]
-    legacy_migration: { attempted: boolean; pending: number; error?: string }
-  }
-  history_lock: { enabled: boolean; locked: boolean; error?: string | null }
-  capabilities?: Record<string, unknown>
-  shortcut_error?: string | null
-  refresh: { running: boolean; results: Record<string, string> }
-  onboarding?: {
-    voice_tested: boolean
-    mail_tested: Record<string, boolean>
-    sample_completed: boolean
-    sample_job_id: string | null
-  }
-  settings: Settings
-  secret_status: { minimax: boolean; summary: boolean }
-  secret_origins?: { minimax: string; summary: string }
-  presence: Presence
-  sources: Source[]
-  jobs: Job[]
-  events: EventRecord[]
-  automations: AutomationRule[]
-  automation_runs: AutomationRun[]
-  playback: {
-    job_id: string | null
-    status: string
-    elapsed_ms: number
-    duration_ms: number | null
-  }
-  diagnostics: {
-    api_bound?: Settings["server"] | null
-    api_addresses?: {interface:string;address:string;url:string;private:boolean}[]
-    api_running: boolean
-    api_error: string | null
-    sms?: Record<string, unknown>
-    notification_access: Record<string, unknown>
-    mail: Record<string, string>
-    env_loaded: boolean
-    env_path: string | null
-  }
-}
+
 export const desktopAvailable = () => isTauri()
-export const defaultSettings: Settings = {
-  output_language: "zh",
-  theme: "system",
-  show_in_dock: true,
-  salutation: "先生",
-  speech: {
-    base_url: "https://api.minimaxi.com/v1/t2a_v2",
-    model: "speech-2.8-hd",
-    voice_id: "Chinese (Mandarin)_Gentleman",
-    speed: 1.2,
-    pitch: -1,
-    volume: 1,
-    pronunciation_dict: { tone: ["ORIS/Oris"] },
-  },
-  summary: { base_url: "https://api.openai.com/v1", model: "" },
-  server: { enabled: true, host: "127.0.0.1", port: 17653 },
-  notifications_enabled: false,
-  presence_enabled: true,
-  camera_assist_enabled: false,
-  muted: false,
-  shortcuts: { check_and_speak: null, toggle_mute: null },
-  paused: false,
-  quiet: false,
-  quiet_schedule_enabled: false,
-  quiet_start: "23:00",
-  quiet_end: "08:00",
-  pause_during_meetings: true,
-  retention_days: 7,
-  merge_window_seconds: 5,
-  idle_seconds: 120,
-  identity_ttl_seconds: 300,
-  away_poll_seconds: 60,
-  output_device: "default",
-  camera_device_id: "default",
-  onboarding_completed: false,
-  autostart: false,
-}
+
 // Empty preview data for a browser; it does not claim real device access.
-export const previewSnapshot: Snapshot = {
-  history_lock: { enabled: false, locked: false },
-  refresh: { running: false, results: {} },
-  settings: defaultSettings,
-  secret_status: { minimax: false, summary: false },
-  secret_origins: { minimax: "missing", summary: "missing" },
-  presence: {
-    state: "unknown",
-    identity_valid: false,
-    identity_expires_at: null,
-    last_verified_at: null,
-    reason: "浏览器预览不连接本机服务",
-    locked: false,
-    idle_seconds: 0,
-    camera_permission: "unknown",
-    camera_busy: false,
-    accessibility: false,
-    input_monitoring: false,
-    enrolled: false,
-  },
-  sources: [],
-  jobs: [],
-  events: [],
-  automations: [],
-  automation_runs: [],
-  playback: { job_id: null, status: "idle", elapsed_ms: 0, duration_ms: null },
-  diagnostics: {
-    api_running: false,
-    api_error: null,
-    notification_access: {},
-    mail: {},
-    env_loaded: false,
-    env_path: null,
-  },
-}
+
 // Keep Tauri calls in one place so pages do not depend on the native transport.
 async function command<T>(
   name: string,
@@ -347,34 +52,120 @@ async function command<T>(
   return invoke<T>(name, args)
 }
 // Small UI-facing methods map to Rust command names and argument shapes.
-export interface MailReviewRun { scope_id?:string;analysis_started?:boolean;attempt?:string; reused?:boolean;can_summarize?:boolean;updated_at?:number; summary_job?:string|null;summary_status?:string|null;header_only?:number; id:string;source_id:string;source_name:string;account_label?:string;from:string;through:string;mailbox:string;uid_validity:number;state:string;total:number;completed:number;failed:number;error:string|null;created_at:number;model:string }
-export interface MailReviewItem { key:string;uid:number;state:string;message:{uid:number;subject:string;from:string;date:string;body:string}|null;header?:{uid:number;subject:string;from:string;date:string;body:string}|null;body_state?:string;body_error?:string|null;analysis:{purpose?:{kind:string;evidence:string;substantive_notice:boolean}|null;basis?:string;fallback_reason?:string|null;category:"action"|"important"|"low";summary:string;reason:string;evidence:string;deadline:string|null}|null;error:string|null;summary_owner:string|null;notification_job:string|null;reminded_at:number|null }
+
+function messageRow(row: Job): Job {
+  return row.detail_loaded === false
+    ? { ...row, original_text: "", event_ids: [] }
+    : row
+}
+
 export const api = {
-  reuseMailReviewResults:(id:string)=>command<MailReviewRun>("reuse_mail_review_results",{id}),
-  mailReviewBody:(id:string,uid:number)=>command<MailReviewItem>("get_mail_review_body",{id,uid}),
-  planMailReview: (source_id:string,from:string,through:string) => command<MailReviewRun>("plan_mail_review",{source_id,from,through}),
-  replayMailReviewSummary:(id:string,request_id:string)=>command<string>("replay_mail_review_summary",{id,request_id}),
-  enqueueMailReviewSummary:(id:string)=>command<string>("enqueue_mail_review_summary",{id}),
-  startMailReview: (id:string) => command<void>("start_mail_review",{id}),
-  cancelMailReview: (id:string) => command<void>("cancel_mail_review",{id}),
-  mailReviews: () => desktopAvailable() ? command<MailReviewRun[]>("get_mail_reviews") : Promise.resolve([]),
-  mailReviewItems: (id:string,before:number|null=null,category:string|null=null) => desktopAvailable() ? command<{items:MailReviewItem[];next:number|null}>("get_mail_review_items",{id,before,category}) : Promise.resolve({items:[],next:null}),
-  mailSetup: (draft: Source, password: string, save: boolean) => command<{saved:boolean;activated:boolean;success:boolean;message:string}>("mail_setup", {draft,password,save}),
-  automationRuns: (cursor: [number, string] | null = null) => desktopAvailable() ? command<{items: AutomationRun[]; next_cursor: [number, string] | null}>("get_automation_runs", { cursor }) : Promise.resolve({items: previewSnapshot.automation_runs, next_cursor: null}),
-  saveNotificationApps: (bundle_ids: string[], source_id: string | null) => command<void>("save_notification_apps", { bundle_ids, source_id }),
+  messages: async (query: MessageQuery): Promise<MessagePage> => {
+    const page = await command<MessagePage>("get_messages", { query })
+    return { ...page, items: page.items.map(messageRow) }
+  },
+  messageDetail: (id: string) =>
+    command<MessageDetail>("get_message_detail", { id }),
+  messageEvents: (id: string, offset: number, revision: number) =>
+    command<EventPage>("get_message_events", { id, offset, revision }),
+  messageText: (id: string, offset: number, revision: number) =>
+    command<{ text: string; next: number | null; revision: number }>(
+      "get_message_text",
+      { id, offset, revision }
+    ),
+  automationRun: (id: string) =>
+    command<AutomationRun>("get_automation_run", { id }),
+  retryTranslation: (id: string) =>
+    command<void>("retry_full_translation", { id }),
+  prepareReading: (id: string, retry = false) =>
+    command<void>("prepare_reading_points", { id, retry }),
+  summaryEvidence: (id: string, event_id: string) =>
+    command<EventRecord>("get_summary_evidence", { id, event_id }),
+  recoverMailSummary: (job_id: string, event_id: string) =>
+    command<MailOriginal>("recover_mail_summary", { job_id, event_id }),
+  mailOriginal: (job_id: string, event_id: string) =>
+    command<MailOriginal>("get_mail_original", { job_id, event_id }),
+  reuseMailReviewResults: (id: string) =>
+    command<MailReviewRun>("reuse_mail_review_results", { id }),
+  mailReviewBody: (id: string, uid: number) =>
+    command<MailReviewItem>("get_mail_review_body", { id, uid }),
+  planMailReview: (source_id: string, from: string, through: string) =>
+    command<MailReviewRun>("plan_mail_review", { source_id, from, through }),
+  replayMailReviewSummary: (id: string, request_id: string) =>
+    command<string>("replay_mail_review_summary", { id, request_id }),
+  enqueueMailReviewSummary: (id: string) =>
+    command<string>("enqueue_mail_review_summary", { id }),
+  startMailReview: (id: string) => command<void>("start_mail_review", { id }),
+  cancelMailReview: (id: string) => command<void>("cancel_mail_review", { id }),
+  mailReviews: () =>
+    desktopAvailable()
+      ? command<MailReviewRun[]>("get_mail_reviews")
+      : Promise.resolve([]),
+  mailReviewItems: (
+    id: string,
+    before: number | null = null,
+    category: string | null = null
+  ) =>
+    desktopAvailable()
+      ? command<{ items: MailReviewItem[]; next: number | null }>(
+          "get_mail_review_items",
+          { id, before, category }
+        )
+      : Promise.resolve({ items: [], next: null }),
+  mailSetup: (draft: Source, password: string, save: boolean) =>
+    command<{
+      saved: boolean
+      activated: boolean
+      success: boolean
+      message: string
+    }>("mail_setup", { draft, password, save }),
+  automationRuns: (cursor: [number, string] | null = null) =>
+    desktopAvailable()
+      ? command<{
+          items: AutomationRun[]
+          next_cursor: [number, string] | null
+        }>("get_automation_runs", { cursor })
+      : Promise.resolve({
+          items: previewSnapshot.automation_runs,
+          next_cursor: null,
+        }),
+  saveNotificationApps: (
+    bundle_ids: string[],
+    source_id: string | null,
+    revision?: number
+  ) =>
+    command<void>("save_notification_apps", {
+      bundle_ids,
+      source_id,
+      revision,
+    }),
   recheckNotifications: () => command<void>("recheck_notifications"),
-  removeSecret: (name: string) => command<void>("remove_secret", { name }),
+  removeSecret: (name: string, revision = 0) =>
+    command<{ configured: boolean; origin: string; revision: number } | void>(
+      "remove_secret_revision",
+      { name, revision }
+    ),
   openLogs: () => command<void>("open_logs_folder"),
   openConfig: () => command<void>("open_config_folder"),
-  clearOverride: (variable: string) => command<void>("clear_environment_override", { variable }),
-  adoptTheme: (theme: string) => command<void>("adopt_legacy_theme", { theme }),
+  clearOverride: (variable: string, expected_revision?: number) =>
+    command<void>("clear_environment_override", {
+      variable,
+      expected_revision,
+    }),
+  adoptTheme: (theme: string, expected_revision?: number) =>
+    command<void>("adopt_legacy_theme", { theme, expected_revision }),
   migrateCredentials: () => command<void>("migrate_legacy_credentials"),
-  reportFailure: (operation: string) => command<void>("report_operation_failure", { operation: operation.split(":")[0], category: "unknown" }),
+  reportFailure: (operation: string) =>
+    command<void>("report_operation_failure", {
+      operation: operation.split(":")[0],
+      category: "unknown",
+    }),
   checkAndSpeak: () => command<void>("check_and_speak"),
   setMuted: (muted: boolean) => command<void>("set_muted", { muted }),
   configureHistoryPassword: (password: string) =>
     command<void>("configure_history_password", { password }),
-  unlockHistory: (password: string) => command<void>("unlock_history", { password }),
+  unlockHistory: (password: string) =>
+    command<void>("unlock_history", { password }),
   lockHistory: () => command<void>("lock_history"),
   unlockHistoryFace: () => command<void>("unlock_history_face"),
   chooseScript: () => command<{ path: string | null }>("choose_script"),
@@ -391,21 +182,31 @@ export const api = {
   permissions: () => command<PermissionReport>("get_permissions"),
   snapshot: () =>
     desktopAvailable()
-      ? command<Snapshot>("get_snapshot")
+      ? command<Snapshot>("get_snapshot").then((snapshot) => ({
+          ...snapshot,
+          jobs: snapshot.jobs.map(messageRow),
+        }))
       : Promise.resolve(previewSnapshot),
-  settings: (patch: SettingsPatch) =>
-    command<Settings>("update_settings", { patch }),
-  secret: (name: string, value: string) =>
-    command<void>("save_secret", { name, value }),
+  settings: (patch: SettingsPatch, expected_revision?: number) =>
+    command<Settings>("update_settings", {
+      patch,
+      ...(expected_revision === undefined ? {} : { expected_revision }),
+    }),
+  secret: (name: string, value: string, revision = 0) =>
+    command<{ configured: boolean; origin: string; revision: number } | void>(
+      "save_secret_revision",
+      { name, value, revision }
+    ),
   createSource: (name: string, kind: SourceKind) =>
     command<{ source: Source; token: string | null }>("create_source", {
       name,
       kind,
     }),
   saveSource: (source: Source) => command<Source>("save_source", { source }),
-  rotateToken: (id: string) =>
-    command<{ token: string }>("rotate_source_token", { id }),
-  deleteSource: (id: string) => command<void>("delete_source", { id }),
+  rotateToken: (id: string, revision?: number) =>
+    command<{ token: string }>("rotate_source_token", { id, revision }),
+  deleteSource: (id: string, revision?: number) =>
+    command<void>("delete_source", { id, revision }),
   recheckSms: () => command<void>("recheck_sms"),
   notificationApps: () => command<NotificationApp[]>("get_notification_apps"),
   sample: (text: string) => command<Job>("submit_sample", { text }),
@@ -420,17 +221,27 @@ export const api = {
     command<string>("test_connection", { kind, source_id }),
   automation: (rule: AutomationRule) =>
     command<AutomationRule>("save_automation", { rule }),
-  deleteAutomation: (id: string) => command<void>("delete_automation", { id }),
+  deleteAutomation: (id: string, revision?: number) =>
+    command<void>("delete_automation", { id, revision }),
   clearHistory: () => command<void>("clear_history"),
-  saveSmsTopics: (source_id: string, topics: string[]) => command<Source>("save_sms_topics", { source_id, topics }),
+  saveSmsTopics: (source_id: string, topics: string[], revision?: number) =>
+    command<Source>("save_sms_topics", { source_id, topics, revision }),
+  openExternalLink: (url: string) =>
+    command<void>("open_external_link", { url }),
   openMinimaxConsole: () => command<void>("open_minimax_console"),
-  voices: () => command<Voice[]>("get_available_voices"),
+  voices: (refresh = false) =>
+    command<Voice[]>(
+      "get_available_voices",
+      refresh ? { refresh: true } : undefined
+    ),
   outputDevices: () =>
     desktopAvailable()
       ? command<OutputDevice[]>("get_output_devices")
       : Promise.resolve([]),
-  onChanged: (callback: () => void) =>
+  onChanged: (callback: (change?: ResourceChange) => void) =>
     desktopAvailable()
-      ? listen("oris:changed", callback)
+      ? listen<ResourceChange>("oris:changed", (event) =>
+          callback(event.payload)
+        )
       : Promise.resolve(() => {}),
 }

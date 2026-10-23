@@ -1,0 +1,22 @@
+{
+  "date": "2026-10-23",
+  "build_id": "refactor-qa-0280426b-8d88-48ea-b513-203f489ecb68",
+  "checks": {
+    "thirteen_value_options_reject_missing_empty_or_next_option": true,
+    "invalid_requests_do_not_create_default_storage": true,
+    "invalid_requests_do_not_stop_explicit_fixture_service": true,
+    "dangling_data_dir_does_not_stop_bound_default_owner": true
+  },
+  "invalid_value_case_count": 39,
+  "core_suite": {
+    "passed": 381,
+    "ignored": 2
+  },
+  "control_boolean_checks": 22,
+  "installed_boolean_checks": 13,
+  "limits": [
+    "Mac debug executables and private synthetic paths/HOME only.",
+    "Installed default-owner protection exercised against an actual private installed binding, not real user data.",
+    "Optimized distribution and Windows native acceptance are separate."
+  ]
+}

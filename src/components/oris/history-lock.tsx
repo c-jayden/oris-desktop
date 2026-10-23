@@ -36,23 +36,55 @@ export function HistoryLock() {
     if (password) void unlock("password")
   }
   return (
-    <section className="mx-auto flex w-full max-w-md flex-col gap-5 py-12" aria-label={t("客户端已锁定")}>
+    <section
+      className="mx-auto flex w-full max-w-md flex-col gap-5 py-12"
+      aria-label={t("客户端已锁定")}
+    >
       <LockKeyhole className="size-8 text-muted-foreground" />
       <div>
         <h2 className="section-heading">{t("解锁 ORIS")}</h2>
-        <p className="section-description">{t("解锁后查看消息和设置。接收消息与自动播报仍按当前规则运行。")}</p>
+        <p className="section-description">
+          {t("解锁后查看消息和设置。接收消息与自动播报仍按当前规则运行。")}
+        </p>
       </div>
       {(error || snapshot.history_lock.error) && (
-        <Alert variant="destructive"><AlertDescription role="alert">{systemText(error || snapshot.history_lock.error)}</AlertDescription></Alert>
+        <Alert variant="destructive">
+          <AlertDescription role="alert">
+            {systemText(error || snapshot.history_lock.error)}
+          </AlertDescription>
+        </Alert>
       )}
       <form onSubmit={submit} className="flex flex-col gap-4">
-        <TextField label={t("ORIS 密码")} type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} disabled={Boolean(busy)} required autoFocus />
-        <BusyButton type="submit" busy={busy === "password"} disabled={!password || Boolean(busy)}>{t("解锁客户端")}</BusyButton>
+        <TextField
+          label={t("ORIS 密码")}
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          disabled={Boolean(busy)}
+          required
+          autoFocus
+        />
+        <BusyButton
+          type="submit"
+          busy={busy === "password"}
+          disabled={!password || Boolean(busy)}
+        >
+          {t("解锁客户端")}
+        </BusyButton>
       </form>
-      {snapshot.presence.enrolled && snapshot.capabilities?.history_face_unlock !== false && (
-        <BusyButton variant="outline" busy={busy === "camera"} disabled={Boolean(busy)} onClick={() => void unlock("camera")}>
-          <Camera data-icon="inline-start" />{t("通过摄像头解锁")}</BusyButton>
-      )}
+      {snapshot.presence.enrolled &&
+        snapshot.capabilities?.history_face_unlock !== false && (
+          <BusyButton
+            variant="outline"
+            busy={busy === "camera"}
+            disabled={Boolean(busy)}
+            onClick={() => void unlock("camera")}
+          >
+            <Camera data-icon="inline-start" />
+            {t("通过摄像头解锁")}
+          </BusyButton>
+        )}
     </section>
   )
 }

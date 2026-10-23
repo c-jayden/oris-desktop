@@ -68,30 +68,64 @@ function DialogBody({ children }: { children: React.ReactNode }) {
   React.useLayoutEffect(() => {
     const body = bodyRef.current
     const shell = body?.parentElement
-    if (!body || !shell || typeof ResizeObserver === "undefined" || typeof window.matchMedia !== "function") return
+    if (
+      !body ||
+      !shell ||
+      typeof ResizeObserver === "undefined" ||
+      typeof window.matchMedia !== "function"
+    )
+      return
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)")
     let previous = 0
     let animation: Animation | undefined
     const measure = () => {
       const style = getComputedStyle(shell)
-      const target = body.offsetHeight + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth)
+      const target =
+        body.offsetHeight +
+        parseFloat(style.paddingTop) +
+        parseFloat(style.paddingBottom) +
+        parseFloat(style.borderTopWidth) +
+        parseFloat(style.borderBottomWidth)
       if (Math.abs(target - previous) < 1) return
       const from = animation ? parseFloat(style.height) : previous
       animation?.cancel()
       previous = target
-      if (from && shell.dataset.state === "open" && !reducedMotion.matches && shell.animate) {
-        animation = shell.animate([{ height: `${from}px` }, { height: `${target}px` }], { duration: 220, easing: "cubic-bezier(0.16, 1, 0.3, 1)" })
-        animation.onfinish = () => { animation = undefined }
+      if (
+        from &&
+        shell.dataset.state === "open" &&
+        !reducedMotion.matches &&
+        shell.animate
+      ) {
+        animation = shell.animate(
+          [{ height: `${from}px` }, { height: `${target}px` }],
+          { duration: 220, easing: "cubic-bezier(0.16, 1, 0.3, 1)" }
+        )
+        animation.onfinish = () => {
+          animation = undefined
+        }
       }
     }
-    const motionChanged = () => { if (reducedMotion.matches) { animation?.cancel(); animation = undefined } }
+    const motionChanged = () => {
+      if (reducedMotion.matches) {
+        animation?.cancel()
+        animation = undefined
+      }
+    }
     reducedMotion.addEventListener("change", motionChanged)
     const observer = new ResizeObserver(measure)
     observer.observe(body)
     measure()
-    return () => { observer.disconnect(); animation?.cancel(); reducedMotion.removeEventListener("change", motionChanged) }
+    return () => {
+      observer.disconnect()
+      animation?.cancel()
+      reducedMotion.removeEventListener("change", motionChanged)
+    }
   }, [])
-  return <div ref={bodyRef} data-slot="dialog-body">{children}</div>
+  return (
+    <div ref={bodyRef} data-slot="dialog-body">
+      {children}
+    </div>
+  )
 }
 
 function DialogContent({
@@ -110,7 +144,7 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-6 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className
         )}
         {...props}
@@ -160,7 +194,7 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        "-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 sm:flex-row sm:justify-end",
+        "flex flex-col-reverse gap-2 border-t pt-6 pb-0 sm:flex-row sm:justify-end",
         className
       )}
       {...props}

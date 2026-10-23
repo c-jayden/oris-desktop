@@ -1,13 +1,14 @@
 use super::*;
-use crate::domain::{mail_policy,mail_review::Analysis};
+use crate::domain::{mail_policy, mail_review::Analysis};
 
-pub(super) fn initialize(c:&Connection)->Result<(),String>{
+pub(super) fn initialize(c: &Connection) -> Result<(), String> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS live_mail_decisions(key TEXT PRIMARY KEY,state TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);").map_err(error)
 }
 impl Database {
     // The durable decision contains no code, evidence text or clipboard contents.
-    pub async fn claim_live_mail(&self,key:&str)->Result<(bool,String),String>{
-        let key=key.to_owned();self.call(move|c|{
+    pub async fn claim_live_mail(&self, key: &str) -> Result<(bool, String), String> {
+        let key = key.to_owned();
+        self.call(move|c|{
             let tx=c.transaction().map_err(error)?;
             if let Some(state)=tx.query_row("SELECT state FROM live_mail_decisions WHERE key=?1",[&key],|r|r.get::<_,String>(0)).optional().map_err(error)?{return Ok((false,state));}
             let (owner,notification,raw,state):(Option<String>,Option<String>,Option<String>,String)=tx.query_row("SELECT COALESCE(summary_owner,claimed_run),notification_job,analysis_json,analysis_state FROM mail_ledger WHERE key=?1",[&key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(error)?;
@@ -20,8 +21,15 @@ impl Database {
             Ok((!historic,decision.into()))
         }).await
     }
-    pub async fn finish_live_mail(&self,key:&str,state:&str,analysis:Option<Analysis>)->Result<(),String>{
-        let key=key.to_owned();let state=state.to_owned();self.call(move|c|{
+    pub async fn finish_live_mail(
+        &self,
+        key: &str,
+        state: &str,
+        analysis: Option<Analysis>,
+    ) -> Result<(), String> {
+        let key = key.to_owned();
+        let state = state.to_owned();
+        self.call(move|c|{
             let tx=c.transaction().map_err(error)?;
             tx.execute("UPDATE live_mail_decisions SET state=?2,updated_at=?3 WHERE key=?1 AND state='processing'",params![key,state,now_ms()]).map_err(error)?;
             if let Some(analysis)=analysis {

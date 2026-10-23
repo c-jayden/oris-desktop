@@ -19,6 +19,10 @@ pub struct Outcome {
     pub message: String,
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep the independently injected credential, probe and notification boundaries explicit."
+)]
 pub async fn run<F, Fut, R, W, N>(
     db: &Database,
     mut draft: Source,
@@ -36,6 +40,14 @@ where
     Fut: Future<Output = Result<String, String>>,
     N: FnOnce(),
 {
+    if save {
+        db.check_configuration(
+            "source",
+            &draft.id,
+            crate::app::context::expected_configuration("source", &draft.id),
+        )
+        .await?;
+    }
     let existing = db.sources().await?.into_iter().find(|s| s.id == draft.id);
     if draft.kind != "mail" || existing.as_ref().is_some_and(|s| s.kind != "mail") {
         return Err("此来源不可通过邮箱编辑器修改".into());
@@ -55,7 +67,12 @@ where
         return Err("请填写邮箱名称或账号".into());
     }
     let provided = !supplied.trim().is_empty();
-    if !provided && config.credential_mode != "reference" {
+    let saved_credential = !provided
+        && save
+        && db
+            .saved_mail_credential(&draft.id, &config.credential_id, &config.secret_env)
+            .await?;
+    if !provided && !saved_credential && config.credential_mode != "reference" {
         if let Some(old) = &existing {
             let old: MailConfig =
                 serde_json::from_value(old.config.clone()).map_err(|_| "现有邮箱配置无效")?;
@@ -64,9 +81,18 @@ where
             config.credential_mode = old.credential_mode;
         }
     }
+    #[cfg(all(
+        any(target_os = "macos", target_os = "windows"),
+        feature = "isolated-release"
+    ))]
+    let _credential_lease = db
+        .files
+        .as_ref()
+        .map(|files| files.env.lease(&config.secret_env))
+        .transpose()?;
     let secret = if provided {
         supplied
-    } else if config.credential_mode == "reference" {
+    } else if saved_credential || config.credential_mode == "reference" {
         resolve(&config)?
     } else if let Some(old) = &existing {
         resolve(&serde_json::from_value(old.config.clone()).map_err(|_| "现有邮箱配置无效")?)?
@@ -94,7 +120,6 @@ where
         config.credential_id = format!("{}-{}", draft.id, uuid::Uuid::new_v4());
         config.secret_env = secrets::environment_name(&format!("mail:{}", config.credential_id))
             .ok_or("凭据引用无效")?;
-        persist(&format!("mail:{}", config.credential_id), &secret)?;
     }
     let mut value = serde_json::to_value(&config).map_err(|_| "无法保存草稿")?;
     for key in ["include_keywords", "exclude_keywords", "urgent_keywords"] {
@@ -121,24 +146,37 @@ where
         serde_json::to_string(&config).map_err(|_| "无法校验草稿")?,
         secret
     ));
-    db.set_meta(
-        &format!("mail_draft:{}", draft.id),
-        &json!({"source":draft,"state":"testing"}).to_string(),
-    )
-    .await?;
+    let owned = provided.then(|| format!("mail:{}", config.credential_id));
+    let (attempt, _attempt_guard) = db
+        .begin_mail_setup(&draft, owned.as_deref().map(|name| (name, secret.as_str())))
+        .await?;
+    if let Some(name) = owned.as_deref() {
+        persist(name, &secret)?;
+    }
+    if !db.publish_mail_setup(&attempt, &draft).await? {
+        db.finish_mail_setup(&attempt, "interrupted").await?;
+        cleanup(db).await;
+        return Ok(Outcome {
+            saved: false,
+            activated: false,
+            success: false,
+            message: "此草稿已被较新的保存或取消取代；原连接保持不变。".into(),
+        });
+    }
     let verified_config = config.clone();
     let verified_secret = token_hash(&secret);
     if let Err(message) = probe(config, secret).await {
-        db.set_meta(
-            &format!("mail_draft:{}", draft.id),
-            &json!({"source":draft,"state":"failed"}).to_string(),
-        )
-        .await?;
+        let current = db.finish_mail_setup(&attempt, "failed").await?;
+        cleanup(db).await;
         return Ok(Outcome {
             saved: true,
             activated: false,
             success: false,
-            message: format!("草稿已保存，未生效；原连接保持不变。{message}"),
+            message: if current {
+                format!("草稿已保存，未生效；原连接保持不变。{message}")
+            } else {
+                "此草稿已被较新的保存取代；原连接保持不变。".into()
+            },
         });
     }
     if resolve(&verified_config)
@@ -147,6 +185,8 @@ where
         .as_deref()
         != Some(verified_secret.as_str())
     {
+        db.finish_mail_setup(&attempt, "failed").await?;
+        cleanup(db).await;
         return Ok(Outcome {
             saved: true,
             activated: false,
@@ -154,7 +194,12 @@ where
             message: "草稿已保存，但凭据在测试期间发生变化；原连接保持不变，请重试。".into(),
         });
     }
-    if let Err(message) = db.activate_mail(draft, existing, signature).await {
+    if let Err(message) = db
+        .activate_mail_attempt(draft, existing, signature, Some(attempt.clone()))
+        .await
+    {
+        db.finish_mail_setup(&attempt, "failed").await?;
+        cleanup(db).await;
         return Ok(Outcome {
             saved: true,
             activated: false,
@@ -162,6 +207,7 @@ where
             message: format!("连接验证成功，但草稿未生效：{message}"),
         });
     }
+    cleanup(db).await;
     notify();
     Ok(Outcome {
         saved: true,
@@ -171,300 +217,9 @@ where
     })
 }
 
-#[cfg(all(test, target_os = "macos", feature = "isolated-release"))]
-mod tests {
-    use super::*;
-    use crate::storage::env_file::EnvStore;
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
-    fn draft(id: &str) -> Source {
-        Source {
-            id: id.into(),
-            name: "Fixture mail".into(),
-            kind: "mail".into(),
-            enabled: true,
-            sensitivity: "normal".into(),
-            summary_enabled: false,
-            token_hint: None,
-            created_at: 1,
-            config: serde_json::to_value(MailConfig {
-                id: id.into(),
-                host: "imap.example.com".into(),
-                username: "fixture@example.com".into(),
-                secret_env: String::new(),
-                ..Default::default()
-            })
-            .unwrap(),
-        }
-    }
-    async fn fixture() -> (tempfile::TempDir, Database, Arc<EnvStore>, Source) {
-        let root = tempfile::tempdir().unwrap();
-        let env = EnvStore::open(root.path(), Default::default()).unwrap();
-        let db = Database::open(&root.path().join("db"))
-            .unwrap()
-            .with_files(root.path(), env.clone())
-            .await
-            .unwrap();
-        let source = draft(&uuid::Uuid::new_v4().to_string());
-        db.save_source(&source, None).await.unwrap();
-        let source = db.source(&source.id).await.unwrap();
-        env.set(source.config["secret_env"].as_str().unwrap(), "old-secret")
-            .unwrap();
-        db.set_meta("mail_cursor:fixture", "untouched")
-            .await
-            .unwrap();
-        (root, db, env, source)
-    }
-    fn resolve(env: &EnvStore, c: &MailConfig) -> Result<String, String> {
-        env.get(&c.secret_env)
-            .filter(|v| !v.is_empty())
-            .ok_or("missing fixture secret".into())
-    }
-    #[tokio::test]
-    async fn draft_test_uses_unsaved_fields_and_old_secret_without_any_persistence_or_reconnect() {
-        let (root, db, env, old) = fixture().await;
-        let before_config = std::fs::read(root.path().join("config.toml")).unwrap();
-        let before_env = std::fs::read(root.path().join(".env")).unwrap();
-        let mut proposal = old.clone();
-        proposal.config["host"] = json!("draft.example.com");
-        let check = db.clone();
-        let id = old.id.clone();
-        let expected = old.config.clone();
-        let notify = Arc::new(AtomicUsize::new(0));
-        let count = notify.clone();
-        let result = run(
-            &db,
-            proposal,
-            String::new(),
-            false,
-            |c| resolve(&env, c),
-            |_, _| panic!("draft must not save credentials"),
-            move |c, secret| async move {
-                assert_eq!(c.host, "draft.example.com");
-                assert_eq!(secret, "old-secret");
-                assert_eq!(check.source(&id).await.unwrap().config, expected);
-                Ok("fixture read-only success".into())
-            },
-            move || {
-                count.fetch_add(1, Ordering::SeqCst);
-            },
-        )
-        .await
-        .unwrap();
-        assert!(result.success);
-        assert!(!result.saved);
-        assert!(!result.activated);
-        assert_eq!(notify.load(Ordering::SeqCst), 0);
-        assert_eq!(
-            std::fs::read(root.path().join("config.toml")).unwrap(),
-            before_config
-        );
-        assert_eq!(std::fs::read(root.path().join(".env")).unwrap(), before_env);
-        assert!(db
-            .meta(&format!("mail_draft:{}", old.id))
-            .await
-            .unwrap()
-            .is_none());
-        assert_eq!(
-            db.meta("mail_cursor:fixture").await.unwrap().as_deref(),
-            Some("untouched")
-        );
-    }
-    #[tokio::test]
-    async fn failed_edit_preserves_active_secret_and_connection_then_success_switches_once() {
-        let (_root, db, env, old) = fixture().await;
-        let old_key = old.config["secret_env"].as_str().unwrap().to_owned();
-        let count = Arc::new(AtomicUsize::new(0));
-        let notify = count.clone();
-        let result = run(
-            &db,
-            old.clone(),
-            "replacement".into(),
-            true,
-            |c| resolve(&env, c),
-            |name, value| env.set(&secrets::environment_name(name).unwrap(), value),
-            |_, _| async { Err("fixture authentication refused".into()) },
-            move || {
-                notify.fetch_add(1, Ordering::SeqCst);
-            },
-        )
-        .await
-        .unwrap();
-        assert!(result.saved);
-        assert!(!result.activated);
-        assert_eq!(db.source(&old.id).await.unwrap().config, old.config);
-        assert_eq!(env.get(&old_key).as_deref(), Some("old-secret"));
-        assert_eq!(count.load(Ordering::SeqCst), 0);
-        let notify = count.clone();
-        let check = db.clone();
-        let id = old.id.clone();
-        let expected = old.config.clone();
-        let probe_count = count.clone();
-        let result = run(
-            &db,
-            old.clone(),
-            "replacement".into(),
-            true,
-            |c| resolve(&env, c),
-            |name, value| env.set(&secrets::environment_name(name).unwrap(), value),
-            move |c, secret| async move {
-                assert_eq!(secret, "replacement");
-                assert!(!c.credential_id.is_empty());
-                assert_eq!(check.source(&id).await.unwrap().config, expected);
-                assert_eq!(probe_count.load(Ordering::SeqCst), 0);
-                assert!(check
-                    .meta(&format!("mail_draft:{id}"))
-                    .await
-                    .unwrap()
-                    .is_some());
-                Ok("ok".into())
-            },
-            move || {
-                notify.fetch_add(1, Ordering::SeqCst);
-            },
-        )
-        .await
-        .unwrap();
-        assert!(result.activated);
-        assert_eq!(count.load(Ordering::SeqCst), 1);
-        let active = db.source(&old.id).await.unwrap();
-        assert!(active.enabled);
-        assert_ne!(active.config["secret_env"], old.config["secret_env"]);
-        assert_eq!(
-            env.get(active.config["secret_env"].as_str().unwrap())
-                .as_deref(),
-            Some("replacement")
-        );
-        assert!(db
-            .meta(&format!("mail_draft:{}", old.id))
-            .await
-            .unwrap()
-            .is_none());
-        assert_eq!(
-            db.meta("mail_cursor:fixture").await.unwrap().as_deref(),
-            Some("untouched")
-        );
-    }
-    #[tokio::test]
-    async fn failed_new_source_never_becomes_active_and_concurrent_deletion_is_not_resurrected() {
-        let (_root, db, env, old) = fixture().await;
-        let new = draft(&uuid::Uuid::new_v4().to_string());
-        let id = new.id.clone();
-        let result = run(
-            &db,
-            new,
-            "new-secret".into(),
-            true,
-            |c| resolve(&env, c),
-            |name, value| env.set(&secrets::environment_name(name).unwrap(), value),
-            |_, _| async { Err("fixture network failure".into()) },
-            || panic!("must not reconnect"),
-        )
-        .await
-        .unwrap();
-        assert!(result.saved);
-        assert!(!result.activated);
-        assert!(db.source(&id).await.is_err());
-        let other = db.clone();
-        let deleted = old.id.clone();
-        let result = run(
-            &db,
-            old.clone(),
-            String::new(),
-            true,
-            |c| resolve(&env, c),
-            |_, _| panic!("blank edit reuses stored credential"),
-            move |_, _| async move {
-                other.delete_source(&deleted).await.unwrap();
-                Ok("ok".into())
-            },
-            || panic!("conflict must not activate"),
-        )
-        .await
-        .unwrap();
-        assert!(!result.activated);
-        assert!(db.source(&old.id).await.is_err());
-    }
-}
-
-#[cfg(all(test, target_os = "macos", feature = "isolated-release"))]
-mod new_source_tests {
-    use super::*;
-    use crate::storage::env_file::EnvStore;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    #[tokio::test]
-    async fn a_new_source_is_only_visible_after_readonly_success_and_draft_failure_has_no_writes() {
-        let root = tempfile::tempdir().unwrap();
-        let env = EnvStore::open(root.path(), Default::default()).unwrap();
-        let db = Database::open(&root.path().join("db"))
-            .unwrap()
-            .with_files(root.path(), env.clone())
-            .await
-            .unwrap();
-        let id = uuid::Uuid::new_v4().to_string();
-        let source = Source {
-            id: id.clone(),
-            name: "Fixture".into(),
-            kind: "mail".into(),
-            enabled: true,
-            sensitivity: "normal".into(),
-            summary_enabled: false,
-            token_hint: None,
-            created_at: 1,
-            config: serde_json::to_value(MailConfig {
-                id: id.clone(),
-                host: "imap.example.com".into(),
-                username: "fixture@example.com".into(),
-                secret_env: String::new(),
-                ..Default::default()
-            })
-            .unwrap(),
-        };
-        let failed = run(
-            &db,
-            source.clone(),
-            "fixture-key".into(),
-            false,
-            |_| panic!("provided key"),
-            |_, _| panic!("test cannot persist"),
-            |_, _| async { Err("fixture failure".into()) },
-            || panic!("test cannot activate"),
-        )
-        .await
-        .unwrap();
-        assert!(!failed.saved && !failed.activated && !failed.success);
-        assert!(!root.path().join(".env").exists());
-        assert!(db.sources().await.unwrap().is_empty());
-        let count = AtomicUsize::new(0);
-        let check = db.clone();
-        let test_id = id.clone();
-        let success = run(
-            &db,
-            source,
-            "fixture-key".into(),
-            true,
-            |c| env.get(&c.secret_env).ok_or("missing".into()),
-            |name, value| env.set(&secrets::environment_name(name).unwrap(), value),
-            move |_, _| async move {
-                assert!(check.source(&test_id).await.is_err());
-                assert!(check
-                    .meta(&format!("mail_draft:{test_id}"))
-                    .await
-                    .unwrap()
-                    .is_some());
-                Ok("ok".into())
-            },
-            || {
-                count.fetch_add(1, Ordering::SeqCst);
-            },
-        )
-        .await
-        .unwrap();
-        assert!(success.activated);
-        assert_eq!(count.load(Ordering::SeqCst), 1);
-        assert!(db.source(&id).await.unwrap().enabled);
+async fn cleanup(db: &Database) {
+    if db.cleanup_mail_credentials().await.is_err() {
+        log::warn!("MAIL_CREDENTIAL_CLEANUP_PENDING; detail=redacted");
     }
 }
 
@@ -481,12 +236,23 @@ pub fn authorize_mode(
     }
     Ok(())
 }
+
+#[cfg(all(
+    test,
+    any(target_os = "macos", target_os = "windows"),
+    feature = "isolated-release"
+))]
+#[path = "mail_setup/tests.rs"]
+mod tests;
+
+#[cfg(all(
+    test,
+    any(target_os = "macos", target_os = "windows"),
+    feature = "isolated-release"
+))]
+#[path = "mail_setup/new_source_tests.rs"]
+mod new_source_tests;
+
 #[cfg(test)]
-mod environment_policy_tests {
-    #[test]
-    fn environment_owned_mail_can_be_tested_without_allowing_an_ineffective_gui_save() {
-        assert!(super::authorize_mode("mail-env", false, Some("imap.example.com".into())).is_ok());
-        assert!(super::authorize_mode("mail-env", true, Some("imap.example.com".into())).is_err());
-        assert!(super::authorize_mode("mail-env", true, None).is_ok());
-    }
-}
+#[path = "mail_setup/environment_policy_tests.rs"]
+mod environment_policy_tests;

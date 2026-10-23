@@ -5,7 +5,12 @@ import ts from "typescript"
 const catalog = JSON.parse(fs.readFileSync("src/locales/en.json", "utf8"))
 const han = (value) => /[\p{Script=Han}]/u.test(value)
 const failures = []
-const reviewedDataFiles = new Set(["src/lib/api.ts", "src/lib/i18n.ts"])
+const reviewedDataFiles = new Set([
+  "src/lib/api.ts",
+  "src/lib/api-preview.ts",
+  "src/lib/api-types.ts",
+  "src/lib/i18n.ts",
+])
 let files = 0,
   calls = 0
 const indexes = (value) =>

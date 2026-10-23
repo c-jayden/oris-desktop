@@ -1,0 +1,111 @@
+{
+  "observed_at": "2026-10-23T15:56:57.901667+00:00",
+  "scope": "Component extraction, final optimized package regression and real local update",
+  "source_commit": "721356a3134ddf89a2b05342b6e465bc3fc7800b",
+  "build_id": "mac-nF9Khy",
+  "dmg_sha256": "7c5426055d2f1597373bf7d41c2b48316c0fd2c1b262da5cc40fbae13b34bbf2",
+  "tests": {
+    "frontend_passed": 259,
+    "backend_desktop_passed": 383,
+    "backend_ignored_opt_in_remote_ai": 2,
+    "tooling_passed": 9,
+    "hooks_passed": 8,
+    "strict_clippy": "passed",
+    "frontend_lint": "passed",
+    "prettier": "passed",
+    "rustfmt": "passed",
+    "i18n": "passed",
+    "windows_core_typecheck": "passed",
+    "packaged_runtime": {
+      "service-control": {
+        "exit": 0,
+        "seconds": 6.81,
+        "binary_build": "mac-nF9Khy"
+      },
+      "preview-cli": {
+        "exit": 0,
+        "seconds": 0.38,
+        "binary_build": "mac-nF9Khy"
+      },
+      "config-migration": {
+        "exit": 0,
+        "seconds": 3.13,
+        "binary_build": "mac-nF9Khy"
+      },
+      "mail-draft-lifecycle": {
+        "exit": 0,
+        "seconds": 1.95,
+        "binary_build": "mac-nF9Khy"
+      },
+      "paged-service": {
+        "exit": 0,
+        "seconds": 5.27,
+        "binary_build": "mac-nF9Khy"
+      },
+      "recovery-service": {
+        "exit": 0,
+        "seconds": 3.64,
+        "binary_build": "mac-nF9Khy"
+      }
+    },
+    "native_service": "passed",
+    "installed_service": "passed"
+  },
+  "installed": {
+    "app": "/Applications/ORIS.app",
+    "build_id": "mac-nF9Khy",
+    "same_installation_id": true,
+    "existing_signing_team_retained": true,
+    "signature_verified": true,
+    "phase": "ready",
+    "service_ready": true,
+    "capabilities_ready": true,
+    "gui_settings_loaded": true,
+    "gui_history_rows_visible": 10,
+    "gui_quit_preserves_backend": true,
+    "existing_permissions_retained": true,
+    "existing_reminder_authentication_accepted": true
+  },
+  "preservation": {
+    "original_business_rows_preserved": true,
+    "configuration_and_credentials_unchanged": true,
+    "reminder_plans_unchanged": true,
+    "jobs": 66,
+    "sources": 6,
+    "reminder_plan_count": 3,
+    "database_integrity": "ok",
+    "runtime_metadata_notes": [
+      "Durable service revision advanced during preparation.",
+      "Presence backlog markers were consumed after startup.",
+      "Enabled source collection advanced its existing watermark."
+    ]
+  },
+  "offline_comparison": {
+    "unchanged_business_tables": 38,
+    "only_changed_table": "meta",
+    "only_changed_metadata_key": "service_durable_revision",
+    "config_and_credentials_equal": true,
+    "reminder_plans_equal": true
+  },
+  "test_fixture_cleanup": {
+    "removed": [
+      {
+        "path": "/private/tmp/oris-native-fixture-9zugj78j",
+        "bytes": 409184
+      },
+      {
+        "path": "/private/tmp/oris-installed-fixture-r8at9nqt",
+        "bytes": 1466231747
+      }
+    ],
+    "registered_fixture_cleanup_confirmed": true
+  },
+  "limits": [
+    "No new real source event or audio playback was triggered by this update.",
+    "Physical shortcuts, full system sleep/wake and logout/login were not exercised in this update.",
+    "Windows typecheck only; no Windows runtime acceptance.",
+    "Existing Apple Development identity retained; Developer ID/notarization are not completed.",
+    "Two opt-in remote AI tests remain ignored.",
+    "imap-proto 0.10.2 retains its upstream future-compatibility warning; seven documented targeted Clippy expectations remain."
+  ]
+}

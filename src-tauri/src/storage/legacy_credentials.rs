@@ -53,7 +53,7 @@ fn unresolved(root: &Path, env: &EnvStore, state: &State, name: &str) -> bool {
         .get(name)
         .cloned()
         .or_else(|| secrets::environment_name(name));
-    !variable.is_some_and(|key| env.origin(&key).is_some())
+    variable.is_none_or(|key| env.origin(&key).is_none())
 }
 
 pub fn pending(name: &str) -> bool {
@@ -195,11 +195,11 @@ fn migrate_with(
     explicit_retry: bool,
     mut reader: impl FnMut(&str, bool) -> Result<Option<Vec<u8>>, String>,
 ) -> Result<(), String> {
-    let mut state = read(&root)?;
+    let mut state = read(root)?;
     let mut first_error = None;
     if !state.hook_attempted || explicit_retry {
         state.hook_attempted = true;
-        save(&root, &state)?;
+        save(root, &state)?;
         let hook = (|| {
             if env.origin("ORIS_CODEX_HOOK_TOKEN").is_none() {
                 if let Some(bytes) = private_files::read(&root.join("codex-hook.json"), 65536)? {
@@ -270,7 +270,7 @@ fn migrate_with(
         .map(|(name, _)| name.clone())
         .collect();
     for name in names {
-        if let Err(error) = migrate_item(&root, env, &name, &mut state, || {
+        if let Err(error) = migrate_item(root, env, &name, &mut state, || {
             reader(&name, explicit_retry)
         }) {
             log::warn!("LEGACY_MIGRATION_PAUSED; remaining items require explicit retry");
@@ -352,15 +352,19 @@ mod tests {
         let old = source("old", "ORIS_OLD_MAIL");
         migrate_with(root.path(), &env, &[old], false, |_, _| Ok(None)).unwrap();
         let current = source("current", "ORIS_CURRENT_MAIL");
-        migrate_with(root.path(), &env, &[current.clone()], false, |_, _| {
-            panic!("New reference triggered startup retry")
-        })
+        migrate_with(
+            root.path(),
+            &env,
+            std::slice::from_ref(&current),
+            false,
+            |_, _| panic!("New reference triggered startup retry"),
+        )
         .unwrap();
         let state = read(root.path()).unwrap();
         assert_eq!(state.items["mail:old"], "source_removed");
         assert_eq!(state.items["mail:current"], "pending");
         assert_eq!(
-            status_at(root.path(), &env, &state, &[current.clone()])["pending"],
+            status_at(root.path(), &env, &state, std::slice::from_ref(&current))["pending"],
             1
         );
         migrate_with(root.path(), &env, &[current], true, |name, ui| {

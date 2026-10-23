@@ -82,8 +82,10 @@ mod tests {
     #[test]
     fn capability_failure_is_degraded_but_does_not_hide_control_readiness() {
         let mut runtime = Runtime::default();
-        let mut settings = Settings::default();
-        settings.camera_assist_enabled = false;
+        let mut settings = Settings {
+            camera_assist_enabled: false,
+            ..Settings::default()
+        };
         settings.notifications_enabled = false;
         let host = json!({"native_shell_enabled":true,"tray_ready":true,"shortcuts_ready":false});
         runtime

@@ -13,6 +13,7 @@ pub(super) mod mac {
     pub fn label() -> String {
         format!("{}.service", crate::instance::IDENTIFIER)
     }
+    #[cfg(test)]
     pub fn definition(spec: &LaunchSpec) -> Result<Vec<u8>, String> {
         definition_named(spec, &label(), true)
     }
@@ -102,6 +103,7 @@ pub(super) mod mac {
         }
         Ok(Some(bytes))
     }
+    #[cfg(test)]
     pub fn set_at(spec: &LaunchSpec, home: &Path, enabled: bool) -> Result<(), String> {
         set_named(spec, home, enabled, &label(), &definition(spec)?)
     }
@@ -182,7 +184,7 @@ pub(super) mod mac {
                 .mode(0o600)
                 .open(&temporary)
                 .map_err(|_| "Cannot create login item")?;
-            file.write_all(&bytes)
+            file.write_all(bytes)
                 .and_then(|_| file.sync_all())
                 .map_err(|_| "Cannot persist login item")?;
             if read(&path)? != previous {
@@ -216,9 +218,6 @@ pub(super) mod mac {
             let _ = enabled;
             Err("Installed Service supervision is unavailable in this build".into())
         }
-    }
-    pub fn target() -> String {
-        format!("gui/{}/{}", unsafe { libc::geteuid() }, label())
     }
     pub fn agent_path(home: &Path) -> PathBuf {
         home.join("Library/LaunchAgents")

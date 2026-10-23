@@ -22,6 +22,7 @@ their existing style; no unverified formatter rewrites their quoting or commands
 
 ```sh
 pnpm lint
+pnpm lint:rust
 pnpm build
 pnpm test --maxWorkers=1
 uv tool run --from ruff==0.17.2 ruff check scripts --select F
@@ -82,3 +83,16 @@ directories. The full package fixture refused mixed build IDs between the old
 GUI sample and newly built headless binaries, and removed its failed staging
 directory. A fresh matching GUI build is required before that package check can
 pass; no release artifact or installation was produced by maintenance.
+
+## Structural maintenance checks
+
+`pnpm lint:rust` treats project Rust warnings as errors for the desktop-enabled
+standalone build, including tests. Test-only helpers and Windows-only routines
+are scoped with cfg attributes rather than blanket dead-code allowances. Six
+transaction/pipeline argument lists and the transient SMS classification enum
+retain local, documented Clippy expectations; do not add wrapper types or heap
+allocations solely to satisfy those size/count heuristics.
+
+Core feature modules share the same owner and runtime mutex. Camera and refresh
+fields are grouped without introducing new locks. Page extraction preserves the
+original component props, state, effects and JSX; no routing or API changed.

@@ -10,6 +10,7 @@ pub struct ExternalBatch {
     pub id: String,
     pub claim: String,
     pub source: Source,
+    #[cfg(test)]
     pub events: Vec<EventRecord>,
     pub use_ai: bool,
     pub interrupted: bool,
@@ -82,6 +83,10 @@ pub(super) fn receipt(c: &Connection, id: &str) -> Result<Job, String> {
     virtual_job(c, id)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep event, receipt, expiry and clock inputs explicit inside this transaction."
+)]
 pub(super) fn stage(
     c: &Connection,
     source: &Source,
@@ -201,7 +206,7 @@ impl Database {
             let (events,_)=contents(&tx,&id,now)?;
             if events.is_empty(){tx.execute("UPDATE external_batches SET state='expired' WHERE id=?1",[id]).map_err(error)?;continue;}
             let claim=uuid::Uuid::new_v4().to_string();tx.execute("UPDATE external_batches SET state='processing',claim=?2 WHERE id=?1",params![id,claim]).map_err(error)?;
-            let batch=ExternalBatch{id,claim,events,use_ai:state!="recovering"&&source.enabled&&source.summary_enabled,interrupted:state=="recovering",source};tx.commit().map_err(error)?;return Ok(Some(batch));
+            let batch=ExternalBatch{id,claim,#[cfg(test)] events,use_ai:state!="recovering"&&source.enabled&&source.summary_enabled,interrupted:state=="recovering",source};tx.commit().map_err(error)?;return Ok(Some(batch));
         }
         tx.commit().map_err(error)?;Ok(None)
     }).await

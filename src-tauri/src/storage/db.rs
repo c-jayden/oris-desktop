@@ -28,6 +28,8 @@ mod summary;
 #[path = "db_sms.rs"]
 mod sms;
 
+type MessageCountsCache =
+    std::sync::Arc<std::sync::Mutex<Option<((u64, i64), queries::MessageCounts)>>>;
 type Work = Box<dyn FnOnce(&mut Connection) + Send>;
 #[derive(Default)]
 struct WorkerExit {
@@ -47,8 +49,7 @@ impl Drop for WorkerExitGuard {
 pub struct Database {
     sender: mpsc::Sender<Work>,
     worker: std::sync::Arc<WorkerExit>,
-    message_counts_cache:
-        std::sync::Arc<std::sync::Mutex<Option<((u64, i64), queries::MessageCounts)>>>,
+    message_counts_cache: MessageCountsCache,
     #[cfg(all(
         any(target_os = "macos", target_os = "windows"),
         feature = "isolated-release"
@@ -380,6 +381,7 @@ impl Database {
             None => Ok(Settings::default()),
         }
     }
+    #[cfg(test)]
     pub async fn save_settings(&self, v: &Settings) -> Result<(), String> {
         self.save_settings_checked(v, None).await.map(|_| ())
     }
@@ -784,6 +786,7 @@ impl Database {
         })
         .await
     }
+    #[cfg(test)]
     pub async fn record_run(&self, r: AutomationRun) -> Result<(), String> {
         self.call(move |c| {
             c.execute(

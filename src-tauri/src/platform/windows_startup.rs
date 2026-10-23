@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+#[cfg(windows)]
 pub const VALUE_NAME: &str = "ORIS Desktop";
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -15,7 +16,7 @@ impl RunValue {
         if self.kind != 1
             || self.bytes.len() < 2
             || self.bytes.len() > 32768
-            || self.bytes.len() % 2 != 0
+            || !self.bytes.len().is_multiple_of(2)
         {
             return Err("Legacy startup must be a bounded REG_SZ value".into());
         }

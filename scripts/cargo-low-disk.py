@@ -8,9 +8,9 @@ from build_policy import build_environment
 
 
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in ("build", "check", "test"):
+    if len(sys.argv) < 2 or sys.argv[1] not in ("build", "check", "test", "clippy"):
         raise SystemExit(
-            "Usage: python3 scripts/cargo-low-disk.py build|check|test [cargo options]"
+            "Usage: python3 scripts/cargo-low-disk.py build|check|test|clippy [cargo options]"
         )
     root = Path(__file__).resolve().parent.parent
     environment = build_environment(root)

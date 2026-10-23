@@ -308,12 +308,16 @@ mod mute_compatibility_tests {
     #[test]
     fn retention_accepts_unlimited_and_legacy_days_but_rejects_out_of_range() {
         for days in [0, 1, 3, 7, 14, 30, 180, 42, 365] {
-            let mut settings = Settings::default();
-            settings.retention_days = days;
+            let settings = Settings {
+                retention_days: days,
+                ..Settings::default()
+            };
             assert!(validate(&settings).is_ok());
         }
-        let mut settings = Settings::default();
-        settings.retention_days = 366;
+        let settings = Settings {
+            retention_days: 366,
+            ..Settings::default()
+        };
         assert!(validate(&settings).is_err());
     }
     #[test]

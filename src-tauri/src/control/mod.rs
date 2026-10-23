@@ -12,6 +12,7 @@ pub(crate) mod windows_pipe;
 
 pub(crate) mod leases;
 
+#[cfg(any(feature = "desktop", test))]
 pub(crate) mod shared_client;
 
 pub(crate) mod cli_routes;

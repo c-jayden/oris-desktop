@@ -143,6 +143,7 @@ pub(super) fn deleted(
 }
 
 impl Database {
+    #[cfg(test)]
     pub async fn configuration_revision(&self, kind: &str, id: &str) -> Result<u64, String> {
         let (kind, id) = (kind.to_owned(), id.to_owned());
         self.call(move |c| current(c, &kind, &id)).await

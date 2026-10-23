@@ -59,7 +59,7 @@ pub fn get_secret_origin(name: &str) -> String {
         if super::legacy_credentials::pending(name) {
             return "legacy_pending".into();
         }
-        return "missing".into();
+        "missing".into()
     }
     #[cfg(not(all(
         any(target_os = "macos", target_os = "windows"),
@@ -297,32 +297,4 @@ pub fn set_secret(name: &str, value: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     super::legacy_credentials::mark_replaced(name);
     Ok(())
-}
-#[cfg(all(
-    any(target_os = "macos", target_os = "windows"),
-    feature = "isolated-release"
-))]
-pub fn delete_secret(name: &str) -> Result<(), String> {
-    validate_name(name)?;
-    let variable = environment_name(name).ok_or("未知凭据类型")?;
-    // An empty assignment is an intentional tombstone, not permission to reimport an old key.
-    super::env_file::global()?.set(&variable, "")?;
-    #[cfg(target_os = "macos")]
-    super::legacy_credentials::mark_replaced(name);
-    Ok(())
-}
-#[cfg(all(
-    any(target_os = "macos", target_os = "windows"),
-    feature = "isolated-release"
-))]
-pub fn authorize_secret(name: &str) -> Result<(), String> {
-    validate_name(name)?;
-    #[cfg(target_os = "macos")]
-    {
-        super::legacy_credentials::retry_one(name)
-    }
-    #[cfg(target_os = "windows")]
-    {
-        Err("Windows legacy credential import requires a verified migration adapter".into())
-    }
 }

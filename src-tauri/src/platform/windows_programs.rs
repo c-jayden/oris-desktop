@@ -3,6 +3,7 @@ use super::{windows_binding::Binding, windows_startup::RunValue};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 pub type Values = BTreeMap<String, RunValue>;
+#[cfg(windows)]
 pub const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\ORIS Desktop";
 pub fn allowed(name: &str) -> bool {
     matches!(
@@ -41,7 +42,7 @@ fn text(value: &RunValue) -> Result<String, String> {
     if value.kind != 1
         || value.bytes.len() > 32768
         || value.bytes.len() < 2
-        || value.bytes.len() % 2 != 0
+        || !value.bytes.len().is_multiple_of(2)
     {
         return Err("Uninstall entry must be a bounded REG_SZ".into());
     }

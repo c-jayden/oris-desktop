@@ -131,7 +131,7 @@ pub fn devices() -> Result<Value, String> {
     }
     #[cfg(target_os = "macos")]
     unsafe {
-        return super::native::ffi::take_json(super::native::ffi::oris_camera_devices());
+        super::native::ffi::take_json(super::native::ffi::oris_camera_devices())
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     Err("摄像头功能仅支持 macOS".into())

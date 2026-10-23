@@ -107,19 +107,18 @@ pub fn replace(keys: Vec<(HotKey, Action)>) -> Result<Vec<(HotKey, Action)>, Str
             }
         }
         for (key, _) in &old {
-            if !keys.iter().any(|(next, _)| next.id() == key.id()) {
-                if state.manager.unregister(*key).is_err() {
-                    for key in added {
-                        let _ = state.manager.unregister(key);
-                    }
-                    for (key, _) in &old {
-                        let _ = state.manager.register(*key);
-                    }
-                    return Err(
-                        "Shortcut update failed; previous bindings were restored where possible"
-                            .into(),
-                    );
+            if !keys.iter().any(|(next, _)| next.id() == key.id())
+                && state.manager.unregister(*key).is_err()
+            {
+                for key in added {
+                    let _ = state.manager.unregister(key);
                 }
+                for (key, _) in &old {
+                    let _ = state.manager.register(*key);
+                }
+                return Err(
+                    "Shortcut update failed; previous bindings were restored where possible".into(),
+                );
             }
         }
         state.keys = keys;

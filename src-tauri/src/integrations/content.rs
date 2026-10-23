@@ -72,6 +72,10 @@ fn body_parts(event: &EventRecord) -> (&str, &str, usize) {
     }
     (&event.source, &event.body, 0)
 }
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Each argument is an explicit content request or stage callback; avoid an extra configuration wrapper."
+)]
 async fn step<F, Fut, V>(
     db: &Database,
     attempt: &SummaryAttempt,
@@ -260,7 +264,7 @@ where
                     validate_extract(value, &chunk)?;
                     for fact in value["facts"].as_array().unwrap() {
                         if !services::link_tokens(fact["text"].as_str().unwrap())
-                            .is_subset(&allowed_links)
+                            .is_subset(allowed_links)
                         {
                             return Err("事实中的链接或邮箱与原文不符".into());
                         }
@@ -985,10 +989,10 @@ mod tests {
     fn language_model_configuration_and_body_changes_invalidate_cache_keys() {
         let config = SummarySettings::default();
         let event:EventRecord=serde_json::from_value(json!({"id":"e","source_id":"s","source":"s","title":"Title","body":"Body","conversation_id":"c","priority":"normal","sensitivity":"normal","created_at":1,"handled":false})).unwrap();
-        let zh = context_key(&config, "zh", &[event.clone()], "credential");
+        let zh = context_key(&config, "zh", std::slice::from_ref(&event), "credential");
         assert_ne!(
             zh,
-            context_key(&config, "en", &[event.clone()], "credential")
+            context_key(&config, "en", std::slice::from_ref(&event), "credential")
         );
         let mut changed = event.clone();
         changed.body.push_str(" tail");
@@ -1146,15 +1150,15 @@ mod real_service_acceptance {
             report["translation_completed"] = json!(translated.is_ok());
             report["summary_remains_queued"] =
                 json!(ready.status == "queued" && !ready.text.is_empty());
-            if translated.is_ok() {
+            if let Err(error) = translated {
+                report["translation_failure_kind"] = json!(error.kind.name());
+            } else {
                 report["url_preserved"] = json!(ready.mail_presentations[0]
                     .body
                     .contains("https://example.test/portal?a=1&b=2"));
                 report["email_preserved"] = json!(ready.mail_presentations[0]
                     .body
                     .contains("support@example.test"));
-            } else {
-                report["translation_failure_kind"] = json!(translated.unwrap_err().kind.name());
             }
             std::fs::write(&output_path, serde_json::to_string_pretty(&report).unwrap()).unwrap();
             report["diagnostic_timings"] = json!(TIMINGS.0.lock().unwrap().clone());

@@ -268,6 +268,7 @@ mod platform {
     }
 }
 #[cfg(any(unix, windows))]
+#[cfg(feature = "desktop")]
 pub use platform::SharedClient;
 
 #[cfg(not(any(unix, windows)))]

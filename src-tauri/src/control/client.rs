@@ -14,6 +14,7 @@ pub struct Client {
 
 #[cfg(any(unix, windows))]
 impl Client {
+    #[cfg(any(feature = "desktop", test))]
     pub fn into_stream(self) -> ControlStream {
         self.stream
     }

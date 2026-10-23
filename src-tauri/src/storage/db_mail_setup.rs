@@ -1,5 +1,6 @@
 use super::*;
 impl Database {
+    #[cfg(test)]
     pub async fn activate_mail(
         &self,
         source: Source,
@@ -32,7 +33,7 @@ impl Database {
             #[cfg(all(any(target_os="macos",target_os="windows"),feature="isolated-release"))]
             if let Some(files)=&files{mail_credentials::refresh(&tx,files,Some(&source.id),None)?;}
             let current:Option<String>=tx.query_row("SELECT data FROM sources WHERE id=?1",[&source.id],|r|r.get(0)).optional().map_err(error)?;
-            let current=current.map(|s|decode::<Source>(s)).transpose()?;
+            let current=current.map(decode::<Source>).transpose()?;
             if serde_json::to_value(current).map_err(error)? != serde_json::to_value(expected).map_err(error)? {tx.commit().map_err(error)?;return Err("邮箱已被其他操作修改或删除；草稿保留，请重新打开后再保存".into());}
             revisions::source(&tx,&mut source,None,revision)?;
             #[cfg(all(any(target_os="macos",target_os="windows"),feature="isolated-release"))]

@@ -112,6 +112,7 @@ fn camera_work_eligible(
         _ => false,
     }
 }
+#[cfg(test)]
 fn main_window_focused(visible: bool, minimized: bool, focused: bool, active_app: bool) -> bool {
     visible && !minimized && focused && active_app
 }
@@ -294,8 +295,10 @@ mod presence_schedule_tests {
         // A new departure revokes a greeting that has not started playing.
         invalidate(&mut rt, "locked", "Locked");
         assert!(rt.welcome_pending.is_none());
-        let mut settings = Settings::default();
-        settings.salutation = "Jayden H".into();
+        let mut settings = Settings {
+            salutation: "Jayden H".into(),
+            ..Settings::default()
+        };
         assert_eq!(
             speech_with_welcome(&settings, true, "邮件内容"),
             "欢迎回来，Jayden H。\n邮件内容"
@@ -314,8 +317,10 @@ mod presence_schedule_tests {
     }
     #[test]
     fn camera_only_runs_after_idle_and_repeats_at_the_same_interval() {
-        let mut settings = Settings::default();
-        settings.camera_assist_enabled = true;
+        let settings = Settings {
+            camera_assist_enabled: true,
+            ..Settings::default()
+        };
         let mut rt = crate::app::core::Runtime::default();
         rt.presence.enrolled = true;
         rt.camera.auto_allowed = true;
@@ -1484,14 +1489,12 @@ async fn translation_loop(core: Arc<Core>) {
                     .map(|s| crate::storage::db::token_hash(&s))
                     .unwrap_or_default();
                 let config_key = crate::storage::db::token_hash(&format!(
-                    "{}:{}:{}:{}:{}",
+                    "{}:{}:{}:{}:{}:{}",
                     job.content.input_key,
                     settings.output_language,
                     settings.summary.base_url,
-                    format!(
-                        "{}:{}",
-                        settings.summary.model, settings.summary.context_tokens
-                    ),
+                    settings.summary.model,
+                    settings.summary.context_tokens,
                     credential
                 ));
                 let Some(token) = core
@@ -1628,8 +1631,10 @@ mod camera_resource_tests {
     use super::*;
     use crate::app::core::Runtime;
     fn available() -> (Settings, Runtime) {
-        let mut s = Settings::default();
-        s.camera_assist_enabled = true;
+        let s = Settings {
+            camera_assist_enabled: true,
+            ..Settings::default()
+        };
         let mut rt = Runtime::default();
         rt.presence.enrolled = true;
         rt.presence.camera_permission = "authorized".into();
@@ -1762,8 +1767,10 @@ mod camera_focus_regressions {
     #[test]
     fn activation_without_input_new_work_and_last_work_completion_recalculate_automatic_ownership()
     {
-        let mut settings = Settings::default();
-        settings.camera_assist_enabled = true;
+        let settings = Settings {
+            camera_assist_enabled: true,
+            ..Settings::default()
+        };
         let mut rt = crate::app::core::Runtime::default();
         rt.presence.enrolled = true;
         rt.presence.camera_permission = "authorized".into();

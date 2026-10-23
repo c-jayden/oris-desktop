@@ -314,7 +314,7 @@ fn connect_authenticated(
         .map_err(|error| protocol::classify("服务器问候", error))?;
     let inner = protocol::guarded("认证", || {
         client
-            .login(&config.username, &secret)
+            .login(&config.username, secret)
             .map_err(|(error, _)| protocol::classify("认证", error))
     })?;
     Ok(Session {
@@ -466,35 +466,35 @@ fn text_parts(structure: &BodyStructure<'_>, path: &[u32], output: &mut Vec<Text
         return;
     }
     match structure {
-        BodyStructure::Text { common, other, .. } if !attachment(common) => {
-            if common.ty.subtype.eq_ignore_ascii_case("plain")
-                || common.ty.subtype.eq_ignore_ascii_case("html")
-            {
-                output.push(TextPart {
-                    path: if path.is_empty() {
-                        vec![1]
-                    } else {
-                        path.to_vec()
-                    },
-                    is_html: common.ty.subtype.eq_ignore_ascii_case("html"),
-                    octets: other.octets,
-                    encoding: match other.transfer_encoding {
-                        ContentEncoding::QuotedPrintable => "quoted-printable",
-                        ContentEncoding::Base64 => "base64",
-                        ContentEncoding::EightBit => "8bit",
-                        ContentEncoding::Binary => "binary",
-                        ContentEncoding::SevenBit => "7bit",
-                        ContentEncoding::Other(value) => value,
-                    }
-                    .to_owned(),
-                    charset: common.ty.params.as_ref().and_then(|values| {
-                        values
-                            .iter()
-                            .find(|(key, _)| key.eq_ignore_ascii_case("charset"))
-                            .map(|(_, value)| value.to_string())
-                    }),
-                });
-            }
+        BodyStructure::Text { common, other, .. }
+            if !attachment(common)
+                && (common.ty.subtype.eq_ignore_ascii_case("plain")
+                    || common.ty.subtype.eq_ignore_ascii_case("html")) =>
+        {
+            output.push(TextPart {
+                path: if path.is_empty() {
+                    vec![1]
+                } else {
+                    path.to_vec()
+                },
+                is_html: common.ty.subtype.eq_ignore_ascii_case("html"),
+                octets: other.octets,
+                encoding: match other.transfer_encoding {
+                    ContentEncoding::QuotedPrintable => "quoted-printable",
+                    ContentEncoding::Base64 => "base64",
+                    ContentEncoding::EightBit => "8bit",
+                    ContentEncoding::Binary => "binary",
+                    ContentEncoding::SevenBit => "7bit",
+                    ContentEncoding::Other(value) => value,
+                }
+                .to_owned(),
+                charset: common.ty.params.as_ref().and_then(|values| {
+                    values
+                        .iter()
+                        .find(|(key, _)| key.eq_ignore_ascii_case("charset"))
+                        .map(|(_, value)| value.to_string())
+                }),
+            });
         }
         BodyStructure::Multipart { common, bodies, .. } if !attachment(common) => {
             for (index, body) in bodies.iter().take(100).enumerate() {

@@ -227,6 +227,7 @@ impl Database {
 
     // Commit a provider result only while both its input and its membership are
     // unchanged. Every claimed message must be represented before it can be consumed.
+    #[cfg(test)]
     pub async fn save_summary(
         &self,
         id: &str,
@@ -245,6 +246,7 @@ impl Database {
         )
         .await
     }
+    #[cfg(test)]
     pub async fn save_localized_summary(
         &self,
         id: &str,
@@ -283,6 +285,10 @@ impl Database {
         )
         .await
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Persist the audited summary and evidence fields together in one transaction."
+    )]
     async fn save_summary_checked(
         &self,
         id: &str,

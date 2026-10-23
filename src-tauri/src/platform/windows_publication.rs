@@ -110,6 +110,7 @@ impl Publication {
         }
         Ok(())
     }
+    #[cfg(windows)]
     pub fn binding_matches(&self, binding: &Binding) -> Result<(), String> {
         self.validate()?;
         if binding.data_dir != self.data_dir

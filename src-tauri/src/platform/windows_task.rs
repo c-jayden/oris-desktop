@@ -1,5 +1,6 @@
 //! A UUID-scoped, least-privilege interactive task. Every native action must
 //! inspect actual action/principal/trigger/settings against this contract first.
+#[cfg(windows)]
 use super::windows_binding::Binding;
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +45,7 @@ fn xml(value: &str) -> String {
         .replace('\'', "&apos;")
 }
 impl Definition {
+    #[cfg(windows)]
     pub fn for_binding(binding: &Binding) -> Result<Self, String> {
         binding.metadata()?;
         let spec = binding.spec();

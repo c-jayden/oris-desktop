@@ -260,15 +260,15 @@ impl Core {
             let undo = config::clear_file_override(variable)?;
             if let Err(error) = self.update_settings_locked(json!({}), Some(expected)).await {
                 // Do not undo a committed setting just because later device/cache cleanup failed.
-                if self.db.settings_revision().await.ok() == Some(expected) {
-                    if crate::storage::env_file::global()?.undo(undo).is_err() {
-                        if let Some(files) = &self.db.files {
-                            files.block();
-                        }
-                        return Err(
-                            "Override rollback failed; restart and inspect configuration".into(),
-                        );
+                if self.db.settings_revision().await.ok() == Some(expected)
+                    && crate::storage::env_file::global()?.undo(undo).is_err()
+                {
+                    if let Some(files) = &self.db.files {
+                        files.block();
                     }
+                    return Err(
+                        "Override rollback failed; restart and inspect configuration".into(),
+                    );
                 }
                 return Err(error);
             }

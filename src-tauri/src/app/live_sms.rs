@@ -15,6 +15,10 @@ use std::{
     time::Duration,
 };
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "A sequential SMS poll owns one transient classification; boxing would add an allocation to every classified message."
+)]
 pub enum Prepared {
     Duplicate,
     Excluded,
@@ -730,8 +734,10 @@ mod tests {
     fn visual_codes_ignore_voice_mute_pause_and_meetings_but_never_ignore_lock() {
         let mut rt = Runtime::default();
         rt.presence.locked = false;
-        let mut settings = Settings::default();
-        settings.presence_enabled = false;
+        let mut settings = Settings {
+            presence_enabled: false,
+            ..Settings::default()
+        };
         assert!(code_allowed(&settings, &rt));
         rt.muted = true;
         rt.user_paused = true;

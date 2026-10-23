@@ -270,7 +270,7 @@ mod tests {
         let removed = root.join("Packages");
         retained_outside(&[root.join("data")], &removed).unwrap();
         assert!(retained_outside(&[removed.join("family/LocalState")], &removed).is_err());
-        assert!(retained_outside(&[root.clone()], &removed).is_err());
+        assert!(retained_outside(std::slice::from_ref(&root), &removed).is_err());
         retained_outside(&[root.join("PackagesBackup")], &removed).unwrap();
     }
 }

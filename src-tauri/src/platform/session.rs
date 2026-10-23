@@ -118,7 +118,8 @@ impl NativeHost {
                 result_host.tray_ready.store(tray.is_ok(),Ordering::SeqCst);
                 let callback=weak.clone();let shortcut=shortcuts::initialize(Arc::new(move|action|{if let Some(host)=callback.upgrade(){host.action(match action{shortcuts::Action::Check=>tray::Action::Check,shortcuts::Action::Mute=>tray::Action::Mute});}})).and_then(|_|shortcuts::replace(shortcuts::bindings(&settings.shortcuts)?).map(|_|()));
                 result_host.shortcuts_ready.store(shortcut.is_ok(),Ordering::SeqCst);
-                if let Some(core)=result_host.core(){let executor=core.executor.clone();executor.spawn(async move{let mut rt=core.runtime.lock().await;if tray.is_err(){rt.host_errors.insert("tray".into(),"Status icon unavailable".into());}if let Err(error)=shortcut{rt.shortcut_error=Some(error);rt.host_errors.insert("shortcuts".into(),"Native shortcuts unavailable".into());}drop(rt);core.runtime_changed();});}
+                if let Some(core)=result_host.core(){let executor=core.executor.clone();executor.spawn(async move{let mut rt=core.runtime.lock().await;if tray.is_err(){rt.host_errors.insert("tray".into(),"Status icon unavailable".into());}
+                if let Err(error)=shortcut{rt.shortcut_error=Some(error);rt.host_errors.insert("shortcuts".into(),"Native shortcuts unavailable".into());}drop(rt);core.runtime_changed();});}
             }));
             loop {
                 if owned.is_stopping(){break;}

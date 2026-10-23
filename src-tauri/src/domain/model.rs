@@ -94,17 +94,10 @@ impl Default for ServerSettings {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct ShortcutSettings {
     pub check_and_speak: Option<String>,
     pub toggle_mute: Option<String>,
-}
-impl Default for ShortcutSettings {
-    fn default() -> Self {
-        Self {
-            check_and_speak: None,
-            toggle_mute: None,
-        }
-    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -278,6 +271,7 @@ pub struct PlaybackHistory {
     pub active_error: Option<String>,
 }
 // Replaying a replay keeps one marker instead of growing the title each time.
+#[cfg(test)]
 pub fn replay_title(title: &str) -> String {
     format!("重播 · {}", title.trim_start_matches("重播 · "))
 }
@@ -454,6 +448,7 @@ impl Default for Incoming {
     }
 }
 // Legacy callers may still send this field. It no longer changes delivery.
+#[cfg(test)]
 pub fn effective_sensitivity(_source: &str, _requested: &str) -> String {
     "normal".into()
 }

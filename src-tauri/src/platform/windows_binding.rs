@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(windows)]
 use std::path::Path;
 use std::path::PathBuf;
+#[cfg(windows)]
 const MAX_JOURNAL: u64 = 4 * 1024 * 1024;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,6 +94,7 @@ impl Binding {
         }
         Ok(())
     }
+    #[cfg(windows)]
     pub fn same_package(&self, package: &super::windows_package::Verified) -> Result<(), String> {
         let manifest = &package.manifest;
         if manifest.build_id != self.build_id

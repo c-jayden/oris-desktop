@@ -362,6 +362,7 @@ impl ConfigFiles {
         *state = checkpoint;
         Ok(())
     }
+    #[cfg(test)]
     pub fn save_settings(&self, settings: &Settings) -> Result<(), String> {
         self.save_settings_intent(settings, false)
     }

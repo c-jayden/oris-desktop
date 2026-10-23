@@ -221,12 +221,10 @@ pub async fn stop(directory: &Path) -> Result<Value, String> {
         Ok(client) => client,
         Err(_) => {
             #[cfg(any(target_os = "macos", all(windows, feature = "isolated-release")))]
-            if directory.exists() {
-                if crate::instance::acquire_lock(directory).is_err() {
-                    return Err(
-                        "Executor exists but control is unavailable; stop is not confirmed".into(),
-                    );
-                }
+            if directory.exists() && crate::instance::acquire_lock(directory).is_err() {
+                return Err(
+                    "Executor exists but control is unavailable; stop is not confirmed".into(),
+                );
             }
             return Ok(json!({"state":"stopped","already_stopped":true}));
         }

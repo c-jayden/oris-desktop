@@ -61,6 +61,7 @@ impl Database {
     pub async fn settings_revision(&self) -> Result<u64, String> {
         self.call(|conn| revision(conn)).await
     }
+    #[cfg(test)]
     pub async fn save_settings_checked(
         &self,
         settings: &Settings,
@@ -316,8 +317,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("fixture.sqlite");
         let db = Database::open(&path).unwrap();
-        let mut first = Settings::default();
-        first.salutation = "First writer".into();
+        let first = Settings {
+            salutation: "First writer".into(),
+            ..Settings::default()
+        };
         assert_eq!(db.save_settings_checked(&first, Some(0)).await.unwrap(), 1);
         let mut stale = first.clone();
         stale.salutation = "Stale writer".into();

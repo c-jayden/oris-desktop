@@ -201,7 +201,7 @@ fn code_target(target: &Path, production: bool) -> Result<PathBuf, String> {
         .join(target.file_name().ok_or("Windows target name required")?);
     if production {
         super::windows_uninstall::retained_outside(
-            &[target.clone()],
+            std::slice::from_ref(&target),
             &super::windows_discovery::local_data_directory()?.join("Packages"),
         )?;
     }

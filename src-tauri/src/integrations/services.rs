@@ -1,8 +1,10 @@
+#[cfg(test)]
+use crate::domain::model::EventRecord;
 #[path = "voices.rs"]
 mod voices;
 pub use voices::{available_voices, Voice};
 // Call MiniMax for audio and the configured AI service for message summaries.
-use crate::domain::model::{EventRecord, SpeechSettings, SummarySettings};
+use crate::domain::model::{SpeechSettings, SummarySettings};
 use crate::domain::summary_retry::{FailureKind, SummaryFailure};
 use crate::storage::secrets::get_secret;
 use reqwest::{Client, Url};
@@ -292,6 +294,7 @@ pub async fn test_minimax(config: &SpeechSettings) -> Result<String, String> {
 
 pub const MAIL_PRESENTATION_POLICY: &str = " Translate ALL presentation prose into the target language, including subjects, sender display names, organization names, teams, products and service names in body and speech. Use natural established local names (Chinese examples: Amazon Solution Provider Services Team = 亚马逊解决方案提供商服务团队; Solution Provider Portal = 解决方案提供商平台; Identity Verification Request Update = 身份验证申请进展). Preserve personal names such as Jayden H exactly, and preserve every URL and email address byte-for-byte. Preserve readable translated link labels and link destinations. Never add destinations, execute HTML, or follow links. Preserve facts and uncertainty; do not invent details. Translation is based only on the supplied body excerpt.";
 
+#[cfg(test)]
 fn validate_presentations(
     presentations: &[crate::domain::model::MailPresentation],
     inputs: &[Value],
@@ -580,7 +583,7 @@ mod pronunciation_tests {
         );
         let webhook = fixture_event("webhook", "w", "Codex 本轮处理已结束");
         for event in [&mail, &notification, &webhook] {
-            let inputs = summary_inputs(&[event.clone()]);
+            let inputs = summary_inputs(std::slice::from_ref(event));
             assert_eq!(inputs[0]["kind"], event.source_kind);
             let same = summary_inputs(&[
                 event.clone(),
@@ -1005,7 +1008,7 @@ pub async fn localize_mail(
     } else {
         crate::domain::mail_review::text(message)
     };
-    let instructions=format!("{} {} {} Return ONLY JSON with summary, reason and presentation (title, sender, body). Translate the supplied subject and sender in presentation and set body to an empty string. Body translation is a separate task. Produce a new short content summary from the supplied original evidence. Preserve the supplied classification's supported request, explicit deadline and conditional consequence. Do not change classification or authenticate the sender. If headers_only is true, use only subject/sender and explicitly state that the body is unavailable. Never read a verification code. Do not open links or use tools.",crate::domain::spoken::COMMON,crate::domain::spoken::MAIL_CONTENT,format!("{} {}",crate::domain::spoken::language_policy(language), MAIL_PRESENTATION_POLICY));
+    let instructions=format!("{} {} {} {} Return ONLY JSON with summary, reason and presentation (title, sender, body). Translate the supplied subject and sender in presentation and set body to an empty string. Body translation is a separate task. Produce a new short content summary from the supplied original evidence. Preserve the supplied classification's supported request, explicit deadline and conditional consequence. Do not change classification or authenticate the sender. If headers_only is true, use only subject/sender and explicitly state that the body is unavailable. Never read a verification code. Do not open links or use tools.",crate::domain::spoken::COMMON,crate::domain::spoken::MAIL_CONTENT,crate::domain::spoken::language_policy(language), MAIL_PRESENTATION_POLICY);
     let response=request_json(endpoint(&config.base_url,"chat/completions").map_err(E::service)?,&secret,json!({"model":config.model,"stream":false,"messages":[{"role":"system","content":instructions},{"role":"user","content":json!({"original_evidence":evidence,"headers_only":headers,"classification":canonical}).to_string()}]}),MAX_SUMMARY_RESPONSE_BYTES).await.map_err(E::service)?;
     let choice = response
         .pointer("/choices/0")
@@ -1060,10 +1063,18 @@ mod localized_mail_tests {
         let translated = json!({"event_id":"mail-1","title":"身份验证申请进展","sender":"亚马逊解决方案提供商服务团队 <donotreply@amazon.com>","body":"登录[解决方案提供商平台](<https://example.test/Portal?a=1&b=2>)。"});
         let mut value: crate::domain::model::MailPresentation =
             serde_json::from_value(translated).unwrap();
-        validate_presentations(&[value.clone()], &[original.clone()]).unwrap();
-        assert!(validate_presentations(&[], &[original.clone()]).is_err());
+        validate_presentations(
+            std::slice::from_ref(&value),
+            std::slice::from_ref(&original),
+        )
+        .unwrap();
+        assert!(validate_presentations(&[], std::slice::from_ref(&original)).is_err());
         value.body = "登录 https://attacker.invalid".into();
-        assert!(validate_presentations(&[value.clone()], &[original.clone()]).is_err());
+        assert!(validate_presentations(
+            std::slice::from_ref(&value),
+            std::slice::from_ref(&original)
+        )
+        .is_err());
         value.event_id = "unknown".into();
         assert!(validate_presentations(&[value], &[original]).is_err());
         for language in ["zh", "en"] {
@@ -1256,8 +1267,10 @@ mod content_request_tests {
     use super::*;
     #[test]
     fn direct_response_policy_is_scoped_to_verified_hybrid_models() {
-        let mut config = SummarySettings::default();
-        config.model = "qwen3.8-max-0902".into();
+        let mut config = SummarySettings {
+            model: "qwen3.8-max-0902".into(),
+            ..SummarySettings::default()
+        };
         let payload = content_payload(
             &config,
             "data only".into(),

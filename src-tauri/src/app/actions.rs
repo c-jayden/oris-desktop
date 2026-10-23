@@ -69,16 +69,14 @@ pub async fn update_settings(core: App<'_>, patch: Value) -> Result<Value, Strin
                 && bound.as_ref().is_some_and(|b| {
                     b.host == settings.server.host && b.port == settings.server.port
                 })
-            {
-                if tokio::time::timeout(
+                && tokio::time::timeout(
                     std::time::Duration::from_millis(500),
                     tokio::net::TcpStream::connect(("127.0.0.1", settings.server.port)),
                 )
                 .await
                 .is_ok_and(|r| r.is_ok())
-                {
-                    break;
-                }
+            {
+                break;
             }
             if std::time::Instant::now() > deadline {
                 return Err(format!(
@@ -109,7 +107,7 @@ pub async fn provider_write(
         let status = core.db.write_provider(&name, value, expected).await?;
         // File assignments, including empty tombstones, already suppress legacy import.
         core.credentials_changed(status.mail_changed);
-        return serde_json::to_value(status).map_err(|_| "Credential status unavailable".into());
+        serde_json::to_value(status).map_err(|_| "Credential status unavailable".into())
     }
     #[cfg(not(all(
         any(target_os = "macos", target_os = "windows"),
@@ -320,11 +318,12 @@ pub async fn get_available_voices(
     let voices =
         crate::integrations::services::available_voices(&config, refresh.unwrap_or(false)).await?;
     core.require_history_unlocked().await?;
-    if {
+    let res = {
         let current = core.settings.read().await;
         current.speech.base_url != config.base_url
             || current.output_language != settings.output_language
-    } {
+    };
+    if res {
         return Err("服务地址已更改，请刷新音色列表".into());
     }
     Ok(voices
@@ -610,10 +609,8 @@ pub async fn mail_setup(
             .into(),
         );
     }
-    if result.activated && !enabled {
-        if core.revoke_source_output(&id).await.is_err() {
-            log::warn!("MAIL_DISABLE_OUTPUT_PENDING; details redacted");
-        }
+    if result.activated && !enabled && core.revoke_source_output(&id).await.is_err() {
+        log::warn!("MAIL_DISABLE_OUTPUT_PENDING; details redacted");
     }
     if result.saved {
         core.changed();

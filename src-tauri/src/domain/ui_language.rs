@@ -10,6 +10,7 @@ static ENGLISH: AtomicBool = AtomicBool::new(false);
 pub fn set(language: &str) {
     ENGLISH.store(language == "en", Ordering::SeqCst);
 }
+#[cfg(target_os = "windows")]
 pub fn current() -> &'static str {
     if ENGLISH.load(Ordering::SeqCst) {
         "en"

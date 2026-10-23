@@ -334,6 +334,7 @@ fn update(text: &str, name: &str, value: Option<&str>) -> Result<String, String>
     Ok(output)
 }
 
+#[cfg(any(windows, test))]
 pub(crate) fn legacy_document(
     text: &str,
     additions: &BTreeMap<String, String>,
@@ -383,6 +384,7 @@ impl EnvStore {
             leases: Default::default(),
         }))
     }
+    #[cfg(any(windows, test))]
     pub fn data_path(&self) -> &Path {
         &self.path
     }

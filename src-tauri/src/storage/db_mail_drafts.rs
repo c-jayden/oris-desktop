@@ -119,9 +119,9 @@ pub(super) fn remember_active(
         .filter(|id| !id.is_empty())
         .unwrap_or(&source.id);
     if credential != source.id
-        && !credential
+        && credential
             .strip_prefix(&format!("{}-", source.id))
-            .is_some_and(|suffix| uuid::Uuid::parse_str(suffix).is_ok())
+            .is_none_or(|suffix| uuid::Uuid::parse_str(suffix).is_err())
     {
         return Ok(());
     }
@@ -260,7 +260,7 @@ impl Database {
             if let Some(files)=&files{if let Some(raw)=tx.query_row("SELECT data FROM sources WHERE id=?1",[&draft.id],|row|row.get::<_,String>(0)).optional().map_err(error)?{remember_active(&tx,files,&decode::<Source>(raw)?)?;}}
             if let Some((name,value))=&owned{
                 let credential=draft.config["credential_id"].as_str().ok_or("Managed credential identity missing")?;
-                if name!=&format!("mail:{credential}")||!credential.strip_prefix(&format!("{}-",draft.id)).is_some_and(|suffix|uuid::Uuid::parse_str(suffix).is_ok())||crate::storage::secrets::environment_name(name).as_deref()!=Some(variable){return Err("Invalid setup credential ownership".into());}
+                if name!=&format!("mail:{credential}")||credential.strip_prefix(&format!("{}-",draft.id)).is_none_or(|suffix| uuid::Uuid::parse_str(suffix).is_err())||crate::storage::secrets::environment_name(name).as_deref()!=Some(variable){return Err("Invalid setup credential ownership".into());}
                 #[cfg(all(any(target_os="macos",target_os="windows"),feature="isolated-release"))]
                 if let Some(files)=&files{
                     if files.env.origin(variable).is_some(){return Err("Setup credential already exists; not overwritten".into());}

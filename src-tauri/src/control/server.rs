@@ -184,7 +184,7 @@ impl Server {
             return Ok(());
         };
         if request.method != "session.authenticate"
-            || !request.params.as_object().is_some_and(|p| p.len() == 1)
+            || request.params.as_object().is_none_or(|p| p.len() != 1)
             || !request.params["token"]
                 .as_str()
                 .is_some_and(|token| same_token(&self.token, token))

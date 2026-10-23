@@ -81,13 +81,9 @@ pub fn chunks(text: &str, max_bytes: usize) -> Vec<TextChunk> {
         }
         if end < text.len() {
             let lower = start + (end - start) * 2 / 3;
-            if let Some((at, ch)) = text[start..end]
-                .char_indices()
-                .filter(|(at, ch)| {
-                    start + *at >= lower && matches!(ch, '\n' | '。' | '！' | '？' | ';' | '；')
-                })
-                .last()
-            {
+            if let Some((at, ch)) = text[start..end].char_indices().rfind(|(at, ch)| {
+                start + *at >= lower && matches!(ch, '\n' | '。' | '！' | '？' | ';' | '；')
+            }) {
                 end = start + at + ch.len_utf8();
             }
         }

@@ -171,7 +171,7 @@ mod native {
             .map_err(|_| "Production data parent unavailable")?
             .join(target.file_name().ok_or("Production data name missing")?);
         crate::platform::windows_uninstall::retained_outside(
-            &[target.clone()],
+            std::slice::from_ref(&target),
             &windows_discovery::local_data_directory()?.join("Packages"),
         )?;
         if target.exists() {

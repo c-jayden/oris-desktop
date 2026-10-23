@@ -134,7 +134,7 @@ impl Database {
             }
             if job.status != "failed"
                 && job.status != "pending_summary"
-                && !(job.status == "interrupted" && !job.speech.parts.is_empty())
+                && (job.status != "interrupted" || job.speech.parts.is_empty())
             {
                 return Err("当前状态不能重试".into());
             }

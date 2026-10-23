@@ -413,7 +413,7 @@ mod tests {
     }
     #[tokio::test]
     async fn failed_database_commit_restores_disk_without_publishing_an_uncommitted_key() {
-        let (root, db, env) = fixture().await;
+        let (_root, db, env) = fixture().await;
         db.write_provider("summary", Some("original-value".into()), Some(1))
             .await
             .unwrap();

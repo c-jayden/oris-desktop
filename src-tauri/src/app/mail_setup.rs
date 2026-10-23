@@ -19,6 +19,10 @@ pub struct Outcome {
     pub message: String,
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep the independently injected credential, probe and notification boundaries explicit."
+)]
 pub async fn run<F, Fut, R, W, N>(
     db: &Database,
     mut draft: Source,
@@ -548,7 +552,7 @@ mod tests {
     #[tokio::test]
     async fn changed_values_are_not_collected_and_failed_collection_restores_the_private_file() {
         for external_change in [true, false] {
-            let (root, db, env, old) = fixture().await;
+            let (_root, db, env, old) = fixture().await;
             run(
                 &db,
                 old.clone(),
@@ -670,7 +674,7 @@ mod tests {
     #[tokio::test]
     async fn stale_editor_is_rejected_before_staging_a_credential_or_probing() {
         use crate::app::context::{Call, Expectation, Session, CALL};
-        let (root, db, env, source) = fixture().await;
+        let (_root, db, env, source) = fixture().await;
         let revision = source.revision;
         let expected = Call {
             session: Session::new(

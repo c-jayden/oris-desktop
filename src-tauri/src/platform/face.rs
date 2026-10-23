@@ -292,7 +292,7 @@ pub fn forget_identity() -> Result<(), String> {
         crate::storage::private_files::put(&path, &[])?;
         crate::storage::legacy_credentials::mark_replaced("identity:owner");
         *OWNER_CACHE.lock().map_err(|_| "身份档案暂不可读")? = Some(Ok(None));
-        return Ok(());
+        Ok(())
     }
     #[cfg(all(target_os = "macos", not(feature = "isolated-release")))]
     {
@@ -386,7 +386,7 @@ fn verify_native(action: &str, resources: &Path, device_id: &str) -> Result<Face
     let mut enhanced = 0;
     let mut last_valid = None;
     let mut quality_reason = String::new();
-    let captured = count as usize;
+    let captured = count;
     for index in 0..captured {
         let mut feature = [0_f32; EMBEDDING_DIM];
         let mut metrics = [0_f32; 4];
@@ -607,6 +607,13 @@ fn save_owner(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(all(target_os = "macos", feature = "isolated-release"))]
+pub fn refresh_file_identity() -> Result<(), String> {
+    let _guard = IDENTITY_OPERATION.lock().map_err(|_| "身份操作正在进行")?;
+    *OWNER_CACHE.lock().map_err(|_| "身份档案暂不可读")? = None;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(target_os = "macos")]
@@ -671,11 +678,4 @@ mod tests {
         assert!(similarity(&a, &b) < OWNER_THRESHOLD);
         assert!(similarity(&a, &a) >= OWNER_THRESHOLD);
     }
-}
-
-#[cfg(all(target_os = "macos", feature = "isolated-release"))]
-pub fn refresh_file_identity() -> Result<(), String> {
-    let _guard = IDENTITY_OPERATION.lock().map_err(|_| "身份操作正在进行")?;
-    *OWNER_CACHE.lock().map_err(|_| "身份档案暂不可读")? = None;
-    Ok(())
 }

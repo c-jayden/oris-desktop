@@ -295,7 +295,9 @@ impl Database {
             if let Some((saved,counts))=cache.lock().unwrap_or_else(|error|error.into_inner()).as_ref(){if *saved==version&&counts.valid_until.is_none_or(|expiry|expiry>now_ms()){return Ok(counts.clone());}}
             let mut statement=conn.prepare("SELECT data FROM jobs WHERE COALESCE(json_extract(data,'$.deleted'),0)=0 AND json_extract(data,'$.replay_of') IS NULL AND NOT EXISTS(SELECT 1 FROM briefing_members bm WHERE bm.original_job_id=jobs.id)").map_err(error)?;
             let rows=statement.query_map([],|row|row.get::<_,String>(0)).map_err(error)?;let mut counts=MessageCounts::default();
-            for row in rows{let job:Job=decode(row.map_err(error)?)?;if let Some(job)=mail_visibility::project(conn,job)?{counts.total+=1;if !job.handled&&!matches!(job.status.as_str(),"completed"|"cancelled"|"skipped"|"expired")&&job.expires_at.is_none_or(|expiry|expiry>now_ms()){counts.tray_unspoken+=1;if let Some(expiry)=job.expires_at{counts.valid_until=Some(counts.valid_until.map_or(expiry,|previous|previous.min(expiry)));}}if matches!(job.status.as_str(),"pending_summary"|"queued"|"synthesizing"){counts.queued+=1;}if !job.handled&&matches!(job.status.as_str(),"pending_summary"|"queued"|"synthesizing"|"playing"|"paused"|"failed"|"interrupted"){counts.unspoken+=1;}}}
+            for row in rows{let job:Job=decode(row.map_err(error)?)?;if let Some(job)=mail_visibility::project(conn,job)?{counts.total+=1;if !job.handled&&!matches!(job.status.as_str(),"completed"|"cancelled"|"skipped"|"expired")&&job.expires_at.is_none_or(|expiry|expiry>now_ms()){counts.tray_unspoken+=1;if let Some(expiry)=job.expires_at{counts.valid_until=Some(counts.valid_until.map_or(expiry,|previous|previous.min(expiry)));}}
+            if matches!(job.status.as_str(),"pending_summary"|"queued"|"synthesizing"){counts.queued+=1;}
+            if !job.handled&&matches!(job.status.as_str(),"pending_summary"|"queued"|"synthesizing"|"playing"|"paused"|"failed"|"interrupted"){counts.unspoken+=1;}}}
             *cache.lock().unwrap_or_else(|error|error.into_inner())=Some((version,counts.clone()));Ok(counts)
         }).await
     }

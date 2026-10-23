@@ -53,7 +53,7 @@ impl Database {
                 job.status == "pending_summary"
                     && !job.handled
                     && !job.deleted
-                    && job.summary_retry.attempt_id.as_deref() == Some(&token)
+                    && job.summary_retry.attempt_id.as_deref() == Some(token)
             } else {
                 (job.content.input_key == key || job.content.translation_key == key) && !job.deleted
             };
@@ -218,6 +218,10 @@ impl Database {
         })
         .await
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Commit the explicit revision, content and language inputs as one guarded operation."
+    )]
     pub async fn update_translation(
         &self,
         id: &str,
@@ -422,7 +426,8 @@ impl Database {
             let Some(victim)=victim else{break};c.execute("DELETE FROM speech_audio WHERE job_id=?1",[victim]).map_err(error)?;total=c.query_row("SELECT COALESCE(SUM(length(audio)),0) FROM speech_audio",[],|r|r.get(0)).map_err(error)?;
         }
         let mut bytes:i64=c.query_row("SELECT COALESCE(SUM(length(audio)),0) FROM speech_audio",[],|r|r.get(0)).map_err(error)?;
-        if bytes+audio.len() as i64>256*1024*1024{let mut query=c.prepare("SELECT part_key,length(audio) FROM speech_audio WHERE job_id=?1").map_err(error)?;let obsolete=query.query_map([&id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).map_err(error)?.collect::<Result<Vec<_>,_>>().map_err(error)?;drop(query);for (old_key,length) in obsolete{if bytes+audio.len() as i64<=256*1024*1024{break;}if !owner.speech.parts.iter().any(|part|part.key==old_key){c.execute("DELETE FROM speech_audio WHERE job_id=?1 AND part_key=?2",params![id,old_key]).map_err(error)?;bytes-=length;}}}
+        if bytes+audio.len() as i64>256*1024*1024{let mut query=c.prepare("SELECT part_key,length(audio) FROM speech_audio WHERE job_id=?1").map_err(error)?;let obsolete=query.query_map([&id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).map_err(error)?.collect::<Result<Vec<_>,_>>().map_err(error)?;drop(query);for (old_key,length) in obsolete{if bytes+audio.len() as i64<=256*1024*1024{break;}
+        if !owner.speech.parts.iter().any(|part|part.key==old_key){c.execute("DELETE FROM speech_audio WHERE job_id=?1 AND part_key=?2",params![id,old_key]).map_err(error)?;bytes-=length;}}}
         if audio.len()>20*1024*1024||bytes+audio.len() as i64>256*1024*1024{return Err("语音缓存达到资源预算，成功片段已保留".into());}
         c.execute("INSERT OR IGNORE INTO speech_audio VALUES(?1,?2,?3)",params![id,key,audio]).map_err(error)?;Ok(())
     }).await

@@ -262,6 +262,130 @@ impl Database {
     }
 }
 
+impl Database {
+    pub async fn request_review_delivery(&self, id: &str) -> Result<(), String> {
+        let id = id.to_owned();
+        self.call(move |c| {
+            c.execute(
+                "INSERT OR IGNORE INTO mail_review_result_pending(run_id) VALUES(?1)",
+                [id],
+            )
+            .map(|_| ())
+            .map_err(error)
+        })
+        .await
+    }
+    pub async fn recover_review_deliveries(&self) -> Result<(), String> {
+        let ids: Vec<String> = self
+            .call(|c| {
+                let mut q = c
+                    .prepare("SELECT run_id FROM mail_review_result_pending")
+                    .map_err(error)?;
+                let rows = q.query_map([], |r| r.get(0)).map_err(error)?;
+                rows.collect::<Result<_, _>>().map_err(error)
+            })
+            .await?;
+        for id in ids {
+            if self.review_can_summarize(&id).await? {
+                let run = self.review(&id).await?;
+                if let Ok(source) = self.source(&run.source_id).await {
+                    self.finalize_review(run, source.sensitivity).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+    pub async fn review_delivery_view(&self, id: &str) -> Result<Option<(String, String)>, String> {
+        let id = id.to_owned();
+        self.call(move|c|{
+        let raw:String=c.query_row("SELECT data FROM mail_reviews WHERE id=?1",[&id],|r|r.get(0)).map_err(error)?;let run:ReviewRun=decode(raw)?;let scope=review_reuse::scope_key(&run,&review_reuse::members(c,&id)?);
+        let original:Option<String>=c.query_row("SELECT job_id FROM mail_review_scope_delivery WHERE scope_key=?1",[&scope],|r|r.get(0)).optional().map_err(error)?;
+        let latest:Option<String>=c.query_row("SELECT COALESCE(last_replay_job,job_id) FROM mail_review_scope_delivery WHERE scope_key=?1",[scope],|r|r.get(0)).optional().map_err(error)?;
+        let job=latest.or(review_reuse::delivery(c,&id)?);
+        if let Some(id)=job {let status=match job_from(c,&id){Ok(job)=>match mail_visibility::project(c,job)?{Some(job)=>job.status,None=>"filtered".into()},Err(_)=>"cleared".into()};Ok(Some((original.unwrap_or(id),status)))}else{Ok(None)}
+    }).await
+    }
+    // Review replay uses the same canonical history and hidden executor as other replays.
+    pub async fn replay_review_summary(
+        &self,
+        id: &str,
+        request_id: &str,
+    ) -> Result<String, String> {
+        uuid::Uuid::parse_str(request_id).map_err(|_| "重播请求标识无效")?;
+        let run_id = id.to_owned();
+        let request = request_id.to_owned();
+        let existing = self
+            .call({
+                let id = run_id.clone();
+                let request = request.clone();
+                move |c| {
+                    c.query_row(
+                        "SELECT job_id FROM mail_review_replays WHERE run_id=?1 AND request_id=?2",
+                        params![id, request],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()
+                    .map_err(error)
+                }
+            })
+            .await?;
+        if let Some(id) = existing {
+            let job = self.job(&id).await?;
+            if job.deleted {
+                return Err("该次重播已删除".into());
+            }
+            if let Some(operation) = crate::app::context::operation_id() {
+                self.link_operation(&operation, "job", &id, "result")
+                    .await?;
+                if !job.playback_run_id.is_empty() {
+                    self.link_operation(&operation, "playback_run", &job.playback_run_id, "result")
+                        .await?;
+                }
+            }
+            return Ok(id);
+        }
+        let (origin, scope) = self
+            .call({
+                let id = run_id.clone();
+                move |c| {
+                    let run: ReviewRun = decode(
+                        c.query_row("SELECT data FROM mail_reviews WHERE id=?1", [&id], |r| {
+                            r.get(0)
+                        })
+                        .map_err(error)?,
+                    )?;
+                    let scope = review_reuse::scope_key(&run, &review_reuse::members(c, &id)?);
+                    let original: String = c
+                        .query_row(
+                            "SELECT job_id FROM mail_review_scope_delivery WHERE scope_key=?1",
+                            [&scope],
+                            |r| r.get(0),
+                        )
+                        .map_err(|_| "汇总尚未就绪")?;
+                    Ok((original, scope))
+                }
+            })
+            .await?;
+        let job = self.enqueue_replay(&origin).await?;
+        let result = job.id.clone();
+        self.call(move |c| {
+            c.execute(
+                "INSERT OR IGNORE INTO mail_review_replays VALUES(?1,?2,?3)",
+                params![run_id, request, job.id],
+            )
+            .map_err(error)?;
+            c.execute(
+                "UPDATE mail_review_scope_delivery SET last_replay_job=?2 WHERE scope_key=?1",
+                params![scope, job.id],
+            )
+            .map_err(error)?;
+            Ok(())
+        })
+        .await?;
+        Ok(result)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -602,129 +726,5 @@ mod tests {
             };
             assert_eq!(spoken.matches(tail).count(), 1);
         }
-    }
-}
-
-impl Database {
-    pub async fn request_review_delivery(&self, id: &str) -> Result<(), String> {
-        let id = id.to_owned();
-        self.call(move |c| {
-            c.execute(
-                "INSERT OR IGNORE INTO mail_review_result_pending(run_id) VALUES(?1)",
-                [id],
-            )
-            .map(|_| ())
-            .map_err(error)
-        })
-        .await
-    }
-    pub async fn recover_review_deliveries(&self) -> Result<(), String> {
-        let ids: Vec<String> = self
-            .call(|c| {
-                let mut q = c
-                    .prepare("SELECT run_id FROM mail_review_result_pending")
-                    .map_err(error)?;
-                let rows = q.query_map([], |r| r.get(0)).map_err(error)?;
-                rows.collect::<Result<_, _>>().map_err(error)
-            })
-            .await?;
-        for id in ids {
-            if self.review_can_summarize(&id).await? {
-                let run = self.review(&id).await?;
-                if let Ok(source) = self.source(&run.source_id).await {
-                    self.finalize_review(run, source.sensitivity).await?;
-                }
-            }
-        }
-        Ok(())
-    }
-    pub async fn review_delivery_view(&self, id: &str) -> Result<Option<(String, String)>, String> {
-        let id = id.to_owned();
-        self.call(move|c|{
-        let raw:String=c.query_row("SELECT data FROM mail_reviews WHERE id=?1",[&id],|r|r.get(0)).map_err(error)?;let run:ReviewRun=decode(raw)?;let scope=review_reuse::scope_key(&run,&review_reuse::members(c,&id)?);
-        let original:Option<String>=c.query_row("SELECT job_id FROM mail_review_scope_delivery WHERE scope_key=?1",[&scope],|r|r.get(0)).optional().map_err(error)?;
-        let latest:Option<String>=c.query_row("SELECT COALESCE(last_replay_job,job_id) FROM mail_review_scope_delivery WHERE scope_key=?1",[scope],|r|r.get(0)).optional().map_err(error)?;
-        let job=latest.or(review_reuse::delivery(c,&id)?);
-        if let Some(id)=job {let status=match job_from(c,&id){Ok(job)=>match mail_visibility::project(c,job)?{Some(job)=>job.status,None=>"filtered".into()},Err(_)=>"cleared".into()};Ok(Some((original.unwrap_or(id),status)))}else{Ok(None)}
-    }).await
-    }
-    // Review replay uses the same canonical history and hidden executor as other replays.
-    pub async fn replay_review_summary(
-        &self,
-        id: &str,
-        request_id: &str,
-    ) -> Result<String, String> {
-        uuid::Uuid::parse_str(request_id).map_err(|_| "重播请求标识无效")?;
-        let run_id = id.to_owned();
-        let request = request_id.to_owned();
-        let existing = self
-            .call({
-                let id = run_id.clone();
-                let request = request.clone();
-                move |c| {
-                    c.query_row(
-                        "SELECT job_id FROM mail_review_replays WHERE run_id=?1 AND request_id=?2",
-                        params![id, request],
-                        |r| r.get::<_, String>(0),
-                    )
-                    .optional()
-                    .map_err(error)
-                }
-            })
-            .await?;
-        if let Some(id) = existing {
-            let job = self.job(&id).await?;
-            if job.deleted {
-                return Err("该次重播已删除".into());
-            }
-            if let Some(operation) = crate::app::context::operation_id() {
-                self.link_operation(&operation, "job", &id, "result")
-                    .await?;
-                if !job.playback_run_id.is_empty() {
-                    self.link_operation(&operation, "playback_run", &job.playback_run_id, "result")
-                        .await?;
-                }
-            }
-            return Ok(id);
-        }
-        let (origin, scope) = self
-            .call({
-                let id = run_id.clone();
-                move |c| {
-                    let run: ReviewRun = decode(
-                        c.query_row("SELECT data FROM mail_reviews WHERE id=?1", [&id], |r| {
-                            r.get(0)
-                        })
-                        .map_err(error)?,
-                    )?;
-                    let scope = review_reuse::scope_key(&run, &review_reuse::members(c, &id)?);
-                    let original: String = c
-                        .query_row(
-                            "SELECT job_id FROM mail_review_scope_delivery WHERE scope_key=?1",
-                            [&scope],
-                            |r| r.get(0),
-                        )
-                        .map_err(|_| "汇总尚未就绪")?;
-                    Ok((original, scope))
-                }
-            })
-            .await?;
-        let job = self.enqueue_replay(&origin).await?;
-        let result = job.id.clone();
-        self.call(move |c| {
-            c.execute(
-                "INSERT OR IGNORE INTO mail_review_replays VALUES(?1,?2,?3)",
-                params![run_id, request, job.id],
-            )
-            .map_err(error)?;
-            c.execute(
-                "UPDATE mail_review_scope_delivery SET last_replay_job=?2 WHERE scope_key=?1",
-                params![scope, job.id],
-            )
-            .map_err(error)?;
-            Ok(())
-        })
-        .await?;
-        Ok(result)
     }
 }

@@ -21,7 +21,8 @@
     "format:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml",
     "format:rust:check": "cargo fmt --manifest-path src-tauri/Cargo.toml -- --check",
     "format:python": "uv tool run --from ruff==0.17.2 ruff format scripts",
-    "format:python:check": "uv tool run --from ruff==0.17.2 ruff format --check scripts"
+    "format:python:check": "uv tool run --from ruff==0.17.2 ruff format --check scripts",
+    "lint:rust": "python3 scripts/cargo-low-disk.py clippy --all-targets --features isolated-release -- -D warnings"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",

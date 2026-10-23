@@ -467,7 +467,7 @@ fn find_text(value: &Plist, keys: &[&str], depth: usize) -> Option<String> {
     match value {
         Plist::Dictionary(dict) => {
             for key in keys {
-                if let Some(text) = dict.get(*key).and_then(Plist::as_string) {
+                if let Some(text) = dict.get(key).and_then(Plist::as_string) {
                     return Some(text.to_owned());
                 }
             }
@@ -642,12 +642,12 @@ mod access_tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("db");
         assert_eq!(
-            inspect_paths(&[path.clone()], false)["database_status"],
+            inspect_paths(std::slice::from_ref(&path), false)["database_status"],
             "not_found"
         );
         std::fs::write(&path, b"not sqlite").unwrap();
         assert_eq!(
-            inspect_paths(&[path.clone()], false)["database_status"],
+            inspect_paths(std::slice::from_ref(&path), false)["database_status"],
             "read_error"
         );
         std::fs::remove_file(&path).unwrap();
@@ -655,7 +655,7 @@ mod access_tests {
         db.execute_batch("CREATE TABLE other (value TEXT);")
             .unwrap();
         assert_eq!(
-            inspect_paths(&[path.clone()], false)["database_status"],
+            inspect_paths(std::slice::from_ref(&path), false)["database_status"],
             "unsupported_schema"
         );
         db.execute_batch("CREATE TABLE record (data BLOB, delivered_date REAL);")

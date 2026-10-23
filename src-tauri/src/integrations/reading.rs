@@ -231,7 +231,7 @@ fn validate(
     } else {
         None
     };
-    let list = array.or_else(|| singleton.as_ref()).ok_or("要点格式无效")?;
+    let list = array.or(singleton.as_ref()).ok_or("要点格式无效")?;
     if list.len() > 24 {
         return Err("要点超过展示预算，原文证据保留".into());
     }
@@ -314,6 +314,10 @@ fn validate(
     }
     Ok(points)
 }
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep request identity, language and provider callbacks explicit at the pipeline boundary."
+)]
 async fn request<F, Fut>(
     db: &Database,
     job: &Job,

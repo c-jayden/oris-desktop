@@ -339,8 +339,7 @@ fn semantic_code_at(text: &str, at: usize, length: usize) -> bool {
     if let Some((_, end)) = cue {
         let previous = ascii_tokens(&before[end..])
             .into_iter()
-            .filter(|(_, token)| code_shaped(token))
-            .last();
+            .rfind(|(_, token)| code_shaped(token));
         if let Some((position, token)) = previous {
             let tail = before[end + position + token.len()..]
                 .trim()

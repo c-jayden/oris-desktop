@@ -131,6 +131,7 @@ pub fn sms_notice(body: &str, sender: &str, summary: &str) -> String {
     ))
 }
 
+#[cfg(test)]
 pub fn mail_notice(sender: &str, subject: &str, content: &str) -> String {
     let sender = sender_name(sender);
     let origin = if sender.is_empty() {
@@ -149,6 +150,7 @@ pub fn mail_notice(sender: &str, subject: &str, content: &str) -> String {
     ))
 }
 
+#[cfg(test)]
 pub fn original_event(event: &super::model::EventRecord) -> String {
     match event.source_kind.as_str() {
         "mail" => {
@@ -195,6 +197,7 @@ pub fn original_event(event: &super::model::EventRecord) -> String {
     }
 }
 
+#[cfg(test)]
 pub fn original_events(events: &[super::model::EventRecord]) -> String {
     bounded(
         events
@@ -205,6 +208,7 @@ pub fn original_events(events: &[super::model::EventRecord]) -> String {
     )
 }
 
+#[cfg(test)]
 pub fn historical_review_line(
     sender: &str,
     subject: &str,
@@ -226,6 +230,7 @@ pub fn historical_review_line(
     )
 }
 
+#[cfg(test)]
 pub fn review_line(
     sender: &str,
     subject: &str,

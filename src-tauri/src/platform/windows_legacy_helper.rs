@@ -1,5 +1,6 @@
 //! Narrow handoff of the pinned old GUI identity helper. Never execute it or
 //! replace an unknown user script; retain raw bytes for forward recovery.
+#[cfg(windows)]
 use super::windows_binding::Binding;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -41,6 +42,7 @@ pub struct Plan {
     pub uninstaller_sha256: Option<String>,
 }
 impl Plan {
+    #[cfg(windows)]
     pub fn matches(&self, owner: &Binding) -> Result<(), String> {
         if owner.development
             || self.user_sid != owner.user_sid
@@ -68,6 +70,7 @@ impl Plan {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg(windows)]
 struct Approved {
     schema: u32,
     user_sid: String,

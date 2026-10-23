@@ -50,6 +50,7 @@ pub fn install_service_data(path: PathBuf) -> Result<(), String> {
         .map_err(|_| "Service paths already initialized".into())
 }
 
+#[cfg(windows)]
 pub fn service_data_dir() -> Result<PathBuf, String> {
     SERVICE_DATA
         .get()

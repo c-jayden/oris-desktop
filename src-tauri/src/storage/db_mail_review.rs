@@ -115,6 +115,7 @@ fn decoded(row: ItemRow) -> Result<ReviewItem, String> {
 }
 const COLUMNS:&str="l.key,l.uid,l.analysis_state,l.message_json,l.analysis_json,l.error,l.summary_owner,l.notification_job,l.reminded_at,l.header_json,l.body_state,l.body_error";
 impl Database {
+    #[cfg(test)]
     pub async fn create_review(&self, run: ReviewRun, uids: Vec<u32>) -> Result<(), String> {
         self.call(move|c|{
         let tx=c.transaction().map_err(error)?;
@@ -135,6 +136,7 @@ impl Database {
         })
         .await
     }
+    #[cfg(test)]
     pub async fn reviews(&self) -> Result<Vec<ReviewRun>, String> {
         self.call(|c| {
             list_json(

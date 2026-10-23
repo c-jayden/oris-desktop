@@ -227,7 +227,8 @@ pub fn read_batch(path: &Path, prior: Option<Watermark>, now: i64) -> Result<Bat
             batch.unsupported += 1;
             continue;
         };
-        let content: Option<(Option<String>, Option<String>, Option<Vec<u8>>)> = c
+        type StoredMessage = (Option<String>, Option<String>, Option<Vec<u8>>);
+        let content: Option<StoredMessage> = c
             .query_row(&content_query, [row], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })

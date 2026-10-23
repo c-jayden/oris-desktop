@@ -6,6 +6,7 @@ mod snapshot;
 mod sources;
 
 pub use playback::{automatic_block_reason, gate};
+#[cfg(test)]
 pub(crate) use presence::input_clock_advanced;
 pub use runtime::{invalidate, Runtime};
 use sources::{mail_test_signature, voice_test_signature};
@@ -165,9 +166,11 @@ impl Core {
         ))]
         db.provider_status().await?;
         native::set_ui_language(&settings.output_language);
-        let mut runtime = Runtime::default();
-        runtime.muted = settings.muted;
-        runtime.history = super::history::HistoryLock::new(db.meta("history_password_hash").await?);
+        let runtime = Runtime {
+            muted: settings.muted,
+            history: super::history::HistoryLock::new(db.meta("history_password_hash").await?),
+            ..Runtime::default()
+        };
         let player = speech::AudioPlayer::new()?;
         player.set_muted(settings.muted);
         let muted = settings.muted;

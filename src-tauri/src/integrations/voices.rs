@@ -55,8 +55,8 @@ where
     F: FnOnce(Url, String) -> Fut,
     Fut: std::future::Future<Output = Result<Vec<Voice>, String>>,
 {
-    static CACHE: std::sync::OnceLock<tokio::sync::Mutex<Option<(String, Vec<Voice>)>>> =
-        std::sync::OnceLock::new();
+    type VoiceCache = tokio::sync::Mutex<Option<(String, Vec<Voice>)>>;
+    static CACHE: std::sync::OnceLock<VoiceCache> = std::sync::OnceLock::new();
     let key = crate::storage::db::token_hash(&format!("{}\n{}", url, secret));
     let mut cache = CACHE.get_or_init(Default::default).lock().await;
     if !refresh {

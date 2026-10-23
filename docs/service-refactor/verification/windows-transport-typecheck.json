@@ -21,5 +21,5 @@
     "Actual Rust DPAPI/ACL adapters typecheck; Windows execution, legacy blob interoperability and file/credential runtime behavior remain unverified.",
     "Full Service host/lifecycle/CLI integration and Windows packaging remain unfinished; installation capability stays disabled."
   ],
-  "rust_sources_sha256": "42ad7c11c6df0758975d7f12b10a6028d15731e51dc0d368714ba59c3be35663"
+  "rust_sources_sha256": "642ad3a704528b98b1eafea13ca0c2775262dc34fad259efa864d3fd7d85cedc"
 }

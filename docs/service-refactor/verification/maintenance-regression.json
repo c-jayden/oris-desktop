@@ -1,0 +1,134 @@
+{
+  "date": "2026-10-23",
+  "source_commit": "733e6b199d8e61f0932b37d88268d7e226d6e3d6",
+  "scope": "Local maintenance regression; real installation unchanged",
+  "tests": {
+    "frontend": {
+      "passed": 259
+    },
+    "backend_headless": {
+      "passed": 381,
+      "ignored_remote_ai": 2
+    },
+    "backend_desktop": {
+      "passed": 383,
+      "ignored_remote_ai": 2
+    },
+    "python_hooks": {
+      "passed": 8
+    },
+    "node_tooling": {
+      "passed": 9
+    }
+  },
+  "ui_extraction": {
+    "unchanged_function_bodies": 14
+  },
+  "lint": {
+    "frontend": "passed",
+    "rust_desktop": "passed with -D warnings",
+    "rust_headless": "passed with -D warnings",
+    "documented_clippy_expectations": 7,
+    "i18n_failures": 0
+  },
+  "runtime": {
+    "windows-core": {
+      "exit": 0,
+      "evidence": "windows-core.json"
+    },
+    "windows-transport": {
+      "exit": 0,
+      "seconds": 16.06
+    },
+    "gui-package-build": {
+      "exit": 0,
+      "seconds": 196.33
+    },
+    "headless-build": {
+      "exit": 0,
+      "seconds": 179.08
+    },
+    "warm-oris": {
+      "exit": 0,
+      "seconds": 43.74
+    },
+    "warm-oris-service": {
+      "exit": 0,
+      "seconds": 1.26
+    },
+    "test-service-control": {
+      "exit": 0,
+      "seconds": 6.63
+    },
+    "test-preview-cli": {
+      "exit": 0,
+      "seconds": 0.37
+    },
+    "test-config-migration": {
+      "exit": 0,
+      "seconds": 3.2
+    },
+    "test-mail-draft-lifecycle": {
+      "exit": 0,
+      "seconds": 1.67
+    },
+    "test-paged-service": {
+      "exit": 0,
+      "seconds": 5.35
+    },
+    "test-recovery-service": {
+      "exit": 0,
+      "seconds": 3.48
+    },
+    "test-service-package": {
+      "exit": 0,
+      "seconds": 17.35
+    },
+    "desktop-tests": {
+      "exit": 0,
+      "seconds": 267.47
+    },
+    "assemble-private-package": {
+      "exit": 0,
+      "seconds": 80.44
+    },
+    "native-service": {
+      "exit": 0,
+      "seconds": 13.99
+    },
+    "installed-service": {
+      "exit": 0,
+      "seconds": 75.89
+    }
+  },
+  "fixture_cleanup": {
+    "removed": [
+      {
+        "path": "/private/tmp/oris-native-fixture-94jq__85",
+        "bytes": 409122
+      },
+      {
+        "path": "/private/tmp/oris-installed-fixture-7g1ycdqb",
+        "bytes": 2014379331
+      },
+      {
+        "path": "/private/tmp/oris-installed-fixture-wp4lcso0",
+        "bytes": 2661541
+      },
+      {
+        "path": "/private/tmp/oris-debt-20261023/runtime-package",
+        "bytes": 401849276
+      }
+    ],
+    "unregistered_fixture_paths": [],
+    "all_fixture_registrations_removed": true,
+    "bytes": 2419299270
+  },
+  "limits": [
+    "Windows Rust cross-typechecks only; no native Windows linking or runtime acceptance.",
+    "Two opt-in remote AI tests remain ignored.",
+    "Physical shortcut delivery was not exercised.",
+    "Existing Apple Development identity used for private Mac fixtures; no public notarization or real installation replacement.",
+    "imap-proto 0.10.2 still emits Cargo future-compatibility guidance."
+  ]
+}

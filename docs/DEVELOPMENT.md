@@ -70,7 +70,7 @@ The superseded running STATE log and old RESUME/IMPLEMENTATION_STATUS/static-rev
 snapshots were removed during maintenance. Their relevant current outcomes remain
 in HANDOFF and TODO; raw pre-cleanup content is in the external review backup.
 
-## Maintenance verification on 2026-10-23
+## Earlier cleanup verification on 2026-10-23
 
 After cleanup, the headless library passed 381 tests with 2 remote-provider tests
 ignored; the frontend passed 259 tests. Six tests were removed together with the
@@ -97,3 +97,24 @@ allocations solely to satisfy those size/count heuristics.
 Core feature modules share the same owner and runtime mutex. Camera and refresh
 fields are grouped without introducing new locks. Page extraction preserves the
 original component props, state, effects and JSX; no routing or API changed.
+
+## Final structural maintenance regression
+
+The complete local maintenance regression passed: 259 frontend tests, 381
+headless Rust tests, 383 desktop-enabled Rust tests, 8 Python hook tests and
+9 Node tooling tests. Both Rust feature configurations pass Clippy with warnings
+as errors, with the seven documented local expectations above. The language
+catalog audit and formatting checks pass. Two remote AI tests remain opt-in.
+
+Current-source Windows core and transport checks pass without claiming native
+Windows execution. Isolated control, preview, configuration migration, mail draft
+lifecycle, pagination/large content, recovery, app packaging, native workers and
+private installed upgrade/rollback checks passed. The last two use the existing
+Apple Development identity, private synthetic data and temporary application
+paths. No real installation, credential, source or reminder was changed.
+
+Test fixture trees were removed after confirming shutdown and absence of fixture
+application registrations. Historical fixture paths in individual reports no
+longer identify retained data. See `service-refactor/verification/maintenance-regression.json`
+for the source checkpoint and exact scope. The Cargo future-compatibility warning
+for `imap-proto 0.10.2` remains an upstream dependency follow-up.

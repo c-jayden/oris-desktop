@@ -1,11 +1,10 @@
 import { Detail } from "@/components/oris/inbox-detail"
+import { MessageRow } from "@/components/oris/message-row"
 import { systemText, t } from "@/lib/i18n"
-import { summaryFeedback } from "@/lib/summary-state"
 import { useLanguage } from "@/lib/use-language"
 // Show queued messages, their original text, and actions for one selected job.
 import { BusyButton } from "@/components/oris/form-controls"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -40,51 +39,19 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { api, type Job } from "@/lib/api"
+import { api } from "@/lib/api"
 import { canBatch, executeBatch, type BatchAction } from "@/lib/batch-jobs"
 import { useMessagePages } from "@/lib/message-pages"
-import {
-  isUnspoken,
-  jobTitle,
-  reasonLabel,
-  relativeTime,
-  statusLabel,
-} from "@/lib/presentation"
+import { isUnspoken } from "@/lib/presentation"
 import { cn } from "@/lib/utils"
 import { useWorkspace } from "@/lib/workspace"
-import {
-  Archive,
-  ArrowRight,
-  CheckCheck,
-  Clock3,
-  Inbox,
-  Search,
-} from "lucide-react"
+import { Archive, ArrowRight, Inbox, Search } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import { historyStates } from "@/lib/presentation"
 
 import { RemoteDetail } from "@/components/oris/inbox-remote-detail"
 import { Welcome } from "@/components/oris/inbox-welcome"
-import { SourceIcon } from "@/components/oris/source-icon"
-
-function searchSnippet(
-  job: Job,
-  events: { id: string; title: string; body: string }[],
-  query: string
-) {
-  const term = query.trim().toLowerCase()
-  const member = events.find(
-    (event) =>
-      job.event_ids.includes(event.id) &&
-      `${event.title} ${event.body}`.toLowerCase().includes(term)
-  )
-  const text = member
-    ? `${member.title} ${member.body}`
-    : `${job.title} ${job.text} ${job.original_text} ${job.source_name}`
-  const index = text.toLowerCase().indexOf(term)
-  return `${member ? t("原始消息命中") : t("记录命中")}：${index > 30 ? "…" : ""}${text.slice(Math.max(0, index - 30), Math.max(0, index) + term.length + 60)}`
-}
 
 // Reuse the message view for the inbox and playback history with different filters.
 export function InboxPage({
@@ -535,132 +502,22 @@ export function InboxPage({
               <span>{t("{0} 条", [jobs.length])}</span>
             </div>
             {jobs.map((job) => (
-              <div
+              <MessageRow
                 key={job.id}
-                className="message-row-wrapper"
-                data-current={detailId === job.id}
-                data-selected={
-                  selecting && chosen.some((item) => item.id === job.id)
-                }
-              >
-                <button
-                  className={cn(
-                    "message-row",
-                    history && "message-row-history"
-                  )}
-                  aria-current={detailId === job.id ? "true" : undefined}
-                  onClick={(event) => {
-                    detailOrigin.current = event.currentTarget
-                    setSelectedId(job.id)
-                    setDetailOpen(true)
-                  }}
-                >
-                  <span className="message-row-meta">
-                    <SourceIcon sourceId={job.source_id} />
-                    <span>{job.source_name}</span>
-                    {history && (
-                      <Badge
-                        variant={
-                          job.status === "failed" ? "destructive" : "outline"
-                        }
-                      >
-                        {summaryFeedback(job)?.label || statusLabel(job.status)}
-                      </Badge>
-                    )}
-                    <time dateTime={new Date(job.created_at).toISOString()}>
-                      {relativeTime(job.created_at)}
-                    </time>
-                  </span>
-                  <span className="message-row-title">
-                    {jobTitle(
-                      (job.presentation_count ??
-                        job.mail_presentations?.length) === 1 &&
-                        job.output_language ===
-                          snapshot.settings.output_language
-                        ? job.mail_presentations?.[0]?.title || job.title
-                        : job.title,
-                      job.kind
-                    )}
-                  </span>
-                  {(job.member_count ?? job.event_ids.length) > 1 && (
-                    <span className="text-xs text-muted-foreground">
-                      {t("已合并 · {0} 条原始消息", [
-                        job.member_count ?? job.event_ids.length,
-                      ])}
-                    </span>
-                  )}
-                  {query.trim() && (
-                    <span className="message-row-preview">
-                      {job.search_excerpt
-                        ? `${t("记录命中")}：${job.search_excerpt}`
-                        : searchSnippet(job, snapshot.events, query)}
-                    </span>
-                  )}
-                  {history && job.handled && (
-                    <span className="connection-state">
-                      <CheckCheck />
-                      {t("已处理")}
-                    </span>
-                  )}
-                  {!history && (
-                    <>
-                      <span className="message-row-preview">
-                        {job.text || job.original_text}
-                      </span>
-                      <span className="flex items-center gap-2">
-                        <Badge
-                          variant={
-                            job.status === "failed" ? "destructive" : "outline"
-                          }
-                        >
-                          {summaryFeedback(job)?.label ||
-                            statusLabel(job.status)}
-                        </Badge>
-                        {job.handled ? (
-                          <span className="connection-state">
-                            <CheckCheck />
-                            {t("已处理")}
-                          </span>
-                        ) : (
-                          job.wait_reason && (
-                            <span className="connection-state">
-                              <Clock3 />
-                              {summaryFeedback(job)?.waitingLabel ||
-                                reasonLabel(job.wait_reason)}
-                            </span>
-                          )
-                        )}
-                      </span>
-                    </>
-                  )}
-                </button>
-                {selecting && (
-                  <label
-                    className="message-row-select"
-                    htmlFor={`select-${job.id}`}
-                  >
-                    <Checkbox
-                      id={`select-${job.id}`}
-                      aria-label={t("选择记录：{0}", [
-                        jobTitle(
-                          (job.presentation_count ??
-                            job.mail_presentations?.length) === 1 &&
-                            job.output_language ===
-                              snapshot.settings.output_language
-                            ? job.mail_presentations?.[0]?.title || job.title
-                            : job.title,
-                          job.kind
-                        ),
-                      ])}
-                      checked={chosen.some((item) => item.id === job.id)}
-                      disabled={batchBusy}
-                      onCheckedChange={(value) =>
-                        choose(job.id, value === true)
-                      }
-                    />
-                  </label>
-                )}
-              </div>
+                job={job}
+                history={history}
+                query={query}
+                current={detailId === job.id}
+                selecting={selecting}
+                selected={chosen.some((item) => item.id === job.id)}
+                busy={batchBusy}
+                onInspect={(origin) => {
+                  detailOrigin.current = origin
+                  setSelectedId(job.id)
+                  setDetailOpen(true)
+                }}
+                onSelect={(selected) => choose(job.id, selected)}
+              />
             ))}
             {remote && page.next && (
               <BusyButton

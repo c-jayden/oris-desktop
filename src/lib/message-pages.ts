@@ -21,7 +21,8 @@ export function useMessagePages(
     pages: 0,
   })
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState("")
+  const [failure, setFailure] = useState({ scope, message: "" })
+  const error = enabled && failure.scope === scope ? failure.message : ""
   const epoch = useRef({ value: 0 })
   const current = useRef(page)
   useEffect(() => {
@@ -32,7 +33,6 @@ export function useMessagePages(
       if (!enabled) return
       const token = ++epoch.current.value
       setBusy(true)
-      setError("")
       const previous =
         current.current.scope === scope ? current.current : undefined
       try {
@@ -60,11 +60,13 @@ export function useMessagePages(
           // A bounded server scan may return an empty page with a continuation.
           if (!result.items.length) break
         } while (cursor && requests < desired)
-        if (token === epoch.current.value)
+        if (token === epoch.current.value) {
           setPage({ scope, items, next: cursor ?? null, pages })
+          setFailure({ scope, message: "" })
+        }
       } catch (failure) {
         if (token === epoch.current.value) {
-          setError(errorText(failure))
+          setFailure({ scope, message: errorText(failure) })
           if (!append) setPage({ scope, items: [], next: null, pages: 0 })
         }
       } finally {
@@ -77,17 +79,25 @@ export function useMessagePages(
     let active = true
     const tracker = epoch.current
     queueMicrotask(() => {
-      if (active) void load(false)
+      if (!active) return
+      if (enabled) void load(false)
+      else {
+        setPage({ scope, items: [], next: null, pages: 0 })
+        setBusy(false)
+        setFailure({ scope, message: "" })
+      }
     })
     return () => {
       active = false
       tracker.value++
     }
-  }, [load, version])
+  }, [load, version, enabled, scope])
   return {
     items: enabled && page.scope === scope ? page.items : [],
     next: enabled && page.scope === scope ? page.next : null,
     busy,
+    // An empty result is loaded data too; background refreshes must not replace it.
+    loading: enabled && (page.scope !== scope || page.pages === 0) && !error,
     error,
     loadMore: () => load(true),
     reload: () => load(false),

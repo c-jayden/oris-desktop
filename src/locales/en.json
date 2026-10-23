@@ -511,6 +511,7 @@
   "可用密钥": "Usable API key",
   "摘要配置": "Summary configuration",
   "无法读取本机状态：{0}": "Could not load local state: {0}",
+  "无法退出 ORIS，请重试：{0}": "Could not quit ORIS. Please retry: {0}",
   "状态监听未连接：{0}": "State updates are not connected: {0}",
   "偏好未保存，已恢复原值：{0}": "Preferences were not saved; previous values restored: {0}",
   "收到新消息": "Message received",

@@ -1105,3 +1105,113 @@ it("keeps an explicitly selected detail when new records displace its list page"
     document.querySelector(".message-detail .detail-heading")
   ).toHaveTextContent("Pinned reading context")
 })
+
+it("keeps a loaded empty inbox visible during background refreshes", async () => {
+  pagedSnapshot()
+  let changed!: (change?: { resource?: string }) => void
+  vi.mocked(api.onChanged).mockImplementationOnce((callback) => {
+    changed = callback
+    return Promise.resolve(() => {})
+  })
+  vi.mocked(api.messages).mockResolvedValue({ items: [], next: null })
+  render(
+    <WorkspaceProvider>
+      <InboxPage navigate={() => {}} />
+    </WorkspaceProvider>
+  )
+  await screen.findByText("现在没有待播消息")
+  await waitFor(() => expect(api.messages).toHaveBeenCalledTimes(1))
+  let finish!: (value: { items: Job[]; next: null }) => void
+  vi.mocked(api.messages).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      })
+  )
+  act(() => changed({ resource: "workspace" }))
+  await waitFor(() => expect(api.messages).toHaveBeenCalledTimes(2))
+  expect(screen.getByText("现在没有待播消息")).toBeVisible()
+  expect(screen.queryByText("正在读取消息…")).toBeNull()
+  await act(async () => finish({ items: [], next: null }))
+})
+
+it("does not reload message content for runtime-only updates", async () => {
+  pagedSnapshot()
+  let changed!: (change?: { resource?: string }) => void
+  vi.mocked(api.onChanged).mockImplementationOnce((callback) => {
+    changed = callback
+    return Promise.resolve(() => {})
+  })
+  vi.mocked(api.messages).mockResolvedValue({ items: [], next: null })
+  render(
+    <WorkspaceProvider>
+      <InboxPage navigate={() => {}} />
+    </WorkspaceProvider>
+  )
+  await waitFor(() => expect(api.messages).toHaveBeenCalledTimes(1))
+  const calls = vi.mocked(api.snapshot).mock.calls.length
+  act(() => changed({ resource: "runtime" }))
+  await waitFor(() => expect(api.snapshot).toHaveBeenCalledTimes(calls + 1))
+  expect(api.messages).toHaveBeenCalledTimes(1)
+  expect(screen.getByText("现在没有待播消息")).toBeVisible()
+})
+
+it("keeps expanded original members when an unchanged detail refreshes", async () => {
+  pagedSnapshot()
+  const job = row("expanded", "Expanded record")
+  let changed!: (change?: { resource?: string }) => void
+  vi.mocked(api.onChanged).mockImplementationOnce((callback) => {
+    changed = callback
+    return Promise.resolve(() => {})
+  })
+  vi.mocked(api.messages).mockResolvedValue({ items: [job], next: null })
+  vi.mocked(api.messageDetail).mockResolvedValue({
+    ...detail(job),
+    events: [
+      {
+        id: "first-original",
+        source_id: "mail-1",
+        source: "Fixture",
+        title: "First original",
+        body: "First body",
+        conversation_id: "",
+        priority: "normal",
+        sensitivity: "normal",
+        created_at: job.created_at,
+        handled: false,
+      },
+    ],
+    events_next: 1,
+  })
+  vi.mocked(api.messageEvents).mockResolvedValue({
+    events: [
+      {
+        id: "extra",
+        source_id: "mail-1",
+        source: "Fixture",
+        title: "Expanded original",
+        body: "Expanded body",
+        conversation_id: "",
+        priority: "normal",
+        sensitivity: "normal",
+        created_at: job.created_at,
+        handled: false,
+      },
+    ],
+    presentations: [],
+    next: null,
+  })
+  render(
+    <WorkspaceProvider>
+      <InboxPage navigate={() => {}} />
+    </WorkspaceProvider>
+  )
+  fireEvent.click(
+    await screen.findByRole("button", { name: "加载更多原始消息" })
+  )
+  await screen.findByText("Expanded original")
+  act(() => changed({ resource: "workspace" }))
+  await waitFor(() => expect(api.messageDetail).toHaveBeenCalledTimes(2))
+  expect(screen.getByText("Expanded original")).toBeVisible()
+  expect(screen.queryByRole("button", { name: "加载更多原始消息" })).toBeNull()
+})

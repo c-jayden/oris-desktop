@@ -60,6 +60,10 @@ function messageRow(row: Job): Job {
 }
 
 export const api = {
+  onQuitFailed: (callback: (error: string) => void) =>
+    desktopAvailable()
+      ? listen<string>("oris:quit-failed", (event) => callback(event.payload))
+      : Promise.resolve(() => {}),
   messages: async (query: MessageQuery): Promise<MessagePage> => {
     const page = await command<MessagePage>("get_messages", { query })
     return { ...page, items: page.items.map(messageRow) }

@@ -441,9 +441,9 @@ export function InboxPage({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {remote && !jobs.length && (page.busy || page.error || page.next) ? (
+      {remote && !jobs.length && (page.loading || page.error || page.next) ? (
         <div className="p-5">
-          {page.busy ? (
+          {page.loading ? (
             <p role="status">{t("正在读取消息…")}</p>
           ) : page.error ? (
             <Alert variant="destructive">
@@ -455,7 +455,11 @@ export function InboxPage({
               </AlertDescription>
             </Alert>
           ) : (
-            <BusyButton variant="outline" onClick={() => void page.loadMore()}>
+            <BusyButton
+              variant="outline"
+              busy={page.busy}
+              onClick={() => void page.loadMore()}
+            >
               {t("继续查找消息")}
             </BusyButton>
           )}

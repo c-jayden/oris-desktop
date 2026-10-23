@@ -40,7 +40,24 @@ export function RemoteDetail({
         .messageDetail(id)
         .then((value) => {
           if (active && token === epoch.current.value) {
-            setState({ id, value })
+            setState((current) => ({
+              id,
+              value:
+                current?.id === id && current.value.revision === value.revision
+                  ? {
+                      ...value,
+                      events: current.value.events,
+                      events_next: current.value.events_next,
+                      original_next: current.value.original_next,
+                      job: {
+                        ...value.job,
+                        original_text: current.value.job.original_text,
+                        mail_presentations:
+                          current.value.job.mail_presentations,
+                      },
+                    }
+                  : value,
+            }))
             setError("")
             setMoreError("")
             setBusy(false)
@@ -50,6 +67,7 @@ export function RemoteDetail({
           if (active && token === epoch.current.value) {
             setState(null)
             setError(errorText(failure))
+            setBusy(false)
           }
         })
     return () => {

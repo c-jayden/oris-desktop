@@ -76,6 +76,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   useLanguage()
 
   const [contentVersion, setContentVersion] = useState(0)
+  const contentRefreshPending = useRef(false)
   const [snapshot, setSnapshot] = useState<Snapshot>(previewSnapshot)
   const [loading, setLoading] = useState(true)
   const [ready, setReady] = useState(false)
@@ -127,6 +128,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(
     async (scope = feedbackEpoch.current, contentChanged = true) => {
       const request = ++lastSnapshotRequest.current
+      contentRefreshPending.current ||= contentChanged
       try {
         const next = await api.snapshot()
         if (mounted.current && request === lastSnapshotRequest.current) {
@@ -136,7 +138,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           }
           setLanguage(next.settings.output_language ?? "zh")
           setSnapshot(projectPreferences(next))
-          if (contentChanged) setContentVersion((version) => version + 1)
+          if (contentRefreshPending.current) {
+            setContentVersion((version) => version + 1)
+            contentRefreshPending.current = false
+          }
           setReady(true)
         }
         return true
@@ -215,6 +220,30 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       clearTimeout(invalidateTimer)
     }
   }, [refresh])
+  useEffect(() => {
+    let active = true
+    let removeListener: (() => void) | undefined
+    void api
+      .onQuitFailed((error) => {
+        if (active)
+          setFeedback({
+            id: ++feedbackSequence.current,
+            message: t("无法退出 ORIS，请重试：{0}", [errorText(error)]),
+            error: true,
+          })
+      })
+      .then((unlisten) => {
+        if (active) removeListener = unlisten
+        else unlisten()
+      })
+      .catch(() => {
+        // The normal connection feedback still reports an unavailable native bridge.
+      })
+    return () => {
+      active = false
+      removeListener?.()
+    }
+  }, [])
   // Run one named action at a time, show its result, and then reload backend state.
   const perform = useCallback(
     async (

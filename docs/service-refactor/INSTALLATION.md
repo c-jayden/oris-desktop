@@ -25,8 +25,12 @@ absolute paths and cannot enable production execution without the migration gate
 
 User opening the primary app is an explicit request to start the Service and show
 the GUI. Login/supervisor launch uses `--background` and does not show a window.
-Client Quit exits only the GUI. The Service tray has a separate **Stop background**
-action. CLI `service start/restart` is explicit; status/list/GUI reconnect cannot
+On macOS, closing the window hides the client and keeps background work running.
+Command+Q and the application menu's Quit action stop the bound Service through
+the authenticated lifecycle interface, then exit the client. A failed stop keeps
+the client open with a retryable error. Reopening a hidden window restores it.
+The Service tray also has a **Stop background** action.
+CLI `service start/restart` is explicit; status/list/GUI reconnect cannot
 start an explicitly stopped Service.
 
 ## Supervisor

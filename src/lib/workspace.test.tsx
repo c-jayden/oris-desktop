@@ -22,6 +22,7 @@ vi.mock("@/lib/api", async (original) => {
       snapshot: vi.fn(),
       settings: vi.fn(),
       onChanged: vi.fn().mockResolvedValue(() => {}),
+      onQuitFailed: vi.fn().mockResolvedValue(() => {}),
     },
   }
 })
@@ -289,4 +290,60 @@ it("coalesces a burst of resource invalidations without losing the content chang
     await new Promise((resolve) => setTimeout(resolve, 150))
   })
   expect(api.snapshot).toHaveBeenCalledTimes(2)
+})
+
+it("retains a content invalidation when a newer runtime refresh wins the race", async () => {
+  let changed!: (change?: { resource?: string }) => void
+  vi.mocked(api.onChanged).mockImplementationOnce((callback) => {
+    changed = callback
+    return Promise.resolve(() => {})
+  })
+  function VersionProbe() {
+    const { contentVersion } = useWorkspace()
+    return <output data-testid="version">{contentVersion}</output>
+  }
+  render(
+    <WorkspaceProvider>
+      <VersionProbe />
+    </WorkspaceProvider>
+  )
+  await waitFor(() =>
+    expect(screen.getByTestId("version")).toHaveTextContent("1")
+  )
+  let slow!: (value: typeof previewSnapshot) => void
+  vi.mocked(api.snapshot).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        slow = resolve
+      })
+  )
+  act(() => changed({ resource: "workspace" }))
+  await waitFor(() => expect(slow).toBeDefined())
+  act(() => changed({ resource: "runtime" }))
+  await waitFor(() =>
+    expect(screen.getByTestId("version")).toHaveTextContent("2")
+  )
+  await act(async () => slow(previewSnapshot))
+  expect(screen.getByTestId("version")).toHaveTextContent("2")
+})
+
+it("reports a failed application quit and removes the listener on unmount", async () => {
+  let failed!: (error: string) => void
+  const unlisten = vi.fn()
+  vi.mocked(api.onQuitFailed).mockImplementationOnce((callback) => {
+    failed = callback
+    return Promise.resolve(unlisten)
+  })
+  const view = render(
+    <WorkspaceProvider>
+      <ConnectionProbe />
+    </WorkspaceProvider>
+  )
+  await waitFor(() => expect(failed).toBeDefined())
+  act(() => failed("Executor exists but control is unavailable"))
+  expect(document.querySelector(".feedback-toast")).toHaveTextContent(
+    "无法退出 ORIS，请重试"
+  )
+  view.unmount()
+  expect(unlisten).toHaveBeenCalledTimes(1)
 })

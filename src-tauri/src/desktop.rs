@@ -6,7 +6,11 @@ use crate::{
     },
     storage,
 };
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{path::PathBuf, sync::Arc};
+#[cfg(target_os = "macos")]
+use tauri::Emitter;
 use tauri::Manager;
 
 fn application_context() -> tauri::Context<tauri::Wry> {
@@ -133,6 +137,13 @@ pub fn run() {
             if window.label() != "main" {
                 return;
             }
+            // Closing the window leaves background delivery running. Quit is an
+            // explicit application action handled by the event loop below.
+            #[cfg(target_os = "macos")]
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
             if let Some(client) = window.try_state::<Arc<GuiClient>>() {
                 let client = client.inner().clone();
                 let closing = matches!(
@@ -149,8 +160,49 @@ pub fn run() {
                 });
             }
         })
-        .run(application_context());
-    if result.is_err() {
-        eprintln!("ORIS GUI failed to start; details redacted");
-    }
+        .build(application_context());
+    let app = match result {
+        Ok(app) => app,
+        Err(_) => {
+            eprintln!("ORIS GUI failed to start; details redacted");
+            return;
+        }
+    };
+    #[cfg(target_os = "macos")]
+    let quitting = Arc::new(AtomicBool::new(false));
+    app.run(move |_handle, _event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = _event {
+            if let Some(window) = _handle.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::ExitRequested {
+            code: None, api, ..
+        } = _event
+        {
+            api.prevent_exit();
+            if quitting.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            let handle = _handle.clone();
+            let quitting = quitting.clone();
+            let directory = handle.state::<Arc<GuiClient>>().data_dir.clone();
+            tauri::async_runtime::spawn(async move {
+                match crate::control::lifecycle::stop(&directory).await {
+                    Ok(_) => handle.exit(0),
+                    Err(error) => {
+                        quitting.store(false, Ordering::SeqCst);
+                        if let Some(window) = handle.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                        let _ = handle.emit("oris:quit-failed", error);
+                    }
+                }
+            });
+        }
+    });
 }

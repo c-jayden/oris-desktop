@@ -2,7 +2,9 @@
 
 ORIS is one Rust crate with three executable roles and one React UI. The Service
 solely owns reception, business storage, credentials, scheduling and playback.
-The CLI and GUI use the authenticated local control protocol. Closing the GUI
+The CLI and GUI use the authenticated local control protocol. Closing the macOS
+window keeps the Service running; explicit Quit (Command+Q or the application
+menu) gracefully stops the Service before exiting the client. A client crash
 does not stop the Service. Source integrations retain their separate HTTP API.
 
 ## Frontend

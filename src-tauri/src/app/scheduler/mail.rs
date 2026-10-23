@@ -158,7 +158,7 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
                     .await
                     .mail
                     .insert(id.into(), status.clone());
-                core.changed();
+                core.runtime_changed();
                 backoff = 5;
                 if batch.has_more {
                     continue;
@@ -183,7 +183,7 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
                     .await
                     .mail
                     .insert(id.into(), format!("连接失败：{e}；{backoff} 秒后重试"));
-                core.changed();
+                core.runtime_changed();
                 if core.refresh_epoch.load(Ordering::SeqCst) != observed_epoch {
                     continue;
                 }

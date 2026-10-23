@@ -116,7 +116,7 @@ pub(super) async fn notification_loop(core: Arc<Core>) {
             )
             .await;
         }
-        core.changed();
+        core.runtime_changed();
         tokio::select! {
             _ = core.refresh_changed.notified() => {},
             _ = tokio::time::sleep(Duration::from_secs(3)) => {},

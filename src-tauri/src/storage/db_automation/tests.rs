@@ -1,4 +1,3 @@
-
 use super::*;
 fn rule() -> AutomationRule {
     AutomationRule {

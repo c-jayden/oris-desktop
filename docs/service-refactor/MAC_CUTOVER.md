@@ -118,8 +118,10 @@ through the installed CLI:
 Accept migrated configuration/messages and source compatibility with an authorized
 bounded sample. Check actual audio/playback and handled-state distinctions,
 permissions, physical shortcut delivery, lock/unlock/sleep/wake and login behavior.
-Quit the client and confirm the same backend remains; explicitly stop the backend
-and confirm GUI reconnect does not restart it. Starting real workers can collect
+Close the client window and confirm the same backend remains; reopen it, then
+use Command+Q and confirm both the client and backend exit without a supervisor
+restart. Explicitly stop the backend and confirm GUI reconnect does not restart
+it. Starting real workers can collect
 messages and trigger approved automation, so synthetic fixture evidence does not
 authorize or replace this stage.
 

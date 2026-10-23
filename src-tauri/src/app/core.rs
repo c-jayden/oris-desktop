@@ -262,18 +262,19 @@ impl Core {
         if self.refresh_epoch.load(Ordering::SeqCst) != observed_epoch {
             return;
         }
-        if rt.refresh.pending.remove(id) {
-            rt.refresh.results.insert(id.into(), result);
-            if failed {
-                rt.refresh.errors.insert(id.into());
-            }
-            rt.refresh.running = !rt.refresh.pending.is_empty();
-            if !rt.refresh.running {
-                rt.refresh.completed_at = Some(now_ms());
-            }
+        if !rt.refresh.pending.remove(id) {
+            return;
+        }
+        rt.refresh.results.insert(id.into(), result);
+        if failed {
+            rt.refresh.errors.insert(id.into());
+        }
+        rt.refresh.running = !rt.refresh.pending.is_empty();
+        if !rt.refresh.running {
+            rt.refresh.completed_at = Some(now_ms());
         }
         drop(rt);
-        self.changed();
+        self.runtime_changed();
     }
     pub fn credentials_changed(&self, mail: bool) {
         if mail {

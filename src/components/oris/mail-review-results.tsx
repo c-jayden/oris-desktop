@@ -66,6 +66,9 @@ export function ReviewResults({ run }: { run: MailReviewRun }) {
     })
   }
   const [category, setCategory] = useState("all")
+  const scope = `${run.id}:${category}`
+  const [loadedScope, setLoadedScope] = useState("")
+  const loadedPages = useRef({ scope: "", count: 0 })
   const [items, setItems] = useState<MailReviewItem[]>([])
   const [next, setNext] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
@@ -104,12 +107,35 @@ export function ReviewResults({ run }: { run: MailReviewRun }) {
       setBusy(true)
       setError("")
       try {
-        const result = await api.mailReviewItems(
-          run.id,
-          cursor,
-          selected === "all" ? null : selected
-        )
+        const requestScope = `${run.id}:${selected}`
+        const previousPages =
+          loadedPages.current.scope === requestScope
+            ? loadedPages.current.count
+            : 0
+        const desired = cursor === null ? Math.max(1, previousPages) : 1
+        const result: { items: MailReviewItem[]; next: number | null } = {
+          items: [],
+          next: cursor,
+        }
+        let pages = 0
+        do {
+          const page = await api.mailReviewItems(
+            run.id,
+            result.next,
+            selected === "all" ? null : selected
+          )
+          if (sequence !== request.current.sequence) return
+          result.items.push(...page.items)
+          result.next = page.next
+          pages++
+          if (!page.items.length) break
+        } while (result.next !== null && pages < desired)
         if (sequence === request.current.sequence) {
+          loadedPages.current = {
+            scope: requestScope,
+            count: cursor === null ? pages : previousPages + pages,
+          }
+          setLoadedScope(requestScope)
           setItems((old) => {
             const fresh = result.items.map((row) =>
               row.body_state === "loaded"
@@ -121,7 +147,14 @@ export function ReviewResults({ run }: { run: MailReviewRun }) {
                   }
                 : row
             )
-            return cursor === null ? fresh : [...old, ...fresh]
+            return Array.from(
+              new Map(
+                [...(cursor === null ? [] : old), ...fresh].map((row) => [
+                  row.key,
+                  row,
+                ])
+              ).values()
+            )
           })
           setNext(result.next)
         }
@@ -144,7 +177,8 @@ export function ReviewResults({ run }: { run: MailReviewRun }) {
       tracker.sequence++
     }
   }, [load, run.completed, run.failed, run.state])
-  const item = items.find((row) => row.key === opened)
+  const visibleItems = loadedScope === scope ? items : []
+  const item = visibleItems.find((row) => row.key === opened)
   if (item)
     return (
       <section ref={panelRef} className="mail-inspection">
@@ -303,7 +337,7 @@ export function ReviewResults({ run }: { run: MailReviewRun }) {
           {systemText(error)}
         </p>
       )}
-      {!busy && !error && !items.length && (
+      {loadedScope === scope && !error && !visibleItems.length && (
         <p className="form-hint mt-4">
           {run.total === 0
             ? t("这个范围内没有邮件。")
@@ -312,7 +346,7 @@ export function ReviewResults({ run }: { run: MailReviewRun }) {
               )}
         </p>
       )}
-      {items.map((item) => (
+      {visibleItems.map((item) => (
         <article className="mail-result" key={item.key}>
           <div className="mail-result-heading">
             <h3>
@@ -400,7 +434,7 @@ export function ReviewResults({ run }: { run: MailReviewRun }) {
           </div>
         </article>
       ))}
-      {next !== null && (
+      {loadedScope === scope && next !== null && (
         <BusyButton
           className="mt-4"
           variant="outline"

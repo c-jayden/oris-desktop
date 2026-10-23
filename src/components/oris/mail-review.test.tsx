@@ -2,6 +2,7 @@
 import { useState } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -16,6 +17,7 @@ import {
   type Source,
 } from "@/lib/api"
 import { MailReview } from "./mail-review"
+import { ReviewResults } from "./mail-review-results"
 let runs: MailReviewRun[] = []
 let snapshot = {
   ...previewSnapshot,
@@ -448,4 +450,60 @@ it("opens evidence in the existing sheet without fetching original text or runni
   expect(api.startMailReview).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole("button", { name: "返回结果列表" }))
   expect(await screen.findByRole("button", { name: "查看原文" })).toBeVisible()
+})
+
+it("preserves later result pages and the open original across progress refreshes", async () => {
+  const makeItem = (uid: number) => {
+    const message = {
+      uid,
+      subject: `Mail ${uid}`,
+      from: "fixture@example.test",
+      date: "2026-10-24",
+      body: `Original body ${uid}`,
+    }
+    return {
+      key: `mail-${uid}`,
+      uid,
+      state: "done",
+      header: message,
+      message,
+      body_state: "loaded",
+      analysis: null,
+      error: null,
+      reminded_at: null,
+      notification_job: null,
+      summary_owner: null,
+    }
+  }
+  vi.mocked(api.mailReviewItems).mockImplementation(async (_id, cursor) => ({
+    items: [makeItem(cursor === null ? 1 : 2)],
+    next: cursor === null ? 1 : null,
+  }))
+  const view = render(<ReviewResults run={run} />)
+  fireEvent.click(await screen.findByRole("button", { name: "加载更多" }))
+  await screen.findByRole("heading", { name: "Mail 2" })
+  fireEvent.click(screen.getAllByRole("button", { name: "查看原文" })[1])
+  await screen.findByText("Original body 2")
+  view.rerender(<ReviewResults run={{ ...run, completed: 1 }} />)
+  await waitFor(() => expect(api.mailReviewItems).toHaveBeenCalledTimes(4))
+  expect(screen.getByText("Original body 2")).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "返回结果列表" }))
+  expect(screen.getByRole("heading", { name: "Mail 2" })).toBeVisible()
+})
+
+it("keeps a loaded empty review visible while progress refresh is pending", async () => {
+  vi.mocked(api.mailReviewItems).mockResolvedValue({ items: [], next: null })
+  const view = render(<ReviewResults run={{ ...run, total: 0 }} />)
+  await screen.findByText("这个范围内没有邮件。")
+  let finish!: (value: { items: []; next: null }) => void
+  vi.mocked(api.mailReviewItems).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      })
+  )
+  view.rerender(<ReviewResults run={{ ...run, total: 0, completed: 1 }} />)
+  await waitFor(() => expect(finish).toBeDefined())
+  expect(screen.getByText("这个范围内没有邮件。")).toBeVisible()
+  await act(async () => finish({ items: [], next: null }))
 })

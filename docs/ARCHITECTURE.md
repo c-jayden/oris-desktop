@@ -9,7 +9,8 @@ does not stop the Service. Source integrations retain their separate HTTP API.
 
 ```text
 src/
-  App.tsx                 Navigation, history lock and persistent player controls
+  App.tsx                 Providers and the workspace entry
+  components/workspace/   Shell, navigation, header, content, speech dialog and player
   pages/                  Inbox, connections, automations and settings
   components/oris/        Feature forms, message detail, mail review and native controls
   components/ui/          Shared shadcn controls
@@ -39,21 +40,27 @@ src-tauri/src/
     context.rs            Per-connection authority and request context
     core.rs               Core construction, lifetime and refresh coordination
     core/                 Settings, sources, read models, presence and playback
-    scheduler.rs          Presence, summary, collection and playback loops
+    scheduler.rs          One worker group and shared failure helpers
+    scheduler/            Presence, delivery, summary, translation and source loops
     history.rs            Optional password/face history unlock
     shortcuts.rs          Native global shortcut registration
     gate_tests.rs         Playback-rule test source
   domain/model.rs         Shared wire and persisted data types
   storage/
-    db.rs                 Serialized SQLite worker and original queue operations
+    db.rs                 Serialized SQLite worker and shared storage primitives
+    db_jobs.rs            Message queries, ingestion and job mutations
+    db_sources.rs         Source persistence and authentication
+    db_retention.rs       History clearing and retention
     db_migrations.rs      Backed-up, versioned schema/settings migration
     db_briefings.rs       Recovery episodes, claims and atomic completion
     config.rs             Settings validation and environment overrides
     secrets.rs            Environment and platform credential storage
   integrations/
     api.rs                Source-authenticated local HTTP endpoints
-    mail.rs               Read-only IMAP and interruptible IDLE waits
-    services.rs           MiniMax and structured summary responses
+    mail.rs               Read-only IMAP connection and interruptible IDLE waits
+    mail/                 MIME decoding, explicit history reads and tests
+    services.rs           Summary contracts and shared content requests
+    services/             HTTP transport, speech, classification and tests
     automation.rs         Fixed user-configured script hooks
     codex_hook.rs         Dedicated hook-source bootstrap
   platform/
@@ -131,3 +138,8 @@ there is no additional controller layer or shared form framework. Action names c
 Windows installation and native modules remain gated at runtime contract zero.
 See [TODO.md](service-refactor/TODO.md) for the unresolved native and lifecycle
 audits before enabling production execution.
+
+Large regression modules are stored beside their implementation behind the same
+`cfg(test)` boundaries. Moving them does not reduce the test suite. Request guards
+and database transactions retain their internal order; long declarative action
+tables are not split into extra dispatch layers solely to meet a line limit.

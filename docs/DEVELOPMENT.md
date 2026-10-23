@@ -118,3 +118,17 @@ application registrations. Historical fixture paths in individual reports no
 longer identify retained data. See `service-refactor/verification/maintenance-regression.json`
 for the source checkpoint and exact scope. The Cargo future-compatibility warning
 for `imap-proto 0.10.2` remains an upstream dependency follow-up.
+
+## Application and backend module separation
+
+The application entry only assembles providers. Workspace navigation, header,
+content routing, player controls and speech input use separate existing UI
+components. API wire types and preview fixtures retain their exports through
+`lib/api.ts`, with their definitions in dedicated modules.
+
+Scheduler workers, mail decoding/history, provider transport/classification,
+control connection handling, and database source/job/retention operations are
+grouped by responsibility. Fifty-six existing regression modules were moved to
+adjacent files without removing tests. After extraction, the desktop-enabled
+Rust suite still passes 383 tests with 2 opt-in remote tests ignored; frontend
+regression still passes 259 tests. Strict Clippy and Windows core typechecks pass.

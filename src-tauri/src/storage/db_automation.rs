@@ -223,206 +223,85 @@ impl Database {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn rule() -> AutomationRule {
-        AutomationRule {
-            revision: 0,
-            id: "fixture-rule".into(),
-            name: "Fixture".into(),
-            trigger: "message.received".into(),
-            source_id: None,
-            enabled: true,
-            executable: "/fixture/executable".into(),
-            args: vec![],
-            timeout_seconds: 10,
-        }
-    }
-    #[test]
-    fn legacy_rule_version_keeps_its_existing_event_tombstones() {
-        let rule = rule();
-        let mut legacy = serde_json::to_value(&rule).unwrap();
-        legacy.as_object_mut().unwrap().remove("revision");
-        assert_eq!(
-            rule_version(&rule).unwrap(),
-            operations::fingerprint("automation.rule", &legacy)
-        );
-        let mut revised = rule;
-        revised.revision = 1;
-        assert_ne!(
-            rule_version(&revised).unwrap(),
-            operations::fingerprint("automation.rule", &legacy)
-        );
-    }
-    #[tokio::test]
-    async fn configuration_aba_never_revives_an_unstarted_intent() {
-        let root = tempfile::tempdir().unwrap();
-        let db = Database::open(&root.path().join("fixture.sqlite")).unwrap();
-        let original = rule();
-        db.save_automation(&original).await.unwrap();
-        db.publish_automation_event(
-            "old-event".into(),
-            "message.received".into(),
-            None,
-            serde_json::json!({}),
-        )
-        .await
-        .unwrap();
-        let mut changed = original.clone();
-        changed.args.push("changed".into());
-        db.save_automation(&changed).await.unwrap();
-        db.save_automation(&original).await.unwrap();
-        assert!(db.claim_script().await.unwrap().is_none());
-        assert_eq!(db.runs().await.unwrap()[0].state, "cancelled");
-        let mut source = Source {
-            revision: 0,
-            id: "fixture".into(),
-            name: "Fixture".into(),
-            kind: "webhook".into(),
-            enabled: true,
-            sensitivity: "normal".into(),
-            summary_enabled: false,
-            token_hint: None,
-            config: serde_json::json!({}),
-            created_at: 1,
-        };
-        db.save_source(&source, None).await.unwrap();
-        db.publish_automation_event(
-            "source-event".into(),
-            "message.received".into(),
-            Some(source.id.clone()),
-            serde_json::json!({}),
-        )
-        .await
-        .unwrap();
-        source.enabled = false;
-        db.save_source(&source, None).await.unwrap();
-        source.enabled = true;
-        db.save_source(&source, None).await.unwrap();
-        assert!(db.claim_script().await.unwrap().is_none());
-        assert!(db
-            .runs()
+impl Database {
+    pub async fn automations(&self) -> Result<Vec<AutomationRule>, String> {
+        self.call(|c| list_json(c, "SELECT data FROM automations ORDER BY id"))
             .await
-            .unwrap()
-            .iter()
-            .all(|run| run.state == "cancelled"));
-        db.publish_automation_event(
-            "new-event".into(),
-            "message.received".into(),
-            Some(source.id),
-            serde_json::json!({}),
-        )
-        .await
-        .unwrap();
-        assert!(db.claim_script().await.unwrap().is_some());
     }
-    #[tokio::test]
-    async fn event_and_rule_claim_survive_restart_without_repeating_started_work() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("fixture.sqlite");
-        let db = Database::open(&path).unwrap();
-        db.save_automation(&rule()).await.unwrap();
-        for _ in 0..2 {
-            db.publish_automation_event(
-                "durable-event".into(),
-                "message.received".into(),
-                None,
-                serde_json::json!({"fixture":true}),
+    pub async fn save_automation(&self, r: &AutomationRule) -> Result<AutomationRule, String> {
+        let mut r = r.clone();
+        let expected = crate::app::context::expected_configuration("automation_rule", &r.id);
+        let operation = crate::app::context::operation_id();
+        self.call(move|c|{let tx=c.transaction().map_err(error)?;
+            if revisions::rule(&tx,&mut r,expected)?{automation::cancel_pending(&tx,Some(&r.id),None)?;}
+            tx.execute("INSERT INTO automations(id,data) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data",params![r.id,encode(&r)?]).map_err(error)?;
+            operations::link(&tx,operation.as_deref(),"automation_rule",&r.id,"result")?;tx.commit().map_err(error)?;Ok(r)
+        }).await
+    }
+    pub async fn delete_automation(&self, id: &str) -> Result<(), String> {
+        let expected = crate::app::context::expected_configuration("automation_rule", id);
+        let id = id.to_owned();
+        self.call(move |c| {
+            let tx = c.transaction().map_err(error)?;
+            revisions::deleted(&tx, "automation_rule", &id, expected)?;
+            automation::cancel_pending(&tx, Some(&id), None)?;
+            tx.execute("DELETE FROM automations WHERE id=?1", [id])
+                .map_err(error)?;
+            tx.commit().map_err(error)
+        })
+        .await
+    }
+    #[cfg(test)]
+    pub async fn record_run(&self, r: AutomationRun) -> Result<(), String> {
+        self.call(move |c| {
+            c.execute(
+                "INSERT OR REPLACE INTO automation_runs(id,created_at,data) VALUES(?1,?2,?3)",
+                params![r.id, r.started_at, encode(&r)?],
             )
-            .await
-            .unwrap();
-        }
-        assert_eq!(db.runs().await.unwrap().len(), 1);
-        let reopened = Database::open(&path).unwrap();
-        reopened.recover_scripts().await.unwrap();
-        let intent = reopened.claim_script().await.unwrap().unwrap();
-        assert_eq!(intent.run.state, "running");
-        assert!(db.claim_script().await.unwrap().is_none());
-        reopened.recover_scripts().await.unwrap();
-        assert!(reopened.claim_script().await.unwrap().is_none());
-        assert_eq!(reopened.runs().await.unwrap()[0].state, "outcome_unknown");
-        let mut updated = rule();
-        updated.args.push("new-version".into());
-        db.save_automation(&updated).await.unwrap();
-        db.publish_automation_event(
-            "new-event".into(),
-            "message.received".into(),
-            None,
-            serde_json::json!({}),
-        )
-        .await
-        .unwrap();
-        updated.enabled = false;
-        db.save_automation(&updated).await.unwrap();
-        assert!(db.claim_script().await.unwrap().is_none());
-        assert!(db
-            .runs()
-            .await
-            .unwrap()
-            .iter()
-            .any(|run| run.state == "cancelled"));
-    }
-    #[tokio::test]
-    async fn real_ingest_persists_one_intent_with_receipt_and_clear_does_not_resurrect_output() {
-        let root = tempfile::tempdir().unwrap();
-        let db = Database::open(&root.path().join("fixture.sqlite")).unwrap();
-        db.save_automation(&rule()).await.unwrap();
-        let source = Source {
-            revision: 0,
-            id: "fixture".into(),
-            name: "Fixture".into(),
-            kind: "webhook".into(),
-            enabled: true,
-            sensitivity: "normal".into(),
-            summary_enabled: false,
-            token_hint: None,
-            config: serde_json::json!({}),
-            created_at: 1,
-        };
-        db.save_source(&source, None).await.unwrap();
-        for _ in 0..2 {
-            db.ingest(
-                source.clone(),
-                Incoming {
-                    text: "private-fixture-body".into(),
-                    ..Default::default()
-                },
-                "speak".into(),
-                Some("stable-input".into()),
-                0,
-            )
-            .await
-            .unwrap();
-        }
-        assert_eq!(db.runs().await.unwrap().len(), 1);
-        let mut intent = db.claim_script().await.unwrap().unwrap();
-        assert_eq!(intent.payload["data"]["text"], "private-fixture-body");
-        db.clear_history().await.unwrap();
-        intent.run.success = true;
-        intent.run.output = "Must stay cleared".into();
-        db.finish_script(intent.run).await.unwrap();
-        assert!(db.runs().await.unwrap().is_empty());
-    }
-    #[tokio::test]
-    async fn uncommitted_business_change_has_no_script_intent() {
-        let root = tempfile::tempdir().unwrap();
-        let db = Database::open(&root.path().join("fixture.sqlite")).unwrap();
-        db.save_automation(&rule()).await.unwrap();
-        db.call(|conn| {
-            let tx = conn.transaction().map_err(error)?;
-            publish(
-                &tx,
-                "rolled-back-event",
-                "message.received",
-                None,
-                serde_json::json!({}),
-            )?;
+            .map_err(error)?;
             Ok(())
         })
         .await
-        .unwrap();
-        assert!(db.runs().await.unwrap().is_empty());
-        assert!(db.claim_script().await.unwrap().is_none());
+    }
+    pub async fn run_rows(&self) -> Result<Vec<AutomationRun>, String> {
+        self.call(|conn|{let mut runs:Vec<AutomationRun>=list_json(conn,"SELECT json_set(data,'$.output','') FROM automation_runs ORDER BY created_at DESC,id DESC LIMIT 1")?;for run in &mut runs{run.output.clear();}Ok(runs)}).await
+    }
+    pub async fn run_detail(&self, id: &str) -> Result<AutomationRun, String> {
+        let id = id.to_owned();
+        self.call(move |conn| {
+            let raw = conn
+                .query_row(
+                    "SELECT data FROM automation_runs WHERE id=?1",
+                    [id],
+                    |row| row.get(0),
+                )
+                .map_err(error)?;
+            decode(raw)
+        })
+        .await
+    }
+    pub async fn runs(&self) -> Result<Vec<AutomationRun>, String> {
+        self.call(|c| {
+            list_json(
+                c,
+                "SELECT data FROM automation_runs ORDER BY created_at DESC, id DESC LIMIT 100",
+            )
+        })
+        .await
+    }
+    pub async fn runs_page(
+        &self,
+        cursor: Option<(i64, String)>,
+    ) -> Result<Vec<AutomationRun>, String> {
+        self.call(move |c| {
+            let (time,id) = cursor.map(|(time,id)| (Some(time),id)).unwrap_or((None,String::new()));
+            let mut query = c.prepare("SELECT data FROM automation_runs WHERE (?1 IS NULL OR created_at < ?1 OR (created_at = ?1 AND id < ?2)) ORDER BY created_at DESC, id DESC LIMIT 51").map_err(error)?;
+            let rows = query.query_map(params![time,id], |row| row.get::<_,String>(0)).map_err(error)?;
+            rows.map(|row| decode(row.map_err(error)?)).collect()
+        }).await
     }
 }
+
+#[cfg(test)]
+#[path = "db_automation/tests.rs"]
+mod tests;

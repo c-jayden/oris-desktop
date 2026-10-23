@@ -50,8 +50,8 @@
     "host": {
       "installed": false,
       "native_shell_enabled": false,
-      "parent_pid": 71174,
-      "pid": 71175,
+      "parent_pid": 76280,
+      "pid": 76281,
       "session_ready": false,
       "shortcuts_ready": false,
       "tray_ready": false

@@ -1,0 +1,120 @@
+{
+  "date": "2026-10-24",
+  "source_commit": "818f58930ce8f4cddea35acf94a251665d178936",
+  "build_id": "mac-SHXZW2",
+  "dmg_sha256": "c1ac29b1f4d736141bc920b0ad1fba76bdc75c525dab9985e8999b60f5d7e2c5",
+  "tests": {
+    "frontend_passed": 269,
+    "rust_passed": 383,
+    "rust_opt_in_remote_ai_ignored": 2,
+    "tooling_passed": 9,
+    "hooks_passed": 8,
+    "strict_clippy": "passed",
+    "eslint": "passed",
+    "prettier": "passed",
+    "rustfmt": "passed",
+    "i18n": "passed",
+    "production_frontend_build": "passed",
+    "packaged_regressions": {
+      "service-control": {
+        "exit": 0,
+        "seconds": 7.21,
+        "build_id": "mac-SHXZW2"
+      },
+      "preview-cli": {
+        "exit": 0,
+        "seconds": 0.38,
+        "build_id": "mac-SHXZW2"
+      },
+      "config-migration": {
+        "exit": 0,
+        "seconds": 3.07,
+        "build_id": "mac-SHXZW2"
+      },
+      "mail-draft-lifecycle": {
+        "exit": 0,
+        "seconds": 2.14,
+        "build_id": "mac-SHXZW2"
+      },
+      "paged-service": {
+        "exit": 0,
+        "seconds": 5.53,
+        "build_id": "mac-SHXZW2"
+      },
+      "recovery-service": {
+        "exit": 0,
+        "seconds": 4.58,
+        "build_id": "mac-SHXZW2"
+      }
+    },
+    "native_package": "passed",
+    "installed_package": "passed"
+  },
+  "runtime_invalidation_sample": {
+    "before": {
+      "workspace": 10,
+      "runtime": 6
+    },
+    "after": {
+      "runtime": 16
+    }
+  },
+  "native_quit": {
+    "custom_quit_menu_observed": true,
+    "private_gui_and_service_quit_verified": true,
+    "installed_window_close_kept_backend": true,
+    "installed_command_q_stopped_gui_and_backend": true,
+    "installed_http_port_closed_on_quit": true,
+    "no_supervisor_restart_past_throttle": true,
+    "explicit_restart_restored_service_and_gui": true
+  },
+  "preservation": {
+    "jobs": 66,
+    "sources": 6,
+    "reminder_plans": 3,
+    "same_installation_identity": true,
+    "all_business_table_hashes_equal_before_activation": true,
+    "only_offline_meta_change": "service_durable_revision",
+    "changed_tables": [
+      "control_operations",
+      "meta",
+      "operation_resources"
+    ],
+    "original_business_ids_preserved": true,
+    "configuration_credentials_unchanged": true,
+    "plans_unchanged": true,
+    "integrity": "ok"
+  },
+  "installed_acceptance": {
+    "service_ready": true,
+    "native_capabilities_ready": true,
+    "existing_permissions_retained": true,
+    "settings_loaded": true,
+    "inbox_empty_state_loaded": true,
+    "existing_reminder_authentication_passed": true,
+    "production_speech_submitted_for_test": false,
+    "pre_install_service_was_already_stopped": true
+  },
+  "cleanup": {
+    "private_quit_fixture_removed": true,
+    "package_fixtures": {
+      "removed": [
+        "/private/tmp/oris-native-fixture-37dbtd5u",
+        "/private/tmp/oris-installed-fixture-smkqc30i"
+      ],
+      "registrations_removed": true
+    },
+    "regenerable_debug_cache_removed_gib": 2.8,
+    "superseded_release_snapshots_removed": [
+      "mac-kVQgIK",
+      "mac-5waM6X"
+    ]
+  },
+  "limits": [
+    "Apple Development identity retained; Developer ID signing and notarization remain unverified.",
+    "No native Windows acceptance was performed in this pass.",
+    "No real source event, audio playback, physical shortcut, sleep/wake or logout/login acceptance was triggered.",
+    "Existing Vite chunk-size and imap-proto future-compatibility notices remain.",
+    "Reminder plan preservation does not prove every scheduled reminder executed during the session."
+  ]
+}

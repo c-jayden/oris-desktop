@@ -158,7 +158,11 @@ pub fn run(arguments: Vec<String>) -> Result<(), String> {
             && words[0] == "service"
             && matches!(
                 words[1].as_str(),
-                "install" | "rollback" | "reconcile-install" | "installation-status"
+                "install"
+                    | "rollback"
+                    | "reconcile-install"
+                    | "installation-status"
+                    | "archive-previous"
             );
         #[cfg(all(windows, feature = "isolated-release"))]
         let installation = words.len() == 2
@@ -354,6 +358,8 @@ pub fn run(arguments: Vec<String>) -> Result<(), String> {
                 .map_err(|_| "Cannot initialize installation tool")?;
             let value = if words[1] == "installation-status" {
                 crate::platform::install::status(&data)?
+            } else if words[1] == "archive-previous" {
+                crate::platform::install::archive_previous(&data)?
             } else if words[1] == "reconcile-install" {
                 runtime.block_on(crate::platform::install::reconcile(&data, !no_start))?
             } else {

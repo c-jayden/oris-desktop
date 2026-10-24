@@ -138,6 +138,19 @@ test(
     )
     assert.equal(report.installed, false)
     assert.equal(report.notarization, "not_performed")
+    assert.equal(
+      fs.existsSync(path.join(output, "client.noindex/ORISClient.app")),
+      true
+    )
+    assert.equal(
+      fs.existsSync(
+        path.join(
+          f.root,
+          "src-tauri/target/release/bundle/macos/ORISClient.app"
+        )
+      ),
+      false
+    )
     assert.equal(fs.existsSync(path.join(parent, "release-target")), false)
     assert.equal(fs.existsSync(path.join(parent, ".release-build.lock")), false)
   }

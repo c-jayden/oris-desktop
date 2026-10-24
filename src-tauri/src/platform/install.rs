@@ -23,6 +23,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod archive;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LegacyAgent {
@@ -376,11 +378,7 @@ fn finish(journal: &mut Journal, activate: bool) -> Result<Value, String> {
     journal.phase = "ready".into();
     save(journal)?;
     deployment::store(&data, &ready)?;
-    let previous = journal
-        .old_identity
-        .as_ref()
-        .filter(|expected| package::identity(&journal.previous).as_ref().ok() == Some(*expected))
-        .map(|_| &journal.previous);
+    let previous = archive::finish(journal)?;
     Ok(
         json!({"installed":true,"installation_id":ready.installation_id,"app":ready.app,"build_id":ready.build_id,"supervised":ready.supervised,"workers":ready.workers,"backup":journal.backup,"previous_app":previous,"business_data_restored":false}),
     )
@@ -610,7 +608,8 @@ pub async fn reconcile(data: &Path, activate: bool) -> Result<Value, String> {
             supervisor_managed::unload_with(&blocked, &mut supervisor_managed::System)?;
             deployment::store(data, &current)?;
         }
-        json!({"installed":true,"already_reconciled":true,"installation_id":current.installation_id,"business_data_restored":false})
+        let previous = archive::finish(&journal)?;
+        json!({"installed":true,"already_reconciled":true,"installation_id":current.installation_id,"business_data_restored":false,"previous_app":previous})
     } else {
         finish(&mut journal, activate)?
     };
@@ -620,6 +619,20 @@ pub async fn reconcile(data: &Path, activate: bool) -> Result<Value, String> {
         result["service"] = crate::control::lifecycle::start(data, Default::default()).await?;
     }
     Ok(result)
+}
+
+/// Archive only signed predecessor bundles belonging to this ready installation.
+/// The running Service and its data/journal are not modified.
+pub fn archive_previous(data: &Path) -> Result<Value, String> {
+    let binding = deployment::load(data)?;
+    let _lock = app_lock(&binding.app)?;
+    if deployment::load(data)? != binding {
+        return Err("Installation changed before archival; retry with the current binding".into());
+    }
+    if read_journal(data)?.is_some_and(|journal| journal.phase != "ready") {
+        return Err("Finish installation recovery before archiving old applications".into());
+    }
+    archive::all(&binding)
 }
 
 pub fn status(data: &Path) -> Result<Value, String> {

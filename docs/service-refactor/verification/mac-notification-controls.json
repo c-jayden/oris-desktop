@@ -1,0 +1,84 @@
+{
+  "verified_at": "2026-10-24T20:18:26.933616+00:00",
+  "source_commit": "fd5990a",
+  "installed_build": "mac-yahZQd",
+  "features": {
+    "notification_options_atomic": true,
+    "enable_ai_processes_existing_pending": true,
+    "sender_only_uses_local_metadata": true,
+    "private_bodies_excluded_from_ai_speech_and_automation_payloads": true,
+    "default_debounce_seconds": 30,
+    "per_app_and_sender_timers": true,
+    "one_main_row_per_batch": true,
+    "originals_preserved_in_chronological_order": true,
+    "activation_boundary_commits_with_settings": true
+  },
+  "tests": {
+    "frontend_passed": 273,
+    "desktop_rust_passed_before_lock_order_fix": 401,
+    "final_service_rust_passed": 399,
+    "rust_ignored": 2,
+    "ignored_scope": "Explicit opt-in tests that call real remote AI providers; loopback synthetic provider used instead",
+    "strict_clippy": "passed",
+    "typescript_eslint_prettier_rustfmt_i18n": "passed",
+    "tooling_passed": 9,
+    "packaged_policy_acceptance": {
+      "typed_options_round_trip": true,
+      "concurrent_original_and_settings_completed": true,
+      "original_reads_created_while_muted": 3,
+      "stale_save_refused": true,
+      "default_debounce_seconds": 30,
+      "per_sender_deadlines_independent": true,
+      "main_list_batches": 3,
+      "original_events_retained": 5,
+      "enable_ai_processes_pending": true,
+      "private_mode_uses_local_announcements": true,
+      "private_bodies_not_sent_to_ai": true,
+      "old_summary_replay_refused": true,
+      "private_original_playback_refused": true,
+      "repeated_polls_deduplicated": true,
+      "audio_muted": true,
+      "provider": "loopback synthetic stub"
+    },
+    "native_service": "passed",
+    "install_rollback_recovery": "passed",
+    "installer_fixture_cleanup": "passed",
+    "native_fixture_cleanup": "passed"
+  },
+  "installed_acceptance": {
+    "service_ready": true,
+    "signature_verified": true,
+    "notification_permissions_preserved": true,
+    "authenticated_reminder_api_healthy": true,
+    "ui_controls_visible": true,
+    "ui_default_wait_seconds": 30,
+    "existing_ai_and_sender_only_preferences_unchanged": true,
+    "business_tables_identical_before_restart": 32,
+    "existing_jobs_and_events_preserved": true,
+    "protected_files_unchanged": 15,
+    "reminder_plan_files_unchanged": 3,
+    "integrity": "ok",
+    "before_counts": {
+      "jobs": 73,
+      "events": 74,
+      "sources": 6,
+      "automations": 0
+    },
+    "after_counts": {
+      "sources": 6,
+      "jobs": 73,
+      "events": 74,
+      "automations": 0
+    },
+    "spotlight_application_results": [
+      "/Applications/ORIS.app"
+    ]
+  },
+  "boundaries": {
+    "sender_identification": "System senderName/senderDisplayName when available, with a WeChat contact/conversation title fallback; bodies are not parsed to guess identities",
+    "unknown_senders": "Kept separate; announcements name only the app",
+    "batch_limits": "Existing 20-event / 10000-character limits retain large bursts in multiple batches",
+    "completed_handled_archived_deleted_history": "Not automatically re-enqueued",
+    "live_data_changes": "Existing source preferences were preserved; tests used synthetic notifications and a loopback AI server with playback muted"
+  }
+}

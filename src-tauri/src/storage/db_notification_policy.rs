@@ -74,10 +74,27 @@ fn events(conn: &Connection, job: &Job) -> Result<Vec<EventRecord>, String> {
     rows.sort_by_key(|event| event.created_at);
     Ok(rows)
 }
+pub(super) fn order_originals(conn: &Connection, job: &mut Job) -> Result<(), String> {
+    let originals = events(conn, job)?;
+    if originals.len() != job.event_ids.len() {
+        return Err("通知原始记录不完整，暂不合并".into());
+    }
+    job.event_ids = originals.iter().map(|event| event.id.clone()).collect();
+    job.original_text = originals
+        .iter()
+        .map(|event| event.body.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    Ok(())
+}
+
 fn private_sources(conn: &Connection, job: &Job) -> Result<Vec<Source>, String> {
-    let mut statement = conn.prepare("SELECT DISTINCT s.data FROM sources s JOIN events e ON e.source_id=s.id WHERE e.id IN (SELECT value FROM json_each(?1)) AND json_extract(s.data,'$.kind')='notification' AND json_extract(s.data,'$.config.sender_only')=1").map_err(error)?;
+    let mut statement = conn.prepare("SELECT DISTINCT s.data FROM sources s WHERE (s.id=?2 OR s.id IN (SELECT source_id FROM events WHERE id IN (SELECT value FROM json_each(?1))) OR s.id IN (SELECT source_id FROM jobs WHERE id=?3)) AND json_extract(s.data,'$.kind')='notification' AND json_extract(s.data,'$.config.sender_only')=1").map_err(error)?;
     let rows = statement
-        .query_map([encode(&job.event_ids)?], |row| row.get::<_, String>(0))
+        .query_map(
+            params![encode(&job.event_ids)?, job.source_id, job.replay_of],
+            |row| row.get::<_, String>(0),
+        )
         .map_err(error)?;
     rows.map(|row| decode(row.map_err(error)?)).collect()
 }

@@ -9,9 +9,10 @@ pub(super) async fn notification_loop(core: Arc<Core>) {
         .ok()
         .flatten()
         .and_then(|v| v.parse::<i64>().ok());
-    let mut cursor = stored.unwrap_or_else(now_ms);
-    let mut was_enabled = false;
-    let mut first_iteration = true;
+    let mut activation = notification_activation(&core).await;
+    let mut cursor = stored
+        .unwrap_or_else(now_ms)
+        .max(activation.unwrap_or(i64::MIN));
     let mut last_collection = Value::Null;
     loop {
         let observed_epoch = core.refresh_epoch.load(Ordering::SeqCst);
@@ -25,10 +26,19 @@ pub(super) async fn notification_loop(core: Arc<Core>) {
         core.runtime.lock().await.notification_access = status.clone();
         core.runtime.lock().await.notification_access["last_collection"] = last_collection.clone();
         if enabled && status["available"].as_bool().unwrap_or(false) {
-            if !was_enabled && !first_iteration {
-                cursor = now_ms();
+            let latest_activation = notification_activation(&core).await;
+            if latest_activation != activation {
+                if let Some(started) = latest_activation {
+                    cursor = started;
+                }
+                activation = latest_activation;
             }
-            let since = cursor.saturating_sub(2000);
+            // The settings commit, not a later polling tick, starts collection.
+            let since = cursor.saturating_sub(2000).max(
+                activation
+                    .map(|at| at.saturating_sub(1))
+                    .unwrap_or(i64::MIN),
+            );
             let result =
                 tokio::task::spawn_blocking(move || notifications::collect_since(since)).await;
 
@@ -142,8 +152,6 @@ pub(super) async fn notification_loop(core: Arc<Core>) {
                 }
             }
         }
-        first_iteration = false;
-        was_enabled = enabled;
         if core.refresh_epoch.load(Ordering::SeqCst) != observed_epoch {
             continue;
         }
@@ -173,6 +181,15 @@ pub(super) async fn notification_loop(core: Arc<Core>) {
             _ = tokio::time::sleep(Duration::from_secs(3)) => {},
         }
     }
+}
+
+async fn notification_activation(core: &Core) -> Option<i64> {
+    core.db
+        .meta("notification_enabled_at")
+        .await
+        .ok()
+        .flatten()
+        .and_then(|value| value.parse().ok())
 }
 
 // macOS Notification Center may lowercase an application's bundle identifier.

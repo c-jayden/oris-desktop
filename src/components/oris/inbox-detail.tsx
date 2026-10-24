@@ -375,12 +375,18 @@ export function Detail({
           <Button
             disabled={
               jobBusy ||
+              (senderOnly && job.summary_mode !== "notification_sender") ||
               playbackActive ||
               snapshot.presence.locked ||
               !job.text.trim() ||
               job.status === "playing" ||
               job.status === "pending_summary" ||
               job.status === "synthesizing"
+            }
+            title={
+              senderOnly && job.summary_mode !== "notification_sender"
+                ? t("此应用仅播报发件人，不朗读正文。")
+                : undefined
             }
             aria-busy={isBusy(isDone ? "replay" : "play")}
             onClick={() => doAction(isDone ? "replay" : "play")}

@@ -1279,3 +1279,31 @@ it("keeps notification originals chronological and disables body playback in sen
   expect(screen.getByText("Later local body")).toBeVisible()
   expect(api.job).not.toHaveBeenCalled()
 })
+
+it("does not offer stale body narration after a notification source becomes sender-only", async () => {
+  currentSnapshot = {
+    ...currentSnapshot,
+    sources: [
+      {
+        id: baseJob.source_id,
+        name: "微信",
+        kind: "notification",
+        enabled: true,
+        summary_enabled: true,
+        sensitivity: "normal",
+        token_hint: null,
+        created_at: 1,
+        config: { sender_only: true },
+      },
+    ],
+    jobs: [{ ...baseJob, summary_mode: "ai", source_name: "微信" }],
+  }
+  render(
+    <WorkspaceProvider>
+      <DialogHost />
+    </WorkspaceProvider>
+  )
+  expect(await screen.findByRole("button", { name: "现在播放" })).toBeDisabled()
+  expect(screen.getByRole("button", { name: "播放原文" })).toBeDisabled()
+  expect(api.job).not.toHaveBeenCalled()
+})

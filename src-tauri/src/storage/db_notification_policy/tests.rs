@@ -79,6 +79,7 @@ async fn each_sender_has_an_independent_rolling_thirty_second_batch() {
         .await
         .unwrap();
     assert_eq!(merged.id, alice.id);
+    assert_eq!(merged.original_text, "earlier delivery\n\nfirst");
     assert!(merged.ready_at > first_deadline + 28_000);
     assert_eq!(db.job(&bob.id).await.unwrap().ready_at, bob.ready_at);
     assert_eq!(db.jobs().await.unwrap().len(), 2);
@@ -304,4 +305,103 @@ async fn switching_private_cancels_unfinished_replay_copies_without_rewriting_hi
     assert_eq!(db.job(&replay.id).await.unwrap().status, "cancelled");
     assert_eq!(db.job(&job.id).await.unwrap().text, "old body summary");
     assert!(!db.notification_playback_allowed(&replay).await.unwrap());
+}
+
+#[tokio::test]
+async fn private_notification_automation_payloads_exclude_bodies_and_untrusted_subjects() {
+    let (_dir, db, mut source) = fixture().await;
+    source.config["bundle_id"] = "com.example.documents".into();
+    source.config["sender_only"] = true.into();
+    db.save_source(&source, None).await.unwrap();
+    db.save_automation(&AutomationRule {
+        revision: 0,
+        id: "fixture-rule".into(),
+        name: "Inert fixture".into(),
+        trigger: "message.received".into(),
+        source_id: Some(source.id.clone()),
+        enabled: true,
+        executable: "/usr/bin/true".into(),
+        args: vec![],
+        timeout_seconds: 1,
+    })
+    .await
+    .unwrap();
+    db.ingest(
+        source.clone(),
+        message(&source, "PRIVATE SUBJECT", "PRIVATE BODY", "x", 1),
+        "event".into(),
+        None,
+        5,
+    )
+    .await
+    .unwrap();
+    let payload: String = db
+        .call(|conn| {
+            conn.query_row(
+                "SELECT payload_json FROM automation_dispatches WHERE rule_id='fixture-rule'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(error)
+        })
+        .await
+        .unwrap();
+    assert!(!payload.contains("PRIVATE"));
+    assert!(payload.contains("收到1条新消息"));
+    // No automation executor exists in this database-only fixture.
+}
+
+#[tokio::test]
+async fn enabling_collection_records_its_boundary_in_the_settings_transaction() {
+    let (_dir, db, _source) = fixture().await;
+    let settings = Settings {
+        notifications_enabled: true,
+        ..Default::default()
+    };
+    let before = now_ms();
+    let revision = db
+        .save_settings_intent(&settings, None, false, true)
+        .await
+        .unwrap();
+    let activation = db.meta("notification_enabled_at").await.unwrap().unwrap();
+    assert!(activation.parse::<i64>().unwrap() >= before);
+    assert_eq!(
+        db.meta("notification_cursor").await.unwrap().as_deref(),
+        Some(activation.as_str())
+    );
+    assert!(db
+        .save_settings_intent(&settings, Some(revision + 1), false, true)
+        .await
+        .is_err());
+    assert_eq!(
+        db.meta("notification_enabled_at").await.unwrap().as_deref(),
+        Some(activation.as_str())
+    );
+}
+
+#[tokio::test]
+async fn missing_event_links_cannot_bypass_a_private_source_or_replay_owner() {
+    let (_dir, db, mut source) = fixture().await;
+    source.config["sender_only"] = true.into();
+    db.save_source(&source, None).await.unwrap();
+    let (mut job, _) = db
+        .ingest(
+            source.clone(),
+            message(&source, "Alice", "SECRET", "x", 1),
+            "event".into(),
+            None,
+            5,
+        )
+        .await
+        .unwrap();
+    job.event_ids.clear();
+    job.text = "SECRET".into();
+    assert!(db.job_has_private_notifications(&job).await.unwrap());
+    assert!(!db.notification_playback_allowed(&job).await.unwrap());
+    let origin = job.id.clone();
+    job.id = "replay-fixture".into();
+    job.source_id = "local-ui".into();
+    job.replay_of = Some(origin);
+    assert!(db.job_has_private_notifications(&job).await.unwrap());
+    assert!(!db.notification_playback_allowed(&job).await.unwrap());
 }

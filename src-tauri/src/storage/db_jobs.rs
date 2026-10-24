@@ -264,7 +264,8 @@ impl Database {
             else if kind == "event" { j.summary_mode=None; j.status="pending_summary".into(); j.text.clear(); if !source.summary_enabled && !crate::domain::notification_policy::sender_only(&source) { j.wait_reason=Some("未启用 AI 整理；消息已保留，不自动播报原文".into()); } }
             else { j.status="queued".into(); j.text=j.original_text.clone(); j.summary_mode=None; }
             j.event_ids.push(ev.id.clone()); j.updated_at=now;
-            tx.execute("INSERT INTO events(id,source_id,created_at,data) VALUES(?1,?2,?3,?4)",params![ev.id,source.id,now,encode(&ev)?]).map_err(error)?;
+            tx.execute("INSERT INTO events(id,source_id,created_at,data) VALUES(?1,?2,?3,?4)",params![ev.id,source.id,ev.created_at,encode(&ev)?]).map_err(error)?;
+            if source.kind=="notification" && !creates_job { notification_policy::order_originals(&tx,&mut j)?; }
             write_job(&tx,&j)?;
             operations::link(&tx,operation.as_deref(),"job",&j.id,if creates_job{"created"}else{"target"})?;
             operations::link(&tx,operation.as_deref(),"event",&ev.id,"created")?;
@@ -273,7 +274,16 @@ impl Database {
                 link_mail_receipt(&tx,identity,&j)?;
             }}
             if !matches!(j.status.as_str(),"skipped"|"buffered") {
-                automation::publish(&tx,&format!("message.received:{}",ev.id),"message.received",Some(&j.source_id),serde_json::json!({"job_id":j.id,"title":j.title,"text":if crate::domain::notification_policy::sender_only(&source) {crate::domain::notification_policy::announcement(&source,std::slice::from_ref(&ev),"zh")} else {j.original_text.clone()}}))?;
+                let payload = if crate::domain::notification_policy::sender_only(&source) {
+                    serde_json::json!({
+                        "job_id": j.id,
+                        "title": crate::domain::notification_policy::event_sender(&source, &ev).unwrap_or_else(|| source.name.clone()),
+                        "text": crate::domain::notification_policy::announcement(&source, std::slice::from_ref(&ev), "zh")
+                    })
+                } else {
+                    serde_json::json!({"job_id": j.id, "title": j.title, "text": j.original_text})
+                };
+                automation::publish(&tx, &format!("message.received:{}", ev.id), "message.received", Some(&j.source_id), payload)?;
             }
             // Publish the event, job, receipt and execution intents together.
             tx.commit().map_err(error)?;

@@ -147,7 +147,12 @@ impl Core {
         }
         if let Err(error) = self
             .db
-            .save_settings_intent(&persisted, expected, explicit_theme)
+            .save_settings_intent(
+                &persisted,
+                expected,
+                explicit_theme,
+                !old.notifications_enabled && new.notifications_enabled,
+            )
             .await
         {
             if update_shortcuts {

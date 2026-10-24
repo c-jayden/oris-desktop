@@ -91,14 +91,25 @@ export function Detail({
       )
     })
   }
-  const events = loadedEvents
-    ? [
-        ...loadedEvents,
-        ...extraEvidence.filter(
-          (event) => !loadedEvents.some((item) => item.id === event.id)
-        ),
-      ]
-    : snapshot.events.filter((event) => job.event_ids.includes(event.id))
+  const events = (
+    loadedEvents
+      ? [
+          ...loadedEvents,
+          ...extraEvidence.filter(
+            (event) => !loadedEvents.some((item) => item.id === event.id)
+          ),
+        ]
+      : snapshot.events.filter((event) => job.event_ids.includes(event.id))
+  )
+    .slice()
+    .sort((a, b) => a.created_at - b.created_at)
+  const senderOnly = snapshot.sources.some(
+    (source) =>
+      source.kind === "notification" &&
+      source.config.sender_only === true &&
+      (source.id === job.source_id ||
+        events.some((event) => event.source_id === source.id))
+  )
   const summary = summaryFeedback(job)
   const isDone = historyStates.has(job.status) || job.handled
   const playbackActive =
@@ -302,23 +313,25 @@ export function Detail({
       )}
       <div>
         <p className="detail-label">
-          {job.kind === "speak"
-            ? t("播报文本")
-            : job.summary_mode === "ai"
-              ? t("消息摘要 · AI 整理{0}", [
-                  job.output_language === "en"
-                    ? " · English"
-                    : job.output_language === "zh"
-                      ? t(" · 中文")
-                      : "",
-                ])
-              : job.summary_mode === "original"
-                ? t("原文播报 · 未启用 AI 整理")
-                : job.summary_mode === "fallback"
-                  ? t("原文播报 · 整理未完成，已回退")
-                  : job.summary_mode === "filtered"
-                    ? t("已过滤的播报内容")
-                    : t("播报内容")}
+          {job.summary_mode === "notification_sender"
+            ? t("仅播报发件人")
+            : job.kind === "speak"
+              ? t("播报文本")
+              : job.summary_mode === "ai"
+                ? t("消息摘要 · AI 整理{0}", [
+                    job.output_language === "en"
+                      ? " · English"
+                      : job.output_language === "zh"
+                        ? t(" · 中文")
+                        : "",
+                  ])
+                : job.summary_mode === "original"
+                  ? t("原文播报 · 未启用 AI 整理")
+                  : job.summary_mode === "fallback"
+                    ? t("原文播报 · 整理未完成，已回退")
+                    : job.summary_mode === "filtered"
+                      ? t("已过滤的播报内容")
+                      : t("播报内容")}
         </p>
         <p className="detail-content">
           {job.text ||
@@ -400,6 +413,7 @@ export function Detail({
           <Button
             variant="outline"
             disabled={
+              senderOnly ||
               jobBusy ||
               snapshot.presence.locked ||
               !(job.original_available ?? Boolean(job.original_text.trim())) ||
@@ -407,6 +421,9 @@ export function Detail({
               job.status === "synthesizing"
             }
             aria-busy={isBusy("play_original")}
+            title={
+              senderOnly ? t("此应用仅播报发件人，不朗读正文。") : undefined
+            }
             onClick={() => doAction("play_original")}
           >
             {isBusy("play_original") ? (
@@ -446,7 +463,8 @@ export function Detail({
           </Button>
         )}
       </div>
-      {job.content?.stage === "ready" &&
+      {!senderOnly &&
+        job.content?.stage === "ready" &&
         job.output_language === snapshot.settings.output_language && (
           <ReadingPoints
             job={job}
@@ -548,7 +566,13 @@ export function Detail({
                     event.body.match(/^发件人：([^\n]*)/)?.[1] ||
                     ""
                   }
-                  date={originals[event.id]?.date || event.mail_date}
+                  date={
+                    originals[event.id]?.date ||
+                    event.mail_date ||
+                    (event.source_kind === "notification"
+                      ? new Date(event.created_at).toISOString()
+                      : undefined)
+                  }
                   presentation={
                     job.output_language === snapshot.settings.output_language
                       ? job.mail_presentations?.find(

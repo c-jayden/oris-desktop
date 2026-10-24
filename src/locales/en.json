@@ -1817,5 +1817,12 @@
   "重新载入已保存的主题": "Reload saved topics",
   "请先重新载入要编辑的配置，再保存更改。": "Reload the configuration you want to edit before saving changes.",
   "配置文件已被外部修改。请重启后台服务后重新载入，当前草稿仍保留。": "The configuration file changed externally. Restart the background service and reload; your draft has been retained.",
-  "正在准备语音": "Preparing speech"
+  "正在准备语音": "Preparing speech",
+  "仅播报发件人": "Announce sender only",
+  "只提示应用和可识别的发件人，不整理或朗读正文。正文仍保留在本机；无法识别发件人时只提示应用。": "Announce the app and identifiable sender without summarizing or reading the body. The body stays on this device. If the sender is unknown, announce only the app.",
+  "仅播报发件人已开启，无需 AI；关闭该模式后沿用此设置。": "Sender-only announcements do not use AI. This preference applies again when sender-only mode is off.",
+  "开启后整理新通知和已收录的待播消息；已播完或已处理的消息不会重新入队。": "Organize new notifications and existing pending messages. Completed or handled messages stay out of the queue.",
+  "合并同一发件人的连续通知": "Merge consecutive notifications from the same sender",
+  "每个应用和发件人分别计时，新消息重新开始等待。合并后只显示一个条目，正文按时间排序；无法识别发件人时单独保留。": "Each app and sender has a separate timer, restarted by new messages. Show one merged entry with originals in chronological order. Keep unknown senders separate.",
+  "此应用仅播报发件人，不朗读正文。": "This app announces senders only and does not read message bodies."
 }

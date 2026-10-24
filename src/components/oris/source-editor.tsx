@@ -1,3 +1,4 @@
+import { NotificationOptions } from "@/components/oris/notification-options"
 import { systemText, t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
 // Create and edit message sources: notifications, email, and external requests.
@@ -92,12 +93,20 @@ export function SourceEditor({
   const draftToken = useRef<string | null>(null)
   const [name, setName] = useState(source?.name || "")
   const [enabled, setEnabled] = useState(source?.enabled ?? true)
-  const [summary, setSummary] = useState(source?.summary_enabled ?? true)
+  const [senderOnly, setSenderOnly] = useState(
+    source?.config.sender_only === true
+  )
+  const [summary, setSummary] = useState(
+    source?.summary_enabled ?? kind !== "notification"
+  )
   const [debounce, setDebounce] = useState(
-    source?.config.debounce_enabled === true
+    source?.config.debounce_enabled === true ||
+      (kind === "notification" && source?.config.debounce_enabled !== false)
   )
   const [debounceSeconds, setDebounceSeconds] = useState(
-    Number(source?.config.debounce_seconds ?? 5)
+    Number(
+      source?.config.debounce_seconds ?? (kind === "notification" ? 30 : 5)
+    )
   )
   const [host, setHost] = useState(configString(source, "host"))
   const [port, setPort] = useState(Number(source?.config.port || 993))
@@ -212,12 +221,21 @@ export function SourceEditor({
     if (kind === "notification") {
       const ids = source ? [bundleId].filter(Boolean) : selectedApps
       if (!ids.length) return
+      const options = {
+        summary_enabled: summary,
+        sender_only: senderOnly,
+        debounce_enabled: debounce,
+        debounce_seconds: debounceSeconds,
+      }
       const ok = await perform(
         "source-save",
         () =>
-          source
-            ? api.saveNotificationApps(ids, source.id, draftRevision.current)
-            : api.saveNotificationApps(ids, null),
+          api.saveNotificationApps(
+            ids,
+            source?.id ?? null,
+            source ? draftRevision.current : undefined,
+            options
+          ),
         source ? t("通知应用已更新") : t("通知应用已添加")
       )
       if (ok) close()
@@ -307,7 +325,10 @@ export function SourceEditor({
           }}
         >
           <div className="dialog-form">
-            <fieldset disabled={mailBusy} className="m-0 min-w-0 border-0 p-0">
+            <fieldset
+              disabled={mailBusy || pending.has("source-save")}
+              className="m-0 min-w-0 border-0 p-0"
+            >
               <Tabs
                 className="editor-tabs"
                 value={editorSection}
@@ -378,6 +399,23 @@ export function SourceEditor({
                           spellCheck={false}
                         />
                       </>
+                    )}
+                    {kind === "notification" && (
+                      <NotificationOptions
+                        value={{
+                          summary_enabled: summary,
+                          sender_only: senderOnly,
+                          debounce_enabled: debounce,
+                          debounce_seconds: debounceSeconds,
+                        }}
+                        onChange={(value) => {
+                          setSummary(value.summary_enabled)
+                          setSenderOnly(value.sender_only)
+                          setDebounce(value.debounce_enabled)
+                          setDebounceSeconds(value.debounce_seconds)
+                        }}
+                        aiConfigured={snapshot.secret_status.summary}
+                      />
                     )}
                     {kind === "notification" && (
                       <AppPicker

@@ -120,6 +120,9 @@ it("selects notification apps without requiring a name or bundle ID", async () =
   )
   fireEvent.click(screen.getByRole("button", { name: "添加" }))
   fireEvent.click(await screen.findByRole("button", { name: "日历" }))
+  expect(
+    screen.getByRole("switch", { name: "使用 AI 整理消息" })
+  ).toHaveAttribute("aria-checked", "false")
   expect(screen.getByRole("button", { name: "保存来源" })).toBeEnabled()
   expect(screen.queryByLabelText("来源名称")).toBeNull()
   expect(screen.queryByLabelText("手动填写应用标识")).toBeNull()
@@ -509,4 +512,90 @@ it("consumes an explicit mail-review return once, then honors later tab choices"
     "true"
   )
   expect(screen.queryByRole("dialog")).toBeNull()
+})
+
+it("saves notification speech options atomically and keeps the AI preference under sender-only mode", async () => {
+  const source = {
+    id: "wechat",
+    revision: 4,
+    name: "微信",
+    kind: "notification" as const,
+    enabled: true,
+    sensitivity: "normal",
+    summary_enabled: false,
+    token_hint: null,
+    created_at: 1,
+    config: { bundle_id: "com.tencent.xinWeChat" },
+  }
+  vi.mocked(api.snapshot).mockResolvedValue({
+    ...previewSnapshot,
+    sources: [source],
+  })
+  const save = vi
+    .spyOn(api, "saveNotificationApps")
+    .mockResolvedValue(undefined)
+  render(
+    <WorkspaceProvider>
+      <ConnectionsPage initialSection="notification" />
+    </WorkspaceProvider>
+  )
+  fireEvent.click(await screen.findByRole("button", { name: "编辑 微信" }))
+  const ai = screen.getByRole("switch", { name: "使用 AI 整理消息" })
+  expect(ai).toHaveAttribute("aria-checked", "false")
+  expect(screen.getByLabelText("等待后续消息（秒）")).toHaveValue(30)
+  fireEvent.click(ai)
+  fireEvent.click(screen.getByRole("switch", { name: "仅播报发件人" }))
+  expect(ai).toBeDisabled()
+  expect(ai).toHaveAttribute("aria-checked", "true")
+  expect(save).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole("button", { name: "保存来源" }))
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(["com.tencent.xinWeChat"], "wechat", 4, {
+      summary_enabled: true,
+      sender_only: true,
+      debounce_enabled: true,
+      debounce_seconds: 30,
+    })
+  )
+  save.mockRestore()
+})
+
+it("retains notification form values on save failure", async () => {
+  const source = {
+    id: "wechat",
+    name: "微信",
+    kind: "notification" as const,
+    enabled: true,
+    sensitivity: "normal",
+    summary_enabled: false,
+    token_hint: null,
+    created_at: 1,
+    config: { bundle_id: "com.tencent.xinWeChat" },
+  }
+  vi.mocked(api.snapshot).mockResolvedValue({
+    ...previewSnapshot,
+    sources: [source],
+  })
+  const save = vi
+    .spyOn(api, "saveNotificationApps")
+    .mockRejectedValue(new Error("Save failed"))
+  render(
+    <WorkspaceProvider>
+      <ConnectionsPage initialSection="notification" />
+    </WorkspaceProvider>
+  )
+  fireEvent.click(await screen.findByRole("button", { name: "编辑 微信" }))
+  fireEvent.click(screen.getByRole("switch", { name: "仅播报发件人" }))
+  fireEvent.change(screen.getByLabelText("等待后续消息（秒）"), {
+    target: { value: "45" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "保存来源" }))
+  await waitFor(() => expect(save).toHaveBeenCalled())
+  expect(screen.getByRole("dialog")).toBeVisible()
+  expect(screen.getByRole("switch", { name: "仅播报发件人" })).toHaveAttribute(
+    "aria-checked",
+    "true"
+  )
+  expect(screen.getByLabelText("等待后续消息（秒）")).toHaveValue(45)
+  save.mockRestore()
 })

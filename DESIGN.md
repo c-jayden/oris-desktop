@@ -14,7 +14,10 @@ Chinese UI labels use actionable errors and original-source context.
 - Keep failed summaries pending, with retry and explicit original playback.
 - Keep optional history unlock separate from speech and source connectivity.
 - Show capability-specific setup and failures; no global permission wall.
-- Remove public/private classes and their confirmation flow from the UI.
+- Keep legacy sensitivity classes out of the UI. Notification source editors
+  expose AI organization, sender-only announcements, and per-sender debounce.
+  Sender-only mode explains local body retention and disables AI organization
+  without discarding the saved AI preference.
 
 ## Visual system implemented in source
 

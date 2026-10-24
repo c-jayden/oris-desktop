@@ -175,7 +175,11 @@ export function ConnectionsPage({
               {sourceReady(snapshot, source) && (
                 <Badge variant="success">{t("已就绪")}</Badge>
               )}
-              {source.summary_enabled && (
+              {source.kind === "notification" &&
+                source.config.sender_only === true && (
+                  <Badge variant="secondary">{t("仅播报发件人")}</Badge>
+                )}
+              {source.summary_enabled && source.config.sender_only !== true && (
                 <Badge variant="secondary">{t("AI 摘要")}</Badge>
               )}
             </div>

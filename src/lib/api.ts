@@ -59,6 +59,13 @@ function messageRow(row: Job): Job {
     : row
 }
 
+export type NotificationOptionsValue = {
+  summary_enabled: boolean
+  sender_only: boolean
+  debounce_enabled: boolean
+  debounce_seconds: number
+}
+
 export const api = {
   onQuitFailed: (callback: (error: string) => void) =>
     desktopAvailable()
@@ -136,12 +143,14 @@ export const api = {
   saveNotificationApps: (
     bundle_ids: string[],
     source_id: string | null,
-    revision?: number
+    revision?: number,
+    options?: NotificationOptionsValue
   ) =>
     command<void>("save_notification_apps", {
       bundle_ids,
       source_id,
       revision,
+      options,
     }),
   recheckNotifications: () => command<void>("recheck_notifications"),
   removeSecret: (name: string, revision = 0) =>

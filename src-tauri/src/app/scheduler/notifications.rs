@@ -12,6 +12,7 @@ pub(super) async fn notification_loop(core: Arc<Core>) {
     let mut cursor = stored.unwrap_or_else(now_ms);
     let mut was_enabled = false;
     let mut first_iteration = true;
+    let mut last_collection = Value::Null;
     loop {
         let observed_epoch = core.refresh_epoch.load(Ordering::SeqCst);
         let enabled = core.settings.read().await.notifications_enabled;
@@ -22,6 +23,7 @@ pub(super) async fn notification_loop(core: Arc<Core>) {
                 json!({"available":false,"status":"error","message":"无法读取通知权限","apps":[]}),
             );
         core.runtime.lock().await.notification_access = status.clone();
+        core.runtime.lock().await.notification_access["last_collection"] = last_collection.clone();
         if enabled && status["available"].as_bool().unwrap_or(false) {
             if !was_enabled && !first_iteration {
                 cursor = now_ms();
@@ -31,9 +33,42 @@ pub(super) async fn notification_loop(core: Arc<Core>) {
                 tokio::task::spawn_blocking(move || notifications::collect_since(since)).await;
 
             match result {
-                Ok(Ok(mut items)) => {
-                    core.runtime.lock().await.notification_access["message"] =
-                        json!("通知检查完成");
+                Ok(Ok(batch)) => {
+                    let warning = batch.warning();
+                    let mut diagnostics =
+                        serde_json::to_value(&batch.diagnostics).unwrap_or_default();
+                    diagnostics["checked_at"] = json!(now_ms());
+                    diagnostics["since"] = json!(since);
+                    let mut items = batch.items;
+                    let mut origins = std::collections::BTreeMap::<String, usize>::new();
+                    for item in &items {
+                        // Diagnostics contain bundle identifiers and counts, never notification text.
+                        let origin = if item.source.len() <= 255
+                            && item
+                                .source
+                                .bytes()
+                                .all(|byte| byte.is_ascii_alphanumeric() || b"._-:".contains(&byte))
+                        {
+                            item.source.as_str()
+                        } else {
+                            "unknown"
+                        };
+                        if origins.len() < 64 || origins.contains_key(origin) {
+                            *origins.entry(origin.to_owned()).or_default() += 1;
+                        }
+                    }
+                    diagnostics["origins"] = json!(origins);
+                    diagnostics["matched_items"] = json!(0);
+                    {
+                        let mut runtime = core.runtime.lock().await;
+                        runtime.notification_access["message"] =
+                            json!(warning.as_deref().unwrap_or("通知检查完成"));
+                        if warning.is_some() {
+                            runtime.notification_access["database"] = json!(false);
+                            runtime.notification_access["database_status"] = json!("read_error");
+                            runtime.notification_access["status"] = json!("banner_only");
+                        }
+                    }
                     items.sort_by_key(|n| n.timestamp);
                     let sources = match core.db.sources().await {
                         Ok(s) => s,
@@ -48,9 +83,15 @@ pub(super) async fn notification_loop(core: Arc<Core>) {
                         if let Some(source) = sources.iter().find(|s| {
                             s.enabled
                                 && s.kind == "notification"
-                                && s.config.get("bundle_id").and_then(Value::as_str)
-                                    == Some(&item.source)
+                                && s.config
+                                    .get("bundle_id")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|bundle_id| {
+                                        app_identifiers_match(bundle_id, &item.source)
+                                    })
                         }) {
+                            diagnostics["matched_items"] =
+                                json!(diagnostics["matched_items"].as_u64().unwrap_or(0) + 1);
                             let mut body = item.body;
                             if body.chars().count() > 9900 {
                                 body = body.chars().take(9850).collect::<String>()
@@ -73,6 +114,10 @@ pub(super) async fn notification_loop(core: Arc<Core>) {
                         }
                         next_cursor = next_cursor.max(item.timestamp);
                     }
+                    diagnostics["cursor"] = json!(next_cursor);
+                    last_collection = diagnostics;
+                    core.runtime.lock().await.notification_access["last_collection"] =
+                        last_collection.clone();
                     match core
                         .db
                         .set_meta("notification_cursor", &next_cursor.to_string())
@@ -124,4 +169,33 @@ pub(super) async fn notification_loop(core: Arc<Core>) {
     }
 }
 
-// Keep at most one email worker running for each enabled account source.
+// macOS Notification Center may lowercase an application's bundle identifier.
+// Keep Windows application identifiers unchanged.
+fn app_identifiers_match(configured: &str, captured: &str) -> bool {
+    if cfg!(target_os = "macos") {
+        configured.eq_ignore_ascii_case(captured)
+    } else {
+        configured == captured
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::app_identifiers_match;
+
+    #[test]
+    fn matches_notification_centers_lowercase_wechat_identifier_only() {
+        assert!(app_identifiers_match(
+            "com.tencent.xinWeChat",
+            "com.tencent.xinwechat"
+        ));
+        assert!(!app_identifiers_match(
+            "com.tencent.xinWeChat",
+            "com.tencent.xinwechat.helper"
+        ));
+        assert!(!app_identifiers_match(
+            "com.tencent.xinWeChat",
+            "com.example.chat"
+        ));
+    }
+}

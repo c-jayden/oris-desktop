@@ -18,6 +18,33 @@ pub struct CapturedNotification {
     pub timestamp: i64,
 }
 
+// Collection health is separate from permission availability. Never include message text.
+#[derive(Default, Debug, Serialize)]
+pub struct CollectionDiagnostics {
+    pub database_read: bool,
+    pub database_error: Option<String>,
+    pub records_scanned: usize,
+    pub invalid_payloads: usize,
+    pub empty_payloads: usize,
+    pub unknown_sources: usize,
+    pub database_items: usize,
+    pub banner_items: usize,
+}
+
+pub struct NotificationBatch {
+    pub items: Vec<CapturedNotification>,
+    pub diagnostics: CollectionDiagnostics,
+}
+
+impl NotificationBatch {
+    pub fn warning(&self) -> Option<String> {
+        self.diagnostics
+            .database_error
+            .as_ref()
+            .map(|error| format!("通知历史读取失败，当前仅尝试采集可见横幅：{error}"))
+    }
+}
+
 // Try known macOS storage locations; the location can change between OS versions.
 fn candidates() -> Vec<PathBuf> {
     let Some(home) = std::env::var_os("HOME") else {
@@ -149,30 +176,36 @@ fn diagnostic(reason: &str, accessibility: bool, readable: bool) -> Value {
         "database":database,"accessibility":accessibility,"full_disk_access":readable,"apps":[],"message":message,"detail":message})
 }
 
-pub fn collect_since(timestamp_ms: i64) -> Result<Vec<CapturedNotification>, String> {
+pub fn collect_since(timestamp_ms: i64) -> Result<NotificationBatch, String> {
     #[cfg(target_os = "windows")]
     {
-        return super::windows_notifications::collect_since(timestamp_ms);
+        return super::windows_notifications::collect_since(timestamp_ms).map(|items| {
+            NotificationBatch {
+                items,
+                diagnostics: CollectionDiagnostics::default(),
+            }
+        });
     }
     #[cfg(not(target_os = "windows"))]
     {
         crate::platform::native::set_notifications_enabled(true);
         let mut output = Vec::new();
         let mut database_errors = Vec::new();
-        let mut database_read = false;
+        let mut diagnostics = CollectionDiagnostics::default();
         for path in candidates() {
             if !path.exists() {
                 continue;
             }
-            match read_database(&path, timestamp_ms) {
+            match read_database(&path, timestamp_ms, &mut diagnostics) {
                 Ok(items) => {
                     output.extend(items);
-                    database_read = true;
+                    diagnostics.database_read = true;
                     break;
                 }
                 Err(error) => database_errors.push(error),
             }
         }
+        diagnostics.database_items = output.len();
         #[cfg(target_os = "macos")]
         unsafe {
             if let Ok(value) = crate::platform::native::ffi::take_json(
@@ -191,13 +224,25 @@ pub fn collect_since(timestamp_ms: i64) -> Result<Vec<CapturedNotification>, Str
             .get("accessibility")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        if !database_read && !accessibility && output.is_empty() {
+        if !diagnostics.database_read && !accessibility && output.is_empty() {
             return Err(database_errors.first().cloned().unwrap_or_else(|| {
                 "通知历史暂不可读取，请重新检测。系统权限、存储路径和格式都可能影响读取。".into()
             }));
         }
+        diagnostics.banner_items = output.len() - diagnostics.database_items;
+        if !diagnostics.database_read {
+            diagnostics.database_error = Some(
+                database_errors
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| "未找到可读取的通知历史".into()),
+            );
+        }
         output.sort_by_key(|item| item.timestamp);
-        Ok(deduplicate(output))
+        Ok(NotificationBatch {
+            items: deduplicate(output),
+            diagnostics,
+        })
     }
 }
 
@@ -214,7 +259,11 @@ fn columns(connection: &Connection, table: &str) -> Result<HashSet<String>, Stri
 }
 
 // Use a consistent snapshot so a live system write does not mix old and new data.
-fn read_database(path: &Path, since: i64) -> Result<Vec<CapturedNotification>, String> {
+fn read_database(
+    path: &Path,
+    since: i64,
+    diagnostics: &mut CollectionDiagnostics,
+) -> Result<Vec<CapturedNotification>, String> {
     let external = open_readonly(path)?;
     let page_size: i64 = external
         .query_row("PRAGMA page_size", [], |row| row.get(0))
@@ -247,11 +296,20 @@ fn read_database(path: &Path, since: i64) -> Result<Vec<CapturedNotification>, S
     snapshot
         .execute_batch("PRAGMA temp_store = MEMORY; PRAGMA query_only = ON;")
         .map_err(|e| e.to_string())?;
-    read_snapshot(&snapshot, since)
+    read_snapshot_diagnosed(&snapshot, since, diagnostics)
 }
 
 // Check the available columns before reading a supported notification layout.
+#[cfg(test)]
 fn read_snapshot(connection: &Connection, since: i64) -> Result<Vec<CapturedNotification>, String> {
+    read_snapshot_diagnosed(connection, since, &mut CollectionDiagnostics::default())
+}
+
+fn read_snapshot_diagnosed(
+    connection: &Connection,
+    since: i64,
+    diagnostics: &mut CollectionDiagnostics,
+) -> Result<Vec<CapturedNotification>, String> {
     let record = columns(connection, "record")?;
     if !record.contains("data") {
         return Err(
@@ -322,6 +380,7 @@ fn read_snapshot(connection: &Connection, since: i64) -> Result<Vec<CapturedNoti
             .map_err(|e| e.to_string())?;
         while let Some(row) = rows.next().map_err(|e| e.to_string())? {
             page_count += 1;
+            diagnostics.records_scanned += 1;
             // Advance past malformed/empty payloads too; they must not stall paging.
             cursor_rowid = row.get(4).map_err(|e| e.to_string())?;
             cursor_timestamp = Some(row.get(5).map_err(|e| e.to_string())?);
@@ -337,6 +396,7 @@ fn read_snapshot(connection: &Connection, since: i64) -> Result<Vec<CapturedNoti
                 continue;
             }
             let Ok(plist) = Plist::from_reader(Cursor::new(&bytes)) else {
+                diagnostics.invalid_payloads += 1;
                 continue;
             };
             let expanded = expand_archive(&plist);
@@ -349,6 +409,7 @@ fn read_snapshot(connection: &Connection, since: i64) -> Result<Vec<CapturedNoti
                 .collect::<Vec<_>>()
                 .join("\n");
             if title.is_empty() && body.is_empty() {
+                diagnostics.empty_payloads += 1;
                 continue;
             }
             let source = row
@@ -363,6 +424,9 @@ fn read_snapshot(connection: &Connection, since: i64) -> Result<Vec<CapturedNoti
                     )
                 })
                 .unwrap_or_else(|| "unknown".into());
+            if source == "unknown" {
+                diagnostics.unknown_sources += 1;
+            }
             let id = match row.get_ref(0).map_err(|e| e.to_string())? {
                 rusqlite::types::ValueRef::Blob(bytes) => {
                     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -526,6 +590,13 @@ impl NotificationDedupe {
         mut items: Vec<CapturedNotification>,
         now: Instant,
     ) -> Vec<CapturedNotification> {
+        // Database origins can be lowercase while Accessibility returns the
+        // installed bundle's mixed-case identifier. Pair the same application
+        // across both channels, without changing stable delivery/receipt IDs.
+        #[cfg(target_os = "macos")]
+        for item in &mut items {
+            item.source.make_ascii_lowercase();
+        }
         const PAIR_WINDOW_MS: u64 = 3_000;
         const RECENT_LIMIT: usize = 2_048;
         const RECENT_TTL: Duration = Duration::from_secs(120);

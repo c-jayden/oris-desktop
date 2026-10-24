@@ -106,7 +106,8 @@ impl Database {
         );
         self.call(move |c| {
             let mut job = job_from(c, &id)?;
-            if job.status != "pending_summary"
+            if notification_policy::has_private(c, &job)?
+                || job.status != "pending_summary"
                 || job.handled
                 || job.deleted
                 || job.summary_retry.attempt_id.as_deref() != Some(&token)
@@ -147,7 +148,10 @@ impl Database {
         let (id, key) = (id.to_owned(), key.to_owned());
         self.call(move |c| {
             let mut job = job_from(c, &id)?;
-            if job.content.input_key != key || job.deleted {
+            if notification_policy::has_private(c, &job)?
+                || job.content.input_key != key
+                || job.deleted
+            {
                 return Ok(None);
             }
             if job.content.translation_key != config_key {

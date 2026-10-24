@@ -14,6 +14,9 @@ impl Database {
         let id = id.to_owned();
         self.call(move |c| {
             let mut job = job_from(c, &id)?;
+            if notification_policy::has_private(c, &job)? {
+                return Err("此应用仅播报发件人，不对正文使用 AI".into());
+            }
             if job.deleted || job.replay_of.is_some() {
                 return Err("原记录不可用".into());
             }
@@ -73,7 +76,8 @@ impl Database {
         let (id, key, token) = (id.to_owned(), key.to_owned(), token.to_owned());
         self.call(move |c| {
             let mut job = job_from(c, &id)?;
-            if job.deleted
+            if notification_policy::has_private(c, &job)?
+                || job.deleted
                 || job.content.reading.key != key
                 || job.content.reading.token.as_deref() != Some(&token)
             {
@@ -105,7 +109,8 @@ impl Database {
         let (id, key, token) = (id.to_owned(), key.to_owned(), token.to_owned());
         self.call(move |c| {
             let mut job = job_from(c, &id)?;
-            if job.deleted
+            if notification_policy::has_private(c, &job)?
+                || job.deleted
                 || job.content.reading.key != key
                 || job.content.reading.token.as_deref() != Some(&token)
             {
@@ -127,7 +132,8 @@ impl Database {
         let (id, key, token) = (id.to_owned(), key.to_owned(), token.to_owned());
         self.call(move |c| {
             let mut job = job_from(c, &id)?;
-            if job.deleted
+            if notification_policy::has_private(c, &job)?
+                || job.deleted
                 || job.content.reading.key != key
                 || job.content.reading.token.as_deref() != Some(&token)
             {

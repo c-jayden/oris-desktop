@@ -53,6 +53,7 @@ pub(super) async fn translation_loop(core: Arc<Core>) {
                             let core = core.clone();
                             let saved = settings.clone();
                             let credential = credential.clone();
+                            let privacy_job = current.clone();
                             async move {
                                 let check = || async {
                                     let active = core.settings.read().await;
@@ -61,7 +62,12 @@ pub(super) async fn translation_loop(core: Arc<Core>) {
                                         .flatten()
                                         .map(|s| crate::storage::db::token_hash(&s))
                                         .unwrap_or_default();
-                                    active.output_language == saved.output_language
+                                    !core
+                                        .db
+                                        .job_has_private_notifications(&privacy_job)
+                                        .await
+                                        .unwrap_or(true)
+                                        && active.output_language == saved.output_language
                                         && active.summary.base_url == saved.summary.base_url
                                         && active.summary.model == saved.summary.model
                                         && active.summary.context_tokens

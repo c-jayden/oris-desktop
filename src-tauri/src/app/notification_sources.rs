@@ -8,7 +8,11 @@ pub fn plan(
     ids: &[String],
     edit: Option<&str>,
     catalog: &[Value],
+    options: Option<&crate::domain::notification_policy::NotificationOptions>,
 ) -> Result<Vec<Source>, String> {
+    if let Some(options) = options {
+        options.validate()?;
+    }
     if ids.is_empty() || ids.len() > 100 || (edit.is_some() && ids.len() != 1) {
         return Err("请选择系统应用，编辑时只能选择一个应用".into());
     }
@@ -58,6 +62,9 @@ pub fn plan(
         });
         source.name = name.into();
         source.config["bundle_id"] = json!(id);
+        if let Some(options) = options {
+            options.apply(&mut source);
+        }
         output.push(source);
     }
     Ok(output)
@@ -77,13 +84,14 @@ mod tests {
             &["com.example.a".into(), "com.example.a".into()],
             None,
             &apps,
+            None,
         )
         .unwrap();
         assert_eq!(sources.len(), 1);
         sources[0].enabled = false;
         sources[0].summary_enabled = true;
         sources[0].config["include_keywords"] = json!(["keep"]);
-        assert!(plan(&sources, &["com.example.a".into()], None, &apps)
+        assert!(plan(&sources, &["com.example.a".into()], None, &apps, None)
             .unwrap()
             .is_empty());
         let edited = plan(
@@ -91,6 +99,7 @@ mod tests {
             &["com.example.b".into()],
             Some(&sources[0].id),
             &apps,
+            None,
         )
         .unwrap();
         assert_eq!(edited[0].id, sources[0].id);
@@ -98,6 +107,6 @@ mod tests {
         assert!(edited[0].summary_enabled);
         assert_eq!(edited[0].config["include_keywords"], json!(["keep"]));
         assert_eq!(edited[0].name, "B");
-        assert!(plan(&[], &["not-installed".into()], None, &apps).is_err());
+        assert!(plan(&[], &["not-installed".into()], None, &apps, None).is_err());
     }
 }

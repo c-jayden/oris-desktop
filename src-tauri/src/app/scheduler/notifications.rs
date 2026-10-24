@@ -98,9 +98,15 @@ pub(super) async fn notification_loop(core: Arc<Core>) {
                                     + "\n[通知正文超出长度上限，已截断]";
                             }
                             let input = Incoming {
-                                title: item.title,
+                                title: item.title.clone(),
                                 body,
-                                conversation_id: String::new(),
+                                conversation_id:
+                                    crate::domain::notification_policy::conversation_key(
+                                        source,
+                                        &item.title,
+                                        item.sender.as_deref(),
+                                    ),
+                                notification_time: Some(item.timestamp),
                                 event_id: Some(item.id),
                                 ..Default::default()
                             };

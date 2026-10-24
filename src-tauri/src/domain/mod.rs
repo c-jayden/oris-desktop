@@ -15,3 +15,5 @@ pub(crate) mod content;
 pub(crate) mod reading;
 
 pub(crate) mod operation;
+
+pub(crate) mod notification_policy;

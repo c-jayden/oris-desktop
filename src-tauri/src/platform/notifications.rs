@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CapturedNotification {
+    #[serde(default)]
+    pub sender: Option<String>,
     pub id: String,
     pub source: String,
     pub title: String,
@@ -438,6 +440,7 @@ fn read_snapshot_diagnosed(
                 _ => cursor_rowid.to_string(),
             };
             output.push(CapturedNotification {
+                sender: find_text(&expanded, &["senderName", "senderDisplayName"], 0),
                 id: format!("db-{source}-{id}"),
                 source,
                 title: title.chars().take(2048).collect(),

@@ -19,6 +19,7 @@ fn fixture_payload() -> Vec<u8> {
 
 fn fixture_item(id: &str, timestamp: i64) -> CapturedNotification {
     CapturedNotification {
+        sender: None,
         id: id.into(),
         source: "com.example.chat".into(),
         title: "Hello".into(),

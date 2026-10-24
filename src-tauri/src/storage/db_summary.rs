@@ -41,7 +41,8 @@ impl Database {
         let id = id.to_owned();
         self.call(move |c| {
             let mut job = job_from(c, &id)?;
-            if job.status != "pending_summary"
+            if notification_policy::has_private(c, &job)?
+                || job.status != "pending_summary"
                 || job.handled
                 || job.event_ids != expected_events
                 || job.ready_at > now

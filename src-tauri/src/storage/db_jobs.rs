@@ -87,6 +87,7 @@ impl Database {
                     }
                 }
             }
+            out.sort_by_key(|event| event.created_at);
             Ok(out)
         })
         .await
@@ -194,6 +195,7 @@ impl Database {
             }
             // Compare request content when the same source sends the same request key again.
             let mut fingerprint_input=input.clone();fingerprint_input.mail_identity=None;
+            if source.kind=="notification" { fingerprint_input.conversation_id.clear(); fingerprint_input.notification_time=None; }
             let fingerprint = token_hash(&format!("{kind}:{}", encode(&fingerprint_input)?));
             let key = key.or_else(|| input.event_id.clone());
             if let Some(k) = &key {
@@ -211,6 +213,7 @@ impl Database {
                 }
             }
             let now = now_ms();
+            let merge_seconds = if source.kind=="notification" {crate::domain::notification_policy::debounce_seconds(&source)} else {merge_seconds};
             let body = if kind == "speak" { input.text.clone() }
                 else if !input.body.trim().is_empty() { input.body.clone() }
                 else if !input.text.trim().is_empty() { input.text.clone() }
@@ -224,7 +227,7 @@ impl Database {
             if keywords("urgent_keywords").iter().any(|v| haystack.contains(v)) { priority="urgent".into(); }
             let includes = keywords("include_keywords");
             let filtered = kind == "event" && source.kind != "sms" && (keywords("exclude_keywords").iter().any(|v| haystack.contains(v)) || (!includes.is_empty() && !includes.iter().any(|v| haystack.contains(v))));
-            let ev = EventRecord { mail_date:input.mail_date.clone(), mail_identity:input.mail_identity.clone(), source_kind:source.kind.clone(), id:uuid::Uuid::new_v4().to_string(), source_id:source.id.clone(), source:source.name.clone(), title:title.clone(), body:body.clone(), conversation_id:input.conversation_id.clone(), priority:priority.clone(), sensitivity:sensitivity.clone(), created_at:now, handled:false };
+            let ev = EventRecord { mail_date:input.mail_date.clone(), mail_identity:input.mail_identity.clone(), source_kind:source.kind.clone(), id:uuid::Uuid::new_v4().to_string(), source_id:source.id.clone(), source:source.name.clone(), title:title.clone(), body:body.clone(), conversation_id:input.conversation_id.clone(), priority:priority.clone(), sensitivity:sensitivity.clone(), created_at:if source.kind=="notification" {input.notification_time.unwrap_or(now).min(now)} else {now}, handled:false };
             if kind=="event" && source.kind=="webhook" && source.config.get("debounce_enabled").and_then(serde_json::Value::as_bool)==Some(true){
                 let expires=input.ttl_seconds.map(|s|now+(s.min(604800)*1000) as i64);
                 let job=external_batches::stage(&tx,&source,ev,key,fingerprint,expires,filtered,now)?;
@@ -248,15 +251,17 @@ impl Database {
             // A new batch gets a fixed deadline. New messages must not keep delaying it forever.
             let ready = now + if !filtered && kind == "event" && priority == "normal" { (merge_seconds*1000) as i64 } else { 0 };
             let creates_job=merged.is_none();
+            let job_title = if source.kind=="notification" {crate::domain::notification_policy::event_sender(&source,&ev).unwrap_or_else(||title.clone())} else {title.clone()};
             let mut j = merged.unwrap_or_else(|| Job { replay_of:None,playback_run_id:String::new(),playback_history:Default::default(), content:Default::default(), speech:Default::default(), summary_retry: Default::default(), mail_presentations: Vec::new(), output_language: input.notice_language.clone(),
                 summary_event_ids: Vec::new(), summary_mode: None, archived: false, deleted: false,
-                id:uuid::Uuid::new_v4().to_string(), source_id:source.id.clone(), source_name:source.name.clone(), kind:if input.mail_notice.is_some(){"mail_notice".into()}else{kind.clone()}, title:title.clone(), text:String::new(), original_text:String::new(), event_ids:vec![], status:"queued".into(), wait_reason:None, error:None, priority:priority.clone(), sensitivity:sensitivity.clone(), created_at:now, updated_at:now, ready_at:ready, merge_until:ready, expires_at:input.ttl_seconds.map(|s| now+(s.min(604800)*1000) as i64), handled:false,
+                id:uuid::Uuid::new_v4().to_string(), source_id:source.id.clone(), source_name:source.name.clone(), kind:if input.mail_notice.is_some(){"mail_notice".into()}else{kind.clone()}, title:job_title, text:String::new(), original_text:String::new(), event_ids:vec![], status:"queued".into(), wait_reason:None, error:None, priority:priority.clone(), sensitivity:sensitivity.clone(), created_at:now, updated_at:now, ready_at:ready, merge_until:ready, expires_at:input.ttl_seconds.map(|s| now+(s.min(604800)*1000) as i64), handled:false,
             });
+            if source.kind=="notification" && !creates_job { j.ready_at=ready; j.merge_until=ready; }
             if !j.original_text.is_empty() { j.original_text.push_str("\n\n"); }
             j.original_text.push_str(&body);
             if filtered { j.status="skipped".into(); j.text=j.original_text.clone(); j.wait_reason=Some("已按来源关键词规则过滤，原文保留".into()); }
             else if let Some(notice)=&input.mail_notice {j.output_language=input.notice_language.clone();j.status="queued".into();j.text=notice.clone();j.summary_mode=Some("notice".into());}
-            else if kind == "event" { j.summary_mode=None; j.status="pending_summary".into(); j.text.clear(); if !source.summary_enabled { j.wait_reason=Some("未启用 AI 整理；消息已保留，不自动播报原文".into()); } }
+            else if kind == "event" { j.summary_mode=None; j.status="pending_summary".into(); j.text.clear(); if !source.summary_enabled && !crate::domain::notification_policy::sender_only(&source) { j.wait_reason=Some("未启用 AI 整理；消息已保留，不自动播报原文".into()); } }
             else { j.status="queued".into(); j.text=j.original_text.clone(); j.summary_mode=None; }
             j.event_ids.push(ev.id.clone()); j.updated_at=now;
             tx.execute("INSERT INTO events(id,source_id,created_at,data) VALUES(?1,?2,?3,?4)",params![ev.id,source.id,now,encode(&ev)?]).map_err(error)?;
@@ -268,7 +273,7 @@ impl Database {
                 link_mail_receipt(&tx,identity,&j)?;
             }}
             if !matches!(j.status.as_str(),"skipped"|"buffered") {
-                automation::publish(&tx,&format!("message.received:{}",ev.id),"message.received",Some(&j.source_id),serde_json::json!({"job_id":j.id,"title":j.title,"text":j.original_text}))?;
+                automation::publish(&tx,&format!("message.received:{}",ev.id),"message.received",Some(&j.source_id),serde_json::json!({"job_id":j.id,"title":j.title,"text":if crate::domain::notification_policy::sender_only(&source) {crate::domain::notification_policy::announcement(&source,std::slice::from_ref(&ev),"zh")} else {j.original_text.clone()}}))?;
             }
             // Publish the event, job, receipt and execution intents together.
             tx.commit().map_err(error)?;

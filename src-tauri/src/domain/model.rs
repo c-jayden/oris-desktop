@@ -413,6 +413,8 @@ impl Default for Playback {
 // Input from an external caller. Validate it and apply source rules before saving.
 pub struct Incoming {
     #[serde(skip)]
+    pub notification_time: Option<i64>,
+    #[serde(skip)]
     pub mail_date: Option<String>,
     #[serde(skip)]
     pub mail_notice: Option<String>,
@@ -432,6 +434,7 @@ pub struct Incoming {
 impl Default for Incoming {
     fn default() -> Self {
         Self {
+            notification_time: None,
             mail_date: None,
             text: String::new(),
             title: String::new(),

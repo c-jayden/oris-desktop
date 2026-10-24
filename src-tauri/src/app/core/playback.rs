@@ -50,17 +50,19 @@ impl Core {
                 self.player_action("pause").await?;
             }
             "play_original" => {
+                let mut rt = self.runtime.lock().await;
+                if self.db.job_has_private_notifications(&j).await? {
+                    return Err("此应用仅播报发件人；如需朗读正文，请先关闭该选项".into());
+                }
                 if j.kind != "event" {
                     return Err("请从原消息中选择播放原文".into());
                 }
                 if native::snapshot()["locked"].as_bool().unwrap_or(true) {
                     return Err("请先解锁电脑".into());
                 }
-                let rt = self.runtime.lock().await;
                 if rt.playback.job_id.is_some() {
                     return Err("请先结束当前播放".into());
                 }
-                drop(rt);
                 if j.original_text.chars().count() > 10000 {
                     return Err("原文超过手动播报预算，完整正文已保留；请使用简报与详细要点".into());
                 }
@@ -78,11 +80,27 @@ impl Core {
                         None,
                     )
                     .await?;
-                let mut rt = self.runtime.lock().await;
+                if self
+                    .db
+                    .source(&j.source_id)
+                    .await
+                    .is_ok_and(|source| source.kind == "notification")
+                {
+                    let ids = j.event_ids.clone();
+                    self.db
+                        .edit_job(&raw.id, move |job| {
+                            job.event_ids = ids;
+                            Ok(())
+                        })
+                        .await?;
+                }
                 rt.manual_grant = Some(raw.id);
                 rt.user_paused = false;
             }
             "play" | "replay" => {
+                if !self.db.notification_playback_allowed(&j).await? {
+                    return Err("此应用已改为仅播报发件人，旧正文播报不可重播".into());
+                }
                 let locked = native::snapshot()
                     .get("locked")
                     .and_then(Value::as_bool)

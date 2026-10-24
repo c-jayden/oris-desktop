@@ -14,6 +14,7 @@
     "fixture_bundle_registration_removed": true,
     "predecessors_archived_outside_searchable_application_root": true,
     "online_legacy_archive_preserves_owner_journal_credentials_and_reminders": true,
+    "upgrade_from_installed_cli": true,
     "missing_explicit_path_cannot_stop_bound_default_owner": true
   },
   "limits": [

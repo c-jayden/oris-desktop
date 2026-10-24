@@ -1,0 +1,91 @@
+{
+  "date": "2026-10-24",
+  "source_commit": "6fa35600494466acaded7e0b64bc1e07fe6350c9",
+  "installed_build": "mac-ObQOYh",
+  "archive_directory": "/Applications/.oris-archives.noindex",
+  "archived_versions": [
+    {
+      "filename": "ORIS.previous-82ba4eb5-c1a0-4e4b-905e-0249e6d169e9.app",
+      "build_id": "mac-jVGCQm",
+      "service_rollback_candidate": true
+    },
+    {
+      "filename": "ORIS.previous-a71dd1ba-938f-4b62-99be-b5b3648d52e9.app",
+      "build_id": "mac-nF9Khy",
+      "service_rollback_candidate": true
+    },
+    {
+      "filename": "ORIS.previous-b215c64d-3030-4b8b-beea-389d338e1403.app",
+      "build_id": "legacy-gui",
+      "service_rollback_candidate": false
+    },
+    {
+      "filename": "ORIS.previous-d02109f6-e547-4276-950d-fc43b4ab838b.app",
+      "build_id": "mac-SHXZW2",
+      "service_rollback_candidate": true
+    }
+  ],
+  "searchable_applications": [
+    "/Applications/ORIS.app"
+  ],
+  "automatically_archived_upgrade_predecessor": "/Applications/.oris-archives.noindex/ORIS.previous-d02109f6-e547-4276-950d-fc43b4ab838b.app",
+  "initial_online_archival": {
+    "configuration_credentials_and_install_journal_unchanged": true,
+    "active_service_runtime_files_changed": [
+      "control/replay-fence.json"
+    ],
+    "reminder_plans_unchanged": true,
+    "same_service_pid": true,
+    "current_application_unchanged": true,
+    "archived_applications": 3
+  },
+  "preservation": {
+    "changed_tables": [
+      "control_operations",
+      "meta",
+      "operation_resources"
+    ],
+    "original_business_records_preserved": true,
+    "configuration_credentials_unchanged": true,
+    "reminder_plans_unchanged": true,
+    "integrity": "ok"
+  },
+  "jobs_retained": 67,
+  "sources_retained": 6,
+  "reminder_plan_count": 3,
+  "service_running": true,
+  "gui_loaded": true,
+  "existing_reminder_credentials_accepted": true,
+  "permissions_retained": true,
+  "tests": {
+    "headless_rust_passed": 385,
+    "remote_ai_ignored": 2,
+    "strict_clippy": "passed",
+    "release_tooling_passed": 9,
+    "signed_installer_regression": {
+      "native_legacy_app_cutover_and_exact_login_file_migration": true,
+      "installed_cli_default_path_and_bound_headless_owner": true,
+      "current_credentials_receipts_and_fingerprint_key_survive_app_rollback": true,
+      "unfinished_swap_blocks_execution_and_reconciles_forward": true,
+      "completed_reconciliation_does_not_replace_newer_settings": true,
+      "unique_launchd_job_is_actual_parent": true,
+      "login_disable_does_not_stop_current_executor_or_change_unrelated_file": true,
+      "explicit_successful_stop_stays_stopped_past_throttle_interval": true,
+      "crash_restart_preserves_acknowledgement_and_current_credentials": true,
+      "supervised_no_start_recovery_confirms_job_unloaded": true,
+      "owned_launchd_fixture_removed": true,
+      "fixture_bundle_registration_removed": true,
+      "predecessors_archived_outside_searchable_application_root": true,
+      "online_legacy_archive_preserves_owner_journal_credentials_and_reminders": true,
+      "upgrade_from_installed_cli": true,
+      "missing_explicit_path_cannot_stop_bound_default_owner": true
+    }
+  },
+  "signature_verified": true,
+  "dmg_sha256": "29082678fa2d93b5ba2cdb44e56e4193f5b1901efda414af465421170ae01a05",
+  "limits": [
+    "Local Apple Development-signed update; public notarization is unchanged.",
+    "Legacy GUI backup is historical evidence, not a compatible Service rollback target.",
+    "Spotlight metadata index was verified; the automation tool could not attach to the Spotlight UI."
+  ]
+}

@@ -281,3 +281,19 @@ fn disk_snapshot_reports_decode_failures_without_message_content() {
     assert!(!report.contains("Build finished"));
     assert!(!report.contains("Ready for review"));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mixed_case_macos_origins_pair_without_changing_receipt_identity() {
+    let mut dedupe = NotificationDedupe::default();
+    let mut database = fixture_item("db-com.tencent.xinwechat-stable", 1_000);
+    database.source = "com.tencent.xinwechat".into();
+    let mut banner = fixture_item("ax-new", 1_100);
+    banner.source = "com.tencent.xinWeChat".into();
+    let now = Instant::now();
+    let items = dedupe.collect(vec![database.clone(), banner.clone()], now);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, database.id);
+    assert_eq!(items[0].source, "com.tencent.xinwechat");
+    assert_eq!(dedupe.collect(vec![banner], now)[0].id, database.id);
+}

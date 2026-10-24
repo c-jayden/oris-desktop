@@ -94,6 +94,13 @@ def main():
         )
         assert count == 1
         text += '\n[[sources]]\nid = "notification-fixture"\nname = "Notification Fixture"\nkind = "notification"\nenabled = true\nsensitivity = "normal"\nsummary_enabled = false\ncreated_at = 1\nconfig = { bundle_id = "test.oris.notification-fixture" }\n'
+        if not args.legacy_baseline:
+            # Reproduce Notification Center's lowercase ID versus the installed
+            # application's mixed-case ID, as observed with WeChat.
+            text = text.replace(
+                'bundle_id = "test.oris.notification-fixture"',
+                'bundle_id = "test.oris.Notification-Fixture"',
+            )
         configuration.write_text(text)
         command("service", "start", "--resources", str(package / "Contents/Resources"))
         source = next(

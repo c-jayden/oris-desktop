@@ -83,8 +83,12 @@ pub(super) async fn notification_loop(core: Arc<Core>) {
                         if let Some(source) = sources.iter().find(|s| {
                             s.enabled
                                 && s.kind == "notification"
-                                && s.config.get("bundle_id").and_then(Value::as_str)
-                                    == Some(&item.source)
+                                && s.config
+                                    .get("bundle_id")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|bundle_id| {
+                                        app_identifiers_match(bundle_id, &item.source)
+                                    })
                         }) {
                             diagnostics["matched_items"] =
                                 json!(diagnostics["matched_items"].as_u64().unwrap_or(0) + 1);
@@ -162,5 +166,36 @@ pub(super) async fn notification_loop(core: Arc<Core>) {
             _ = core.refresh_changed.notified() => {},
             _ = tokio::time::sleep(Duration::from_secs(3)) => {},
         }
+    }
+}
+
+// macOS Notification Center may lowercase an application's bundle identifier.
+// Keep Windows application identifiers unchanged.
+fn app_identifiers_match(configured: &str, captured: &str) -> bool {
+    if cfg!(target_os = "macos") {
+        configured.eq_ignore_ascii_case(captured)
+    } else {
+        configured == captured
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::app_identifiers_match;
+
+    #[test]
+    fn matches_notification_centers_lowercase_wechat_identifier_only() {
+        assert!(app_identifiers_match(
+            "com.tencent.xinWeChat",
+            "com.tencent.xinwechat"
+        ));
+        assert!(!app_identifiers_match(
+            "com.tencent.xinWeChat",
+            "com.tencent.xinwechat.helper"
+        ));
+        assert!(!app_identifiers_match(
+            "com.tencent.xinWeChat",
+            "com.example.chat"
+        ));
     }
 }

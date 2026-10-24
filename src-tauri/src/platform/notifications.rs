@@ -590,6 +590,13 @@ impl NotificationDedupe {
         mut items: Vec<CapturedNotification>,
         now: Instant,
     ) -> Vec<CapturedNotification> {
+        // Database origins can be lowercase while Accessibility returns the
+        // installed bundle's mixed-case identifier. Pair the same application
+        // across both channels, without changing stable delivery/receipt IDs.
+        #[cfg(target_os = "macos")]
+        for item in &mut items {
+            item.source.make_ascii_lowercase();
+        }
         const PAIR_WINDOW_MS: u64 = 3_000;
         const RECENT_LIMIT: usize = 2_048;
         const RECENT_TTL: Duration = Duration::from_secs(120);

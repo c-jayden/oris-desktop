@@ -156,6 +156,15 @@ try {
   if (result.status !== 0) {
     process.exitCode = result.status ?? 1
   } else {
+    // The final package is the deliverable. Keep the intermediate GUI out of
+    // Spotlight too, without changing its signature or discarding build evidence.
+    const clientDirectory = path.join(output, "client.noindex")
+    fs.mkdirSync(clientDirectory)
+    const clientApp = path.join(clientDirectory, "ORISClient.app")
+    fs.renameSync(
+      path.join(cache, "release/bundle/macos/ORISClient.app"),
+      clientApp
+    )
     // Tauri builds all bins; rebuild headless roles last so the desktop feature
     // cannot leak into the Service/CLI packaged below.
     Object.assign(env, buildPolicy())
@@ -196,7 +205,7 @@ try {
         "--cli",
         path.join(cache, "release/oris"),
         "--client-app",
-        path.join(cache, "release/bundle/macos/ORISClient.app"),
+        clientApp,
         "--resources",
         path.join(source, "src-tauri/resources"),
         "--output",

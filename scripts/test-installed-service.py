@@ -48,6 +48,10 @@ def main():
     parser.add_argument("--package", required=True)
     parser.add_argument("--unsafe-package")
     parser.add_argument(
+        "--installer",
+        help="Separate CLI for validating installer changes against a signed package",
+    )
+    parser.add_argument(
         "--signing-identity",
         default="-",
         help="Existing matching identity for signed fixture predecessors/variants; no certificate is created",
@@ -55,7 +59,11 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     source = Path(args.package)
-    binary = source / "Contents/MacOS/oris"
+    binary = (
+        Path(args.installer).resolve(strict=True)
+        if args.installer
+        else source / "Contents/MacOS/oris"
+    )
     fixture = Path(
         tempfile.mkdtemp(prefix="oris-installed-fixture-", dir="/tmp")
     ).resolve()
@@ -111,7 +119,7 @@ def main():
             directory=directory,
         )
 
-    def install(package, supervised=False):
+    def install(package, supervised=False, executable=binary):
         words = [
             "service",
             "install",
@@ -124,7 +132,7 @@ def main():
         ]
         if not supervised:
             words.append("--no-supervisor")
-        return cli(*words)
+        return cli(*words, executable=executable)
 
     def secret(value, key, directory=data):
         status = cli("secrets", "status", directory=directory)
@@ -178,7 +186,9 @@ def main():
             "service",
             "start",
             "--resources",
-            str(root / "src-tauri/resources"),
+            str(source / "Contents/Resources"),
+            "--service-binary",
+            str(source / "Contents/MacOS/oris-service"),
             "--no-workers",
             directory=legacy,
         )
@@ -242,6 +252,11 @@ def main():
             and unrelated.read_bytes() == b"untouched fixture"
         )
         assert Path(installed["backup"]).joinpath("legacy-login-item.plist").is_file()
+        assert (
+            Path(installed["previous_app"]).parent
+            == applications / ".oris-archives.noindex"
+        )
+        assert not list(applications.glob("ORIS.previous-*.app"))
         installed_cli = target / "Contents/MacOS/oris"
         live = cli("service", "status", executable=installed_cli, default=True)
         assert live["host"]["installed"] and not live["workers_enabled"]
@@ -300,12 +315,36 @@ def main():
             check=True,
             capture_output=True,
         )
-        updated = install(variant)
+        updated = install(
+            variant, executable=binary if args.installer else installed_cli
+        )
         assert (
             updated["installation_id"] == installation
             and Path(updated["previous_app"]).is_dir()
         )
         update_journal = json.loads((data / "control/install-journal.json").read_text())
+        assert (
+            Path(updated["previous_app"]).parent
+            == applications / ".oris-archives.noindex"
+        )
+        assert not list(applications.glob("ORIS.previous-*.app"))
+        # A former installer can leave a top-level backup. Archiving it is an
+        # online, code-only operation; it must not restart the bound owner or
+        # rewrite the schema-1 journal, credentials or reminder configuration.
+        old_visible = applications / ("ORIS.previous-" + str(uuid.uuid4()) + ".app")
+        shutil.copytree(source, old_visible, symlinks=True)
+        archive_pid = owned_pid()
+        journal_bytes = (data / "control/install-journal.json").read_bytes()
+        archived = cli("service", "archive-previous")
+        assert owned_pid() == archive_pid and not old_visible.exists()
+        assert Path(archived["archive_directory"]).joinpath(old_visible.name).is_dir()
+        assert (
+            not archived["business_data_modified"] and not archived["service_restarted"]
+        )
+        assert (data / "control/install-journal.json").read_bytes() == journal_bytes
+        assert (data / ".env").read_bytes() == current_environment
+        assert unrelated.read_bytes() == b"untouched fixture"
+        assert cli("service", "archive-previous") == archived
         rolled = cli(
             "service",
             "rollback",
@@ -449,6 +488,9 @@ def main():
                 "supervised_no_start_recovery_confirms_job_unloaded": True,
                 "owned_launchd_fixture_removed": True,
                 "fixture_bundle_registration_removed": True,
+                "predecessors_archived_outside_searchable_application_root": True,
+                "online_legacy_archive_preserves_owner_journal_credentials_and_reminders": True,
+                "upgrade_from_installed_cli": not bool(args.installer),
             },
             "limits": [
                 "Private synthetic data/HOME and temporary application paths only; source/device/audio/script workers disabled.",

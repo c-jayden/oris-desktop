@@ -602,3 +602,30 @@ write access, so backup/migration/package/helper flushes now open copied files
 read/write on Windows; Unix retains its existing read-open flush. This is an
 implementation correction, not proof of filesystem/power-loss durability. Contract
 remains **0**, and production execution is refused pending full native acceptance.
+
+
+## macOS predecessor archives
+
+Successful installation and reconciliation move the predecessor into
+`.oris-archives.noindex/ORIS.previous-<uuid>.app` beside the installed `ORIS.app`.
+The hidden, private directory is excluded from Spotlight, and the installer
+unregisters archived bundles and registers only the current application with
+Launch Services. Signed app contents remain unchanged and can be supplied to
+`service rollback --package` when their schema/startup contracts are compatible.
+Do not launch a historical GUI-hosted predecessor against current Service data.
+
+The schema-1 journal retains the original predecessor location as its immutable
+cutover identifier. The archived path is derived from that filename and returned
+as `previous_app`. This permits old ready journals to remain readable and lets
+reconciliation finish interrupted archive/discovery cleanup without restoring
+business data or changing login preferences.
+
+Run `oris service archive-previous` to archive older, correctly named and signed
+backups left by previous installers. It verifies the ready binding, signing team,
+archive permissions and exclusive destination, refuses active code or aliases,
+and can run while the current Service stays active. It does not edit configuration,
+credentials, the database, the installation journal, or reminder plans.
+
+Release builds also move their intermediate client bundle into the hidden release
+workspace's `client.noindex` directory. The complete app and verified DMG remain
+the deliverables; build products are not left in the searchable Cargo bundle path.

@@ -510,6 +510,7 @@ pub async fn save_notification_apps(
     core: App<'_>,
     bundle_ids: Vec<String>,
     source_id: Option<String>,
+    options: Option<crate::domain::notification_policy::NotificationOptions>,
 ) -> Result<(), String> {
     core.require_history_unlocked().await?;
     let catalog = tokio::task::spawn_blocking(native::installed_applications)
@@ -521,8 +522,23 @@ pub async fn save_notification_apps(
         &bundle_ids,
         source_id.as_deref(),
         catalog.as_array().ok_or("系统应用列表格式无效")?,
+        options.as_ref(),
     )?;
+    let mut runtime = core.runtime.lock().await;
+    let changed = planned
+        .iter()
+        .filter(|new| {
+            existing.iter().any(|old| {
+                old.id == new.id && crate::domain::notification_policy::policy_changed(old, new)
+            })
+        })
+        .map(|source| source.id.clone())
+        .collect::<Vec<_>>();
     core.db.save_notification_sources(planned).await?;
+    for id in changed {
+        core.revoke_source_locked(&mut runtime, &id).await?;
+    }
+    drop(runtime);
     core.changed();
     // Adding a selection does not silently enable notification collection.
     Ok(())
@@ -888,10 +904,12 @@ pub async fn prepare_reading_points(core: App<'_>, id: String, retry: bool) -> R
             let _permit=loop{tokio::select!{permit=&mut waiting=>break permit.map_err(|_|"要点服务不可用")?,_=tokio::time::sleep(std::time::Duration::from_secs(30))=>{if !core.db.touch_reading(&id,&key,&token).await?{return Err("要点任务已更新".to_string());}}}};
             let (events,_)=core.db.summary_events(&job).await?;
             crate::integrations::reading::derive(&core.db,&job,&key,&token,&events,&settings.output_language,|prompt,input|{
-                let core=core.clone();let saved=settings.clone();let credential=credential.clone();let trace=token.clone();async move{
+                let core=core.clone();let saved=settings.clone();let credential=credential.clone();let trace=token.clone();let reading_id=id.clone();async move{
                     while core.db.pending_summary_work().await.unwrap_or(true){tokio::time::sleep(std::time::Duration::from_secs(1)).await;}
                     let active=core.settings.read().await.clone();let now=secrets::get_secret("summary")?.map(|s|crate::storage::db::token_hash(&s)).unwrap_or_default();
                     if active.summary.base_url!=saved.summary.base_url||active.summary.model!=saved.summary.model||active.output_language!=saved.output_language||credential!=now{return Err("要点设置已改变，请重新打开要点".into());}
+                    let current = core.db.job(&reading_id).await?;
+                    if core.db.job_has_private_notifications(&current).await? { return Err("此应用仅播报发件人，正文整理已停止".into()); }
                     crate::integrations::services::SUMMARY_ATTEMPT.scope(trace,crate::integrations::services::CONTENT_STAGE.scope("reading_points".into(),crate::integrations::services::content_json(&saved.summary,prompt,input))).await.map_err(|e|e.message)
                 }
             }).await

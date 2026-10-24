@@ -3,6 +3,9 @@
 use super::*;
 impl Database {
     pub async fn save_notification_sources(&self, sources: Vec<Source>) -> Result<(), String> {
+        for source in &sources {
+            crate::domain::notification_policy::validate_config(source)?;
+        }
         let sources = sources
             .into_iter()
             .map(|source| {
@@ -26,7 +29,10 @@ impl Database {
                 let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sources WHERE id=?1)",[&source.id],|row|row.get(0)).map_err(error)?;
                 let duplicate:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sources WHERE id<>?1 AND json_extract(data,'$.kind')='notification' AND json_extract(data,'$.config.bundle_id')=?2)",params![source.id,bundle],|row|row.get(0)).map_err(error)?;
                 if duplicate {if exists{return Err("Notification application is already configured".into());}continue;}
+                let old:Option<String>=tx.query_row("SELECT data FROM sources WHERE id=?1",[&source.id],|r|r.get(0)).optional().map_err(error)?;
+                let old=old.map(decode::<Source>).transpose()?;
                 revisions::source(&tx,&mut source,None,expected)?;
+                notification_policy::reconcile(&tx,old.as_ref(),&source)?;
                 tx.execute("INSERT INTO sources(id,token_hash,data) VALUES(?1,NULL,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data",params![source.id,encode(&source)?]).map_err(error)?;
                 if !source.enabled{briefings::invalidate_source(&tx,&source.id)?;automation::cancel_pending(&tx,None,Some(&source.id))?;}
                 operations::link(&tx,operation.as_deref(),"source",&source.id,"result")?;saved.push(source);

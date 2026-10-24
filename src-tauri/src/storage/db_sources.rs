@@ -17,6 +17,7 @@ impl Database {
         .await
     }
     pub async fn save_source(&self, s: &Source, token: Option<&str>) -> Result<Source, String> {
+        crate::domain::notification_policy::validate_config(s)?;
         #[cfg(all(
             any(target_os = "macos", target_os = "windows"),
             feature = "isolated-release"
@@ -32,7 +33,10 @@ impl Database {
         let operation = crate::app::context::operation_id();
         self.call(move|c|{
             let tx=c.transaction().map_err(error)?;
+            let old:Option<String>=tx.query_row("SELECT data FROM sources WHERE id=?1",[&s.id],|r|r.get(0)).optional().map_err(error)?;
+            let old=old.map(decode::<Source>).transpose()?;
             revisions::source(&tx,&mut s,hash.as_deref(),expected)?;
+            notification_policy::reconcile(&tx,old.as_ref(),&s)?;
             tx.execute("INSERT INTO sources(id,token_hash,data) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET token_hash=COALESCE(excluded.token_hash,sources.token_hash),data=excluded.data",params![s.id,hash,encode(&s)?]).map_err(error)?;
             if !s.enabled { briefings::invalidate_source(&tx, &s.id)?;automation::cancel_pending(&tx,None,Some(&s.id))?; }
             operations::link(&tx,operation.as_deref(),"source",&s.id,"result")?;

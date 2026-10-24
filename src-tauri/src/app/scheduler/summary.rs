@@ -28,7 +28,21 @@ async fn summary_tick(core: &Arc<Core>) -> Result<(), String> {
         if job.status != "pending_summary" || job.handled || job.ready_at > now_ms() {
             continue;
         }
+        if core
+            .db
+            .prepare_notification_notice(&job.id, &core.settings.read().await.output_language)
+            .await?
+        {
+            core.changed();
+            continue;
+        }
+        let notification_source = core
+            .db
+            .source(&job.source_id)
+            .await
+            .is_ok_and(|source| source.kind == "notification");
         if backlog
+            && !notification_source
             && job.kind == "event"
             && job.summary_retry.attempts == 0
             && core.runtime.lock().await.manual_grant.as_deref() != Some(&job.id)
@@ -160,7 +174,17 @@ async fn run_summary_attempt(
             let core = core.clone();
             let saved = settings.clone();
             let tag = credential_tag.clone();
-            async move { checked_content_call(&core, &saved, tag, prompt, input).await }
+            let event_job = attempt.job_id.clone();
+            async move {
+                let current = core.db.job(&event_job).await?;
+                if core.db.job_has_private_notifications(&current).await? {
+                    return Err(crate::domain::summary_retry::SummaryFailure::new(
+                        crate::domain::summary_retry::FailureKind::Configuration,
+                        "通知已改为仅播报发件人，正文整理已停止",
+                    ));
+                }
+                checked_content_call(&core, &saved, tag, prompt, input).await
+            }
         },
     );
     let result = services::SUMMARY_ATTEMPT

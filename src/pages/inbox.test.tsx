@@ -1215,3 +1215,95 @@ it("keeps expanded original members when an unchanged detail refreshes", async (
   expect(screen.getByText("Expanded original")).toBeVisible()
   expect(screen.queryByRole("button", { name: "加载更多原始消息" })).toBeNull()
 })
+
+it("keeps notification originals chronological and disables body playback in sender-only mode", async () => {
+  const event = (id: string, created_at: number, body: string) => ({
+    id,
+    source_id: "notification",
+    source: "微信",
+    source_kind: "notification",
+    title: "Alice",
+    body,
+    conversation_id: "Alice",
+    priority: "normal",
+    sensitivity: "normal",
+    created_at,
+    handled: false,
+  })
+  currentSnapshot = {
+    ...currentSnapshot,
+    sources: [
+      {
+        id: "notification",
+        name: "微信",
+        kind: "notification",
+        enabled: true,
+        summary_enabled: true,
+        sensitivity: "normal",
+        token_hint: null,
+        created_at: 1,
+        config: { bundle_id: "com.tencent.xinWeChat", sender_only: true },
+      },
+    ],
+    jobs: [
+      {
+        ...baseJob,
+        source_id: "notification",
+        source_name: "微信",
+        title: "Alice",
+        text: "微信收到来自Alice的2条新消息。",
+        original_text: "Local bodies",
+        event_ids: ["late", "early"],
+        summary_mode: "notification_sender",
+      },
+    ],
+    events: [
+      event("late", 2000, "Later local body"),
+      event("early", 1000, "Earlier local body"),
+    ],
+  }
+  render(
+    <WorkspaceProvider>
+      <DialogHost />
+    </WorkspaceProvider>
+  )
+  expect(await screen.findByRole("button", { name: "播放原文" })).toBeDisabled()
+  expect(screen.getByText("仅播报发件人")).toBeVisible()
+  const originals = Array.from(
+    document.querySelectorAll("[data-original-event]")
+  )
+  expect(
+    originals.map((node) => node.getAttribute("data-original-event"))
+  ).toEqual(["early", "late"])
+  expect(screen.getByText("Earlier local body")).toBeVisible()
+  expect(screen.getByText("Later local body")).toBeVisible()
+  expect(api.job).not.toHaveBeenCalled()
+})
+
+it("does not offer stale body narration after a notification source becomes sender-only", async () => {
+  currentSnapshot = {
+    ...currentSnapshot,
+    sources: [
+      {
+        id: baseJob.source_id,
+        name: "微信",
+        kind: "notification",
+        enabled: true,
+        summary_enabled: true,
+        sensitivity: "normal",
+        token_hint: null,
+        created_at: 1,
+        config: { sender_only: true },
+      },
+    ],
+    jobs: [{ ...baseJob, summary_mode: "ai", source_name: "微信" }],
+  }
+  render(
+    <WorkspaceProvider>
+      <DialogHost />
+    </WorkspaceProvider>
+  )
+  expect(await screen.findByRole("button", { name: "现在播放" })).toBeDisabled()
+  expect(screen.getByRole("button", { name: "播放原文" })).toBeDisabled()
+  expect(api.job).not.toHaveBeenCalled()
+})

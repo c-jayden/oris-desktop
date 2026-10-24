@@ -22,9 +22,10 @@ a real device during this implementation pass.
   separate playback policy.
 - Manual mode disables automatic delivery. A local play action or "Check messages
   and speak" applies only to the selected job or captured batch.
-- There is one content policy. Legacy sensitivity fields are accepted for wire
-  compatibility and normalized to normal; they do not change playback, require
-  extra confirmations, or restrict the configured AI services.
+- Notification sources support optional sender-only announcements. Their bodies
+  remain local and viewable, but are excluded from AI processing and speech,
+  including explicit original playback and stale replays. Legacy sensitivity
+  fields remain normalized to normal; sender-only is an explicit source option.
 - Receive and save messages while away, muted or history-locked. System lock and
   sleep stop sound. Mute stops current sound and preserves unfinished work.
 - Return or unmute produces a briefing of accumulated event messages. Exact
@@ -35,6 +36,10 @@ a real device during this implementation pass.
   playback is a separate local user action.
 - MiniMax defaults: `speech-2.8-hd`, `Chinese (Mandarin)_Gentleman`, speed
   `1.2`, pitch `-1`. Summaries use the configured compatible AI endpoint.
+- Notification bursts debounce for 30 seconds by default, independently per app
+  and identifiable sender. The main list contains one batch, with chronological
+  original messages inside it. Notification batches stay separate from global
+  catch-up briefings. Unknown senders are not merged together.
 - A durable queue feeds one player. Normal live events use a five-second merge
   window per source/conversation. Urgent and exact-speech requests enqueue
   immediately without cutting off current playback.
@@ -66,7 +71,9 @@ platform secret store.
 
 ## Delivery boundary
 
-The current user instruction authorizes source edits and static review only.
-Do not run tests, builds, the application, cameras, account connections or live
-providers in this pass. Earlier macOS validation is historical evidence only;
-it does not validate the current cross-platform changes.
+The current notification maintenance task includes regression tests, signed local
+macOS packaging, and installation into the existing ORIS installation. Preserve
+configuration, business data, credentials, and reminder plans. Use private fixture
+data and mock providers for acceptance; do not send test messages to contacts or
+play real messages for verification. Public release and Windows native acceptance
+remain separate work.

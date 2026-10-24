@@ -91,7 +91,9 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
                 return Ok(());
             }
         };
-        if !core.db.valid_replay(&job).await? {
+        if !core.db.notification_playback_allowed(&job).await?
+            || !core.db.valid_replay(&job).await?
+        {
             core.stop_if_active(&id).await?;
             return Ok(());
         }
@@ -254,7 +256,10 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         if !source.enabled {
             continue;
         }
-        if matches!(job.kind.as_str(), "event" | "webhook_batch") && !source.summary_enabled {
+        if matches!(job.kind.as_str(), "event" | "webhook_batch")
+            && !source.summary_enabled
+            && !crate::domain::notification_policy::sender_only(&source)
+        {
             update_wait(
                 core,
                 &job.id,
@@ -287,6 +292,24 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
             continue;
         }
         let mut rt = core.runtime.lock().await;
+        if !core.db.notification_playback_allowed(&job).await? {
+            drop(rt);
+            if core
+                .db
+                .prepare_notification_notice(&job.id, &settings.output_language)
+                .await?
+            {
+                core.changed();
+            } else {
+                update_wait(
+                    core,
+                    &job.id,
+                    Some("此应用仅播报发件人，正文播报已停止".into()),
+                )
+                .await;
+            }
+            continue;
+        }
         if let Some(reason) = gate(&settings, &rt, &job, false) {
             drop(rt);
             update_wait(core, &job.id, Some(reason)).await;
@@ -441,6 +464,11 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         let settings = core.settings.read().await;
         let mut rt = core.runtime.lock().await;
         let latest = core.db.job(&job.id).await?;
+        if !core.db.notification_playback_allowed(&latest).await? {
+            drop(rt);
+            core.stop_if_active(&job.id).await?;
+            return Ok(());
+        }
         if rt.generation != generation || rt.playback.job_id.as_deref() != Some(&job.id) {
             // This buffer belongs to revoked work; do not requeue a newer control action.
             if rt.playback.job_id.is_none() || rt.playback.job_id.as_deref() == Some(&job.id) {

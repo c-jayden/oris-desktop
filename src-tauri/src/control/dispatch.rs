@@ -494,12 +494,18 @@ pub async fn invoke(core: &Arc<Core>, method: &str, params: Value) -> Result<Val
             struct Params {
                 bundle_ids: Vec<String>,
                 source_id: Option<String>,
+                options: Option<crate::domain::notification_policy::NotificationOptions>,
             }
             let p: Params =
                 serde_json::from_value(params).map_err(|_| "Invalid action parameters")?;
             serde_json::to_value(
-                actions::save_notification_apps(actions::App::new(core), p.bundle_ids, p.source_id)
-                    .await?,
+                actions::save_notification_apps(
+                    actions::App::new(core),
+                    p.bundle_ids,
+                    p.source_id,
+                    p.options,
+                )
+                .await?,
             )
             .map_err(|_| "Response serialization failed".into())
         }

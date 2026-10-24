@@ -111,7 +111,7 @@ fn validate(conn: &Connection, id: &str) -> Result<bool, String> {
     let mut valid = !originals.is_empty();
     let mut event_ids = Vec::new();
     for original in &originals {
-        let enabled: Option<bool> = conn.query_row("SELECT (json_extract(data,'$.enabled') AND COALESCE(json_extract(data,'$.summary_enabled'),0)) FROM sources WHERE id=?1", [&original.source_id], |row| row.get(0)).optional().map_err(error)?;
+        let enabled: Option<bool> = conn.query_row("SELECT (json_extract(data,'$.enabled') AND COALESCE(json_extract(data,'$.summary_enabled'),0) AND json_extract(data,'$.kind')<>'notification') FROM sources WHERE id=?1", [&original.source_id], |row| row.get(0)).optional().map_err(error)?;
         valid &= original.status == "briefing_member"
             && !original.handled
             && enabled == Some(true)
@@ -166,7 +166,7 @@ impl Database {
                     write_job(&tx, &original)?;
                     continue;
                 }
-                let enabled: Option<bool> = tx.query_row("SELECT (json_extract(data,'$.enabled') AND COALESCE(json_extract(data,'$.summary_enabled'),0)) FROM sources WHERE id=?1", [&original.source_id], |row| row.get(0)).optional().map_err(error)?;
+                let enabled: Option<bool> = tx.query_row("SELECT (json_extract(data,'$.enabled') AND COALESCE(json_extract(data,'$.summary_enabled'),0) AND json_extract(data,'$.kind')<>'notification') FROM sources WHERE id=?1", [&original.source_id], |row| row.get(0)).optional().map_err(error)?;
                 if enabled != Some(true) { continue; }
                 if original.event_ids.is_empty() || original.event_ids.len() > MAX_EVENTS {
                     original.status = "failed".into();
@@ -335,7 +335,11 @@ impl Database {
                 if !raw
                     .map(decode::<Source>)
                     .transpose()?
-                    .is_some_and(|source| source.enabled && source.summary_enabled)
+                    .is_some_and(|source| {
+                        source.enabled
+                            && source.summary_enabled
+                            && !crate::domain::notification_policy::sender_only(&source)
+                    })
                 {
                     return Ok(false);
                 }

@@ -62,6 +62,8 @@ impl Database {
                 if id != "local-ui" && !sources.iter().any(|s| s.id == id) {revisions::deleted(&tx,"source",&id,None)?;remove_source(&tx, &id)?;}
             }
             for mut source in sources {
+                let old:Option<String>=tx.query_row("SELECT data FROM sources WHERE id=?1",[&source.id],|row|row.get(0)).optional().map_err(error)?;
+                let old=old.map(decode::<Source>).transpose()?;
                 let variable = source.config.get("token_env").and_then(serde_json::Value::as_str);
                 let reference = source.config.get("token_mode").and_then(serde_json::Value::as_str) == Some("reference");
                 let hash = match variable.and_then(|key| files.env.get(key)) {
@@ -73,7 +75,8 @@ impl Database {
                 // A missing referenced token is also a binding change, not a stale auth index.
                 let effective=hash.as_deref().unwrap_or("");revisions::source(&tx,&mut source,Some(effective),None)?;
                 tx.execute("INSERT INTO sources(id,token_hash,data) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET token_hash=excluded.token_hash,data=excluded.data", params![source.id, hash, encode(&source)?]).map_err(error)?;
-                mail_credentials::record(&tx,&files,&source)?;
+                notification_policy::reconcile(&tx,old.as_ref(),&source)?;
+            mail_credentials::record(&tx,&files,&source)?;
                 if !source.enabled { briefings::invalidate_source(&tx, &source.id)?;automation::cancel_pending(&tx,None,Some(&source.id))?; }
             }
             tx.commit().map_err(error)
@@ -136,6 +139,7 @@ impl Database {
             if replace_auth{source.token_hint=resolved.map(|value|value.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect());}
             revisions::source(&tx,&mut source,if replace_auth{Some(hash.as_deref().unwrap_or(""))}else{None},expected)?;
             tx.execute("INSERT INTO sources(id,token_hash,data) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET token_hash=CASE WHEN ?4 THEN excluded.token_hash ELSE COALESCE(excluded.token_hash,sources.token_hash) END,data=excluded.data",params![source.id,hash,encode(&source)?,replace_auth]).map_err(error)?;
+            notification_policy::reconcile(&tx,old.as_ref(),&source)?;
             mail_credentials::record(&tx,&files,&source)?;
             if !source.enabled { briefings::invalidate_source(&tx, &source.id)?;automation::cancel_pending(&tx,None,Some(&source.id))?; }
             operations::link(&tx,operation.as_deref(),"source",&source.id,"result")?;

@@ -211,9 +211,9 @@ impl Core {
             .as_object_mut()
             .map(|object| object.remove("last_received_at"));
         s.sensitivity = "normal".into();
-        s.kind = old.kind;
+        s.kind = old.kind.clone();
         s.created_at = old.created_at;
-        s.token_hint = old.token_hint;
+        s.token_hint = old.token_hint.clone();
         let keyword_config = ["include_keywords", "exclude_keywords", "urgent_keywords"]
             .into_iter()
             .map(|key| {
@@ -240,17 +240,17 @@ impl Core {
             s.summary_enabled = false;
             s.config = json!({"sms_epoch":if !old.enabled&&s.enabled {uuid::Uuid::new_v4().to_string()}else{old.config["sms_epoch"].as_str().unwrap_or("initial").to_owned()}});
         }
-        if s.kind == "webhook" {
+        if matches!(s.kind.as_str(), "webhook" | "notification") {
             let enabled = s
                 .config
                 .get("debounce_enabled")
                 .and_then(Value::as_bool)
-                .unwrap_or(false);
+                .unwrap_or(s.kind == "notification");
             let seconds = s
                 .config
                 .get("debounce_seconds")
                 .and_then(Value::as_u64)
-                .unwrap_or(5);
+                .unwrap_or(if s.kind == "notification" { 30 } else { 5 });
             if !(1..=60).contains(&seconds) {
                 return Err("合并等待时长须为1至60秒".into());
             }
@@ -300,7 +300,11 @@ impl Core {
                 return Err(error);
             }
         }
-        if (old.enabled && !s.enabled) || (old.summary_enabled && !s.summary_enabled) {
+        if (old.enabled && !s.enabled)
+            || (old.summary_enabled && !s.summary_enabled)
+            || (s.kind == "notification"
+                && crate::domain::notification_policy::policy_changed(&old, &s))
+        {
             self.revoke_source_locked(&mut rt, &s.id).await?;
         }
         drop(rt);
@@ -356,24 +360,24 @@ impl Core {
         let mut rt = self.runtime.lock().await;
         self.revoke_source_locked(&mut rt, source_id).await
     }
-    pub(super) async fn revoke_source_locked(
+    pub(crate) async fn revoke_source_locked(
         &self,
         rt: &mut Runtime,
         source_id: &str,
     ) -> Result<(), String> {
         if let Some(id) = rt.manual_grant.clone() {
-            if self
-                .db
-                .job(&id)
-                .await
-                .is_ok_and(|j| j.source_id == source_id)
-            {
-                rt.manual_grant = None;
+            if let Ok(job) = self.db.job(&id).await {
+                if job.source_id == source_id
+                    || !self.db.notification_playback_allowed(&job).await?
+                {
+                    rt.manual_grant = None;
+                }
             }
         }
         if let Some(id) = rt.playback.job_id.clone() {
             let active = self.db.job(&id).await?;
-            let revoked = active.source_id == source_id
+            let revoked = !self.db.notification_playback_allowed(&active).await?
+                || active.source_id == source_id
                 || (active.kind == "briefing" && !self.db.validate_briefing(&id).await?);
             if revoked {
                 self.player.stop_now();
@@ -384,7 +388,12 @@ impl Core {
                 self.db
                     .edit_job(&id, |j| {
                         if !j.terminal() && !j.handled {
-                            j.status = "queued".into();
+                            j.status = if j.text.is_empty() {
+                                "pending_summary"
+                            } else {
+                                "queued"
+                            }
+                            .into();
                             j.wait_reason = Some("来源规则已改变，等待重新核验".into());
                             j.ready_at = now_ms();
                         }

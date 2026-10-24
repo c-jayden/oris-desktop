@@ -116,6 +116,46 @@ Notification multi-selection is one configuration/database commit. Source token
 reference changes update auth binding and revision together. Settings boot synchronization and provider-secret revisions are implemented in
 the later credential sections below; the initial checkpoint is historical.
 
+## Notification speech options
+
+`save_notification_apps` accepts an optional `options` object with
+`summary_enabled`, `sender_only`, `debounce_enabled`, and `debounce_seconds`
+(1–60). Existing callers may omit it to preserve source policy. The selected
+applications and options commit together; edits still require the current source
+revision. New UI selections leave AI off until explicitly enabled.
+
+Enabling AI resets unfinished notification preparation so previously collected
+pending messages can be organized. Completed, handled, archived, and deleted
+history is not re-enqueued. Sender-only mode instead prepares a local application
+and sender announcement. It preserves local originals while excluding their
+bodies from AI processing, speech, and automation payloads. Policy changes revoke
+unfinished narration and stale summary results; original playback and old body
+replays cannot override the current source policy. Already admitted provider
+requests may finish, but their late results cannot publish narration after the
+policy change.
+
+Notification debounce defaults to 30 seconds per source and identifiable sender.
+Only a new delivery restarts that sender's timer; another sender has an independent
+batch. Existing batch bounds (20 events / 10,000 characters) keep unusually large
+bursts in bounded batches without discarding originals. A batch occupies one main
+list row, with originals and their notification timestamps stored chronologically.
+Notification batches are excluded from cross-source catch-up briefings.
+
+Sender metadata uses `senderName` / `senderDisplayName` when supplied; the WeChat
+adapter also recognizes its notification contact/conversation title. Unknown
+senders remain separate and sender-only announcements name only the app. This is
+limited by the metadata the operating system exposes: it does not identify group
+members from private body text or inspect an application's internal chat database.
+
+Enabling the global collector records `notification_enabled_at` together with the
+settings transaction. Polling resumes from this boundary rather than from the
+later poll time, preserving messages received immediately after enabling capture.
+
+The isolated `scripts/test-notification-policies.py` runner validates the typed
+save/revision contract, real 30-second independent timers, backlog organization,
+private announcements, replay refusal, and deduplication using a loopback model
+stub. It keeps playback muted and uses synthetic notifications only.
+
 ## Provider credential adapters
 
 - `secrets.status` and workspace `secret_revisions` expose metadata only.

@@ -142,6 +142,7 @@ fn validate(document: &Document) -> Result<(), String> {
         return Err("来源数量超出限制".into());
     }
     for source in &document.sources {
+        crate::domain::notification_policy::validate_config(source)?;
         if source.id.is_empty()
             || source.id.len() > 128
             || !source

@@ -248,7 +248,14 @@ export interface Job {
   }
   mail_presentations?: MailPresentation[]
   output_language?: "zh" | "en" | ""
-  summary_mode?: "ai" | "original" | "fallback" | "filtered" | "notice" | null
+  summary_mode?:
+    | "ai"
+    | "original"
+    | "fallback"
+    | "filtered"
+    | "notice"
+    | "notification_sender"
+    | null
   archived?: boolean
   deleted?: boolean
   id: string

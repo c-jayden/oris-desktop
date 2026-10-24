@@ -326,10 +326,11 @@ pub async fn save_notification_apps(
     bundle_ids: Vec<String>,
     source_id: Option<String>,
     revision: Option<u64>,
+    options: Option<crate::domain::notification_policy::NotificationOptions>,
 ) -> Result<Value, String> {
     core.call_revision(
         "save_notification_apps",
-        serde_json::json!({"bundle_ids":bundle_ids, "source_id":source_id}),
+        serde_json::json!({"bundle_ids":bundle_ids, "source_id":source_id,"options":options}),
         revision,
     )
     .await

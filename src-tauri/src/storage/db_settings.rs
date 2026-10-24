@@ -67,13 +67,15 @@ impl Database {
         settings: &Settings,
         expected: Option<u64>,
     ) -> Result<u64, String> {
-        self.save_settings_intent(settings, expected, false).await
+        self.save_settings_intent(settings, expected, false, false)
+            .await
     }
     pub async fn save_settings_intent(
         &self,
         settings: &Settings,
         expected: Option<u64>,
         finish_legacy_theme: bool,
+        start_notifications: bool,
     ) -> Result<u64, String> {
         let settings = settings.clone();
         let operation = crate::app::context::operation_id();
@@ -102,6 +104,12 @@ impl Database {
             }
             #[cfg(not(all(any(target_os="macos",target_os="windows"),feature="isolated-release")))]
             tx.execute("INSERT INTO meta VALUES('settings',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[encode(&settings.api_value())?]).map_err(error)?;
+            if start_notifications {
+                let started=now_ms().to_string();
+                for key in ["notification_enabled_at", "notification_cursor"] {
+                    tx.execute("INSERT INTO meta(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![key,started]).map_err(error)?;
+                }
+            }
             if let Err(error)=tx.commit().map_err(error) {
                 #[cfg(all(any(target_os="macos",target_os="windows"),feature="isolated-release"))]
                 if let (Some(files),Some(checkpoint))=(files,checkpoint){if files.restore(checkpoint).is_err(){files.block();}}
@@ -220,7 +228,7 @@ mod tests {
             before
         );
         assert!(db.files.as_ref().unwrap().theme_pending());
-        db.save_settings_intent(&settings, Some(first + 1), true)
+        db.save_settings_intent(&settings, Some(first + 1), true, false)
             .await
             .unwrap();
         assert!(!db.files.as_ref().unwrap().theme_pending());

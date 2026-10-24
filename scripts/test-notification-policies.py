@@ -7,6 +7,7 @@ catalog is used only with all source workers stopped. No real message is sent.
 """
 
 import argparse
+import concurrent.futures
 import http.server
 import json
 import os
@@ -311,9 +312,43 @@ def main():
             timeout=50,
         )
         assert requests
+        original_reads = 0
+        # Both operations acquire shared state. Keep playback muted while checking
+        # that settings saves and an explicit original read cannot deadlock.
+        for _ in range(3):
+            current_settings = command("settings", "get")
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                settings_write = pool.submit(
+                    call,
+                    "update_settings",
+                    {"patch": {"theme": current_settings["settings"]["theme"]}},
+                    current_settings["revision"],
+                )
+                original = pool.submit(
+                    call, "job_action", {"id": bob["id"], "action": "play_original"}
+                )
+                settings_write.result(timeout=15)
+                try:
+                    original.result(timeout=15)
+                    original_reads += 1
+                except RuntimeError:
+                    assert call("get_snapshot")["presence"]["locked"], (
+                        "Original read failed while the session was unlocked"
+                    )
+                    break
         call("job_action", {"id": alice["id"], "action": "handled"})
         requests_before = len(requests)
         save_policy(sender_only=True, debounce_seconds=1)
+        if original_reads:
+            with sqlite3.connect(
+                (data / "oris.sqlite").as_uri() + "?mode=ro", uri=True
+            ) as db:
+                states = db.execute(
+                    "SELECT status FROM jobs WHERE source_id='local-ui'"
+                ).fetchall()
+                assert len(states) == original_reads and all(
+                    state == "cancelled" for (state,) in states
+                )
         wait(
             lambda: (
                 next(job for job in jobs() if job["title"] == "Bob")["summary_mode"]
@@ -354,6 +389,8 @@ def main():
         assert detail
         report = {
             "typed_options_round_trip": True,
+            "concurrent_original_and_settings_completed": True,
+            "original_reads_created_while_muted": original_reads,
             "stale_save_refused": True,
             "default_debounce_seconds": 30,
             "per_sender_deadlines_independent": True,

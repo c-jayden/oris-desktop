@@ -77,6 +77,7 @@ def main():
     legacy.mkdir(mode=0o700)
     environment = {**os.environ, "HOME": str(home)}
     job = None
+    fixture_succeeded = False
 
     def cli(
         *words,
@@ -504,10 +505,7 @@ def main():
             report["checks"][
                 "unsafe_predecessor_refused_without_stopping_current_owner"
             ] = True
-        (root / "docs/service-refactor/verification/installed-service.json").write_text(
-            json.dumps(report, indent=2) + "\n"
-        )
-        print(json.dumps({"fixture": str(fixture), "verification": report}, indent=2))
+        fixture_succeeded = True
     finally:
         for directory in [data, legacy]:
             try:
@@ -519,6 +517,17 @@ def main():
             subprocess.run(
                 ["/bin/launchctl", "bootout", job], capture_output=True, timeout=30
             )
+        if fixture_succeeded:
+            shutil.rmtree(fixture)
+            report["checks"]["fixture_data_removed"] = True
+            (
+                root / "docs/service-refactor/verification/installed-service.json"
+            ).write_text(json.dumps(report, indent=2) + "\n")
+            print(
+                json.dumps({"fixture": str(fixture), "verification": report}, indent=2)
+            )
+        else:
+            print("Stopped installer fixture retained for inspection:", fixture)
 
 
 if __name__ == "__main__":

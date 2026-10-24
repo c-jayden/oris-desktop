@@ -190,6 +190,7 @@ impl Database {
         self.call(move|conn|{
   let tx=conn.transaction().map_err(error)?;let origin=job_from(&tx,&id)?;
   if origin.deleted||origin.replay_of.is_some()||origin.text.trim().is_empty(){return Err("原记录不可重播".into());}
+  if !notification_policy::allowed(&tx,&origin)? { return Err("此应用仅播报发件人，旧正文播报不可重播".into()); }
   let mut jobs=list_json_args(&tx,"SELECT data FROM jobs WHERE json_extract(data,'$.replay_of')=?1 AND status<>'completed' AND COALESCE(json_extract(data,'$.deleted'),0)=0 ORDER BY created_at DESC LIMIT 1",&id)?;
   if let Some(mut job)=jobs.pop(){
    if job.text==origin.text&&job.output_language==origin.output_language{

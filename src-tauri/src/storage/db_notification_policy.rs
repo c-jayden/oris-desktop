@@ -104,7 +104,7 @@ fn missing_notification_source(conn: &Connection, job: &Job) -> Result<bool, Str
 pub(super) fn has_private(conn: &Connection, job: &Job) -> Result<bool, String> {
     Ok(missing_notification_source(conn, job)? || !private_sources(conn, job)?.is_empty())
 }
-fn allowed(conn: &Connection, job: &Job) -> Result<bool, String> {
+pub(super) fn allowed(conn: &Connection, job: &Job) -> Result<bool, String> {
     if missing_notification_source(conn, job)? {
         return Ok(false);
     }

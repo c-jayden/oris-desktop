@@ -303,6 +303,7 @@ async fn switching_private_cancels_unfinished_replay_copies_without_rewriting_hi
     source.config["sender_only"] = true.into();
     db.save_notification_sources(vec![source]).await.unwrap();
     assert_eq!(db.job(&replay.id).await.unwrap().status, "cancelled");
+    assert!(db.enqueue_replay(&job.id).await.is_err());
     assert_eq!(db.job(&job.id).await.unwrap().text, "old body summary");
     assert!(!db.notification_playback_allowed(&replay).await.unwrap());
 }

@@ -68,7 +68,14 @@ impl Core {
                 }
                 // An explicit raw read is a separate utterance; it never consumes a briefing.
                 let source = self.db.source("local-ui").await?;
-                let raw = self
+                if self.is_stopping() {
+                    return Err("Service is stopping".into());
+                }
+                // The runtime guard fences source-policy changes. Do not call
+                // Core::ingest here: it takes settings after runtime, opposite
+                // to the settings-save lock order. Exact speech never merges.
+                let (raw, fresh) = self
+                    .db
                     .ingest(
                         source,
                         Incoming {
@@ -76,10 +83,14 @@ impl Core {
                             title: format!("原文 · {}", j.title),
                             ..Default::default()
                         },
-                        "speak",
+                        "speak".into(),
                         None,
+                        0,
                     )
                     .await?;
+                if fresh {
+                    self.changed();
+                }
                 if self
                     .db
                     .source(&j.source_id)

@@ -245,3 +245,39 @@ fn old_pairing_hints_expire() {
     );
     assert_eq!(items[0].id, "db-late");
 }
+
+#[test]
+fn collection_warning_does_not_discard_captured_banners() {
+    let batch = NotificationBatch {
+        items: vec![fixture_item("ax-test", 1_000)],
+        diagnostics: CollectionDiagnostics {
+            database_error: Some("snapshot failed".into()),
+            banner_items: 1,
+            ..Default::default()
+        },
+    };
+    assert!(batch.warning().unwrap().contains("snapshot failed"));
+    assert_eq!(batch.items.len(), 1);
+}
+
+#[test]
+fn disk_snapshot_reports_decode_failures_without_message_content() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("db");
+    let connection = Connection::open(&path).unwrap();
+    connection.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE app(app_id INTEGER, identifier TEXT); CREATE TABLE record(uuid TEXT, app_id INTEGER, delivered_date REAL, data BLOB); INSERT INTO app VALUES(1, 'com.example.chat'); INSERT INTO record VALUES('broken', 1, 800000000.0, X'00');").unwrap();
+    connection
+        .execute(
+            "INSERT INTO record VALUES('valid', 1, 800000001.0, ?1)",
+            [fixture_payload()],
+        )
+        .unwrap();
+    let mut diagnostics = CollectionDiagnostics::default();
+    let items = read_database(&path, 0, &mut diagnostics).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(diagnostics.records_scanned, 2);
+    assert_eq!(diagnostics.invalid_payloads, 1);
+    let report = serde_json::to_string(&diagnostics).unwrap();
+    assert!(!report.contains("Build finished"));
+    assert!(!report.contains("Ready for review"));
+}

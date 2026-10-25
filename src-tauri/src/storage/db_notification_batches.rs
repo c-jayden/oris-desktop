@@ -120,3 +120,26 @@ pub(super) fn consolidate_pending(conn: &Connection) -> Result<(), String> {
     }
     Ok(())
 }
+
+impl Database {
+    // Business queue changes must run after installation recovery has audited
+    // its conserved ledgers, never from Database::recover or file reconciliation.
+    pub async fn consolidate_notifications(&self, source_id: Option<&str>) -> Result<(), String> {
+        let source_id = source_id.map(str::to_owned);
+        self.call(move |conn| {
+            let tx = conn.transaction().map_err(error)?;
+            if let Some(id) = source_id {
+                let raw: String = tx
+                    .query_row("SELECT data FROM sources WHERE id=?1", [id], |row| {
+                        row.get(0)
+                    })
+                    .map_err(error)?;
+                consolidate(&tx, &decode::<Source>(raw)?)?;
+            } else {
+                consolidate_pending(&tx)?;
+            }
+            tx.commit().map_err(error)
+        })
+        .await
+    }
+}

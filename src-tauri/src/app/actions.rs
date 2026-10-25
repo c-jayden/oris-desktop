@@ -537,6 +537,7 @@ pub async fn save_notification_apps(
     core.db.save_notification_sources(planned).await?;
     for id in changed {
         core.revoke_source_locked(&mut runtime, &id).await?;
+        core.db.consolidate_notifications(Some(&id)).await?;
     }
     drop(runtime);
     core.changed();

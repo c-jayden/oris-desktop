@@ -307,6 +307,10 @@ impl Core {
         {
             self.revoke_source_locked(&mut rt, &s.id).await?;
         }
+        if s.kind == "notification" && crate::domain::notification_policy::policy_changed(&old, &s)
+        {
+            self.db.consolidate_notifications(Some(&s.id)).await?;
+        }
         drop(rt);
         self.changed();
         Ok(s)

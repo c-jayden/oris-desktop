@@ -517,6 +517,9 @@ async fn enabling_private_mode_merges_existing_pending_but_preserves_history() {
     db.save_notification_sources(vec![source.clone()])
         .await
         .unwrap();
+    db.consolidate_notifications(Some(&source.id))
+        .await
+        .unwrap();
     let merged_id = db
         .jobs()
         .await
@@ -629,6 +632,7 @@ async fn startup_consolidation_is_bounded_and_does_not_resume_interrupted_speech
     source.enabled = false;
     db.save_source(&source, None).await.unwrap();
     db.recover().await.unwrap();
+    db.consolidate_notifications(None).await.unwrap();
     let jobs = db.jobs().await.unwrap();
     assert_eq!(jobs.len(), 3);
     assert_eq!(
@@ -643,6 +647,7 @@ async fn startup_consolidation_is_bounded_and_does_not_resume_interrupted_speech
     );
     assert!(jobs.iter().all(|job| job.event_ids.len() <= 20));
     db.recover().await.unwrap();
+    db.consolidate_notifications(None).await.unwrap();
     assert_eq!(db.jobs().await.unwrap().len(), 3);
 }
 

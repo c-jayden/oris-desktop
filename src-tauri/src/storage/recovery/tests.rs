@@ -284,3 +284,78 @@ async fn version_one_preparation_keeps_retired_receipts_and_explicit_mute() {
     assert!(db.settings().await.unwrap().muted);
     db.close().await.unwrap();
 }
+
+#[tokio::test]
+async fn notification_policy_install_preparation_preserves_rows_before_runtime_batching() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().canonicalize().unwrap();
+    let path = directory.join("oris.sqlite");
+    let database = Database::open(&path)
+        .unwrap()
+        .with_files(
+            &directory,
+            EnvStore::open(&directory, Default::default()).unwrap(),
+        )
+        .await
+        .unwrap();
+    let source = Source {
+        revision: 0,
+        id: "chat".into(),
+        name: "Chat".into(),
+        kind: "notification".into(),
+        enabled: true,
+        summary_enabled: false,
+        sensitivity: "normal".into(),
+        token_hint: None,
+        config: serde_json::json!({"bundle_id":"com.tencent.xinWeChat","sender_only":false,"debounce_enabled":false}),
+        created_at: 1,
+    };
+    database.save_source(&source, None).await.unwrap();
+    for index in 0..2 {
+        database
+            .ingest(
+                source.clone(),
+                Incoming {
+                    title: "Alice".into(),
+                    body: format!("Body {index}"),
+                    event_id: Some(index.to_string()),
+                    conversation_id: crate::domain::notification_policy::conversation_key(
+                        &source, "Alice", None,
+                    ),
+                    ..Default::default()
+                },
+                "event".into(),
+                None,
+                0,
+            )
+            .await
+            .unwrap();
+    }
+    database.close().await.unwrap();
+    // Offline configuration edits also pass through reconciliation during install.
+    let config = directory.join("config.toml");
+    let original = fs::read_to_string(&config).unwrap();
+    assert!(original.contains("sender_only = false"));
+    fs::write(
+        &config,
+        original.replace("sender_only = false", "sender_only = true"),
+    )
+    .unwrap();
+    let report = prepare(&directory).await.unwrap();
+    assert_eq!(report.phase, "ready");
+    let database = Database::open(&path)
+        .unwrap()
+        .with_files(
+            &directory,
+            EnvStore::open(&directory, Default::default()).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(database.jobs().await.unwrap().len(), 2);
+    database.consolidate_notifications(None).await.unwrap();
+    let jobs = database.jobs().await.unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].event_ids.len(), 2);
+    database.close().await.unwrap();
+    assert_eq!(prepare(&directory).await.unwrap().phase, "ready");
+}

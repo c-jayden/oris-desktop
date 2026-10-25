@@ -402,8 +402,11 @@ def main():
         emit("catchup-after", "Bob", "PRIVATE_CATCHUP_AFTER")
         wait(lambda: events_count() == 8, "Later catch-up event missing")
         assert len(jobs()) == 4
-        # Startup uses the same consolidation as the return boundary, while muted.
+        # Installation recovery conserves rows; normal startup then consolidates.
         command("service", "stop")
+        preparation = command("service", "prepare")
+        assert preparation["phase"] == "ready"
+        assert len(jobs()) == 4, "Offline install preparation changed waiting rows"
         command("service", "start", "--resources", str(resources))
         wait(lambda: len(jobs()) == 3, "Restart left old sender rows unmerged")
         wait(
@@ -429,6 +432,7 @@ def main():
             "original_events_retained": 8,
             "policy_save_merges_existing_pending": True,
             "restart_consolidates_old_sender_rows": True,
+            "offline_install_preparation_preserves_pending_rows": True,
             "enable_ai_processes_pending": True,
             "private_mode_uses_local_announcements": True,
             "private_bodies_not_sent_to_ai": True,

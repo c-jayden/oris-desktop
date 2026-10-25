@@ -308,9 +308,7 @@ impl Database {
                 j.updated_at = now_ms();
                 write_job(c, &j)?;
             }
-            let tx = c.transaction().map_err(error)?;
-            notification_batches::consolidate_pending(&tx)?;
-            tx.commit().map_err(error)
+            Ok(())
         })
         .await
     }

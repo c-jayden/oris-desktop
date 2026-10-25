@@ -148,6 +148,7 @@ impl Core {
         db.recover_external_batches().await?;
         db.recover_review_deliveries().await?;
         db.recover_mail_setups().await?;
+        db.consolidate_notifications(None).await?;
         if db.unspoken_count().await? > 0 {
             db.begin_backlog().await?;
         }

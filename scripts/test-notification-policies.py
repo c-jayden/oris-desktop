@@ -406,7 +406,13 @@ def main():
         command("service", "stop")
         preparation = command("service", "prepare")
         assert preparation["phase"] == "ready"
-        assert len(jobs()) == 4, "Offline install preparation changed waiting rows"
+        with sqlite3.connect(data / "oris.sqlite") as offline:
+            assert (
+                offline.execute(
+                    "SELECT count(*) FROM jobs WHERE source_id='notification-fixture'"
+                ).fetchone()[0]
+                == 4
+            ), "Offline install preparation changed waiting rows"
         command("service", "start", "--resources", str(resources))
         wait(lambda: len(jobs()) == 3, "Restart left old sender rows unmerged")
         wait(

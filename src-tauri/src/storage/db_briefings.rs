@@ -152,6 +152,7 @@ impl Database {
             if pending.as_deref() != Some("true") {
                 return Ok(Vec::new());
             }
+            notification_batches::consolidate_pending(&tx)?;
             let episode: String = tx.query_row("SELECT value FROM meta WHERE key='backlog_episode'", [], |row| row.get(0)).map_err(error)?;
             let candidates: Vec<Job> = list_json(&tx, "SELECT data FROM jobs WHERE status IN ('pending_summary','queued','failed') AND json_extract(data,'$.kind')='event' AND COALESCE(json_extract(data,'$.handled'),0)=0 AND NOT EXISTS(SELECT 1 FROM briefing_members bm WHERE bm.original_job_id=jobs.id) ORDER BY created_at,id")?;
             let mut groups: Vec<Vec<Job>> = Vec::new();

@@ -425,5 +425,7 @@ mod mail_acceptance_tests;
 #[path = "db/tests.rs"]
 mod tests;
 
+#[path = "db_notification_batches.rs"]
+mod notification_batches;
 #[path = "db_notification_policy.rs"]
 mod notification_policy;

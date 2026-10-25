@@ -366,12 +366,16 @@ impl Core {
         source_id: &str,
     ) -> Result<(), String> {
         if let Some(id) = rt.manual_grant.clone() {
-            if let Ok(job) = self.db.job(&id).await {
-                if job.source_id == source_id
-                    || !self.db.notification_playback_allowed(&job).await?
-                {
-                    rt.manual_grant = None;
+            match self.db.job(&id).await {
+                Ok(job) => {
+                    if job.source_id == source_id
+                        || !self.db.notification_playback_allowed(&job).await?
+                    {
+                        rt.manual_grant = None;
+                    }
                 }
+                // A policy change may have consolidated this waiting row.
+                Err(_) => rt.manual_grant = None,
             }
         }
         if let Some(id) = rt.playback.job_id.clone() {

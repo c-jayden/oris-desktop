@@ -80,7 +80,9 @@ export function SourceEditor({
   const tokenAfterClose = useRef<string | null>(null)
   const [closing, setClosing] = useState(false)
   const close = () => setClosing(true)
-  const [editorSection, setEditorSection] = useState("basic")
+  const [editorSection, setEditorSection] = useState(
+    kind === "notification" && source ? "speech" : "basic"
+  )
   const [invalid, setInvalid] = useState(false)
   const [mailDraftId] = useState(() => source?.id || createMailDraftId())
   const [mailBusy, setMailBusy] = useState(false)
@@ -334,24 +336,32 @@ export function SourceEditor({
                 value={editorSection}
                 onValueChange={setEditorSection}
               >
-                {kind !== "notification" && (
-                  <TabsList variant="line" aria-label={t("来源设置")}>
+                <TabsList variant="line" aria-label={t("来源设置")}>
+                  <TabsTrigger
+                    value="basic"
+                    id="source-basic-tab"
+                    aria-controls="source-basic-panel"
+                  >
+                    {kind === "notification" ? t("应用选择") : t("基本设置")}
+                  </TabsTrigger>
+                  {kind === "mail" && (
                     <TabsTrigger
-                      value="basic"
-                      id="source-basic-tab"
-                      aria-controls="source-basic-panel"
+                      value="connection"
+                      id="source-connection-tab"
+                      aria-controls="source-connection-panel"
                     >
-                      {t("基本设置")}
+                      {t("连接")}
                     </TabsTrigger>
-                    {kind === "mail" && (
-                      <TabsTrigger
-                        value="connection"
-                        id="source-connection-tab"
-                        aria-controls="source-connection-panel"
-                      >
-                        {t("连接")}
-                      </TabsTrigger>
-                    )}
+                  )}
+                  {kind === "notification" ? (
+                    <TabsTrigger
+                      value="speech"
+                      id="source-speech-tab"
+                      aria-controls="source-speech-panel"
+                    >
+                      {t("播报设置")}
+                    </TabsTrigger>
+                  ) : (
                     <TabsTrigger
                       value="advanced"
                       id="source-advanced-tab"
@@ -359,21 +369,45 @@ export function SourceEditor({
                     >
                       {kind === "mail" ? t("收取与筛选") : t("消息筛选")}
                     </TabsTrigger>
-                  </TabsList>
-                )}
+                  )}
+                </TabsList>
                 {invalid && (
                   <p className="form-hint" role="alert">
                     {t("请检查当前页中未填写或超出范围的项目。")}
                   </p>
                 )}
                 <FieldGroup>
+                  {kind === "notification" && (
+                    <div
+                      id="source-speech-panel"
+                      role="tabpanel"
+                      aria-labelledby="source-speech-tab"
+                      data-form-section="speech"
+                      hidden={editorSection !== "speech"}
+                    >
+                      <NotificationOptions
+                        value={{
+                          summary_enabled: summary,
+                          sender_only: senderOnly,
+                          debounce_enabled: debounce,
+                          debounce_seconds: debounceSeconds,
+                        }}
+                        onChange={(value) => {
+                          setSummary(value.summary_enabled)
+                          setSenderOnly(value.sender_only)
+                          setDebounce(value.debounce_enabled)
+                          setDebounceSeconds(value.debounce_seconds)
+                        }}
+                        aiConfigured={snapshot.secret_status.summary}
+                      />
+                    </div>
+                  )}
+
                   <div
                     className="flex flex-col gap-5"
                     id="source-basic-panel"
-                    role={kind === "notification" ? undefined : "tabpanel"}
-                    aria-labelledby={
-                      kind === "notification" ? undefined : "source-basic-tab"
-                    }
+                    role="tabpanel"
+                    aria-labelledby="source-basic-tab"
                     data-form-section="basic"
                     hidden={editorSection !== "basic"}
                   >
@@ -399,23 +433,6 @@ export function SourceEditor({
                           spellCheck={false}
                         />
                       </>
-                    )}
-                    {kind === "notification" && (
-                      <NotificationOptions
-                        value={{
-                          summary_enabled: summary,
-                          sender_only: senderOnly,
-                          debounce_enabled: debounce,
-                          debounce_seconds: debounceSeconds,
-                        }}
-                        onChange={(value) => {
-                          setSummary(value.summary_enabled)
-                          setSenderOnly(value.sender_only)
-                          setDebounce(value.debounce_enabled)
-                          setDebounceSeconds(value.debounce_seconds)
-                        }}
-                        aiConfigured={snapshot.secret_status.summary}
-                      />
                     )}
                     {kind === "notification" && (
                       <AppPicker

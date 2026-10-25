@@ -359,3 +359,79 @@ async fn notification_policy_install_preparation_preserves_rows_before_runtime_b
     database.close().await.unwrap();
     assert_eq!(prepare(&directory).await.unwrap().phase, "ready");
 }
+
+#[tokio::test]
+async fn return_timeline_install_preparation_preserves_frozen_members_and_privacy_edits() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().canonicalize().unwrap();
+    let path = directory.join("oris.sqlite");
+    let db = Database::open(&path)
+        .unwrap()
+        .with_files(
+            &directory,
+            EnvStore::open(&directory, Default::default()).unwrap(),
+        )
+        .await
+        .unwrap();
+    let source = Source {
+        revision: 0,
+        id: "chat".into(),
+        name: "Chat".into(),
+        kind: "notification".into(),
+        enabled: true,
+        summary_enabled: true,
+        sensitivity: "normal".into(),
+        token_hint: None,
+        config: serde_json::json!({"bundle_id":"fixture.chat","sender_only":false,"debounce_enabled":false}),
+        created_at: 1,
+    };
+    db.save_source(&source, None).await.unwrap();
+    for sender in ["Alice", "Bob"] {
+        db.ingest(
+            source.clone(),
+            Incoming {
+                title: sender.into(),
+                body: "PRIVATE CONTENT".into(),
+                event_id: Some(sender.into()),
+                conversation_id: crate::domain::notification_policy::conversation_key(
+                    &source,
+                    sender,
+                    Some(sender),
+                ),
+                ..Default::default()
+            },
+            "event".into(),
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+    }
+    db.begin_backlog().await.unwrap();
+    let parent = db.prepare_briefings().await.unwrap().remove(0);
+    db.close().await.unwrap();
+    let config = directory.join("config.toml");
+    let original = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        original.replace("sender_only = false", "sender_only = true"),
+    )
+    .unwrap();
+    assert_eq!(prepare(&directory).await.unwrap().phase, "ready");
+    let db = Database::open(&path)
+        .unwrap()
+        .with_files(
+            &directory,
+            EnvStore::open(&directory, Default::default()).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(db.jobs().await.unwrap().len(), 1);
+    db.prepare_return_timeline(&parent.id, "zh").await.unwrap();
+    let ready = db.job(&parent.id).await.unwrap();
+    assert_eq!(ready.status, "queued");
+    assert!(!ready.text.contains("PRIVATE CONTENT"));
+    assert!(db.notification_playback_allowed(&ready).await.unwrap());
+    db.close().await.unwrap();
+    assert_eq!(prepare(&directory).await.unwrap().phase, "ready");
+}

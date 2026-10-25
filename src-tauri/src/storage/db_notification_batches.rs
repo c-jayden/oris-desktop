@@ -129,12 +129,14 @@ impl Database {
         self.call(move |conn| {
             let tx = conn.transaction().map_err(error)?;
             if let Some(id) = source_id {
+                briefings::invalidate_source(&tx, &id)?;
                 let raw: String = tx
                     .query_row("SELECT data FROM sources WHERE id=?1", [id], |row| {
                         row.get(0)
                     })
                     .map_err(error)?;
                 consolidate(&tx, &decode::<Source>(raw)?)?;
+                briefings::set_pending(&tx)?;
             } else {
                 consolidate_pending(&tx)?;
             }

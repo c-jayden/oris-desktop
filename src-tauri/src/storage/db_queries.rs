@@ -134,6 +134,8 @@ fn event_page(conn: &Connection, job: &Job, offset: usize) -> Result<serde_json:
     let mut events = Vec::new();
     let mut presentations = Vec::new();
     let mut next = None;
+    let mut page_size = 1;
+    let mut bytes = 0;
     for (index, id) in job.event_ids.iter().enumerate().skip(offset) {
         let raw: Option<String> = conn
             .query_row("SELECT data FROM events WHERE id=?1", [id], |row| {
@@ -161,15 +163,28 @@ fn event_page(conn: &Connection, job: &Job, offset: usize) -> Result<serde_json:
                 event.title = "需要核对的历史邮件".into();
                 event.body = "部分原始成员已按邮件类型隐藏，请查看原文核对其余事项。".into();
             }
+            if events.is_empty() {
+                page_size = if event.source_kind == "notification" {
+                    10
+                } else {
+                    1
+                };
+            }
+            let size = event.body.len() + event.title.len();
+            if !events.is_empty() && bytes + size > 256_000 {
+                next = Some(index);
+                break;
+            }
+            bytes += size;
             let raw:Option<String>=conn.query_row("SELECT p.value FROM jobs j,json_each(j.data,'$.mail_presentations') p WHERE j.id=?1 AND (json_extract(p.value,'$.event_id')=?2 OR ((json_extract(p.value,'$.event_id') IS NULL OR json_extract(p.value,'$.event_id')='') AND ?3=1)) LIMIT 1",params![job.id,event.id,job.event_ids.len()],|row|row.get(0)).optional().map_err(error)?;
             if let Some(raw) = raw {
                 presentations.push(decode::<MailPresentation>(raw)?);
             }
             events.push(event);
-            if index + 1 < job.event_ids.len() {
-                next = Some(index + 1);
+            if events.len() >= page_size {
+                next = (index + 1 < job.event_ids.len()).then_some(index + 1);
+                break;
             }
-            break;
         }
     }
     Ok(serde_json::json!({"events":events,"presentations":presentations,"next":next}))

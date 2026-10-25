@@ -10,11 +10,10 @@ pub(super) fn reconcile(
     if source.kind != "notification" || old.is_none_or(|old| !policy::policy_changed(old, source)) {
         return Ok(());
     }
-    briefings::invalidate_source(conn, &source.id)?;
     if policy::sender_only(source) {
         // Explicit original reads and replays retain their original event links.
         // Cancel unfinished copies too, while preserving completed history.
-        let mut statement=conn.prepare("SELECT data FROM jobs WHERE source_id<>?1 AND status NOT IN ('completed','cancelled','skipped','expired') AND EXISTS(SELECT 1 FROM events e,json_each(jobs.data,'$.event_ids') ids WHERE e.id=ids.value AND e.source_id=?1)").map_err(error)?;
+        let mut statement=conn.prepare("SELECT data FROM jobs WHERE source_id<>?1 AND status NOT IN ('completed','cancelled','skipped','expired') AND NOT EXISTS(SELECT 1 FROM briefing_members bm WHERE bm.briefing_job_id=jobs.id AND bm.episode_id LIKE 'timeline:%') AND EXISTS(SELECT 1 FROM events e,json_each(jobs.data,'$.event_ids') ids WHERE e.id=ids.value AND e.source_id=?1)").map_err(error)?;
         let copies = statement
             .query_map([&source.id], |row| row.get::<_, String>(0))
             .map_err(error)?
@@ -107,6 +106,9 @@ pub(super) fn has_private(conn: &Connection, job: &Job) -> Result<bool, String> 
 pub(super) fn allowed(conn: &Connection, job: &Job) -> Result<bool, String> {
     if missing_notification_source(conn, job)? {
         return Ok(false);
+    }
+    if return_timeline::is_timeline(conn, job.replay_of.as_deref().unwrap_or(&job.id))? {
+        return return_timeline::speech_matches(conn, job);
     }
     let sources = private_sources(conn, job)?;
     if sources.is_empty() {

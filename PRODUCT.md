@@ -38,8 +38,12 @@ a real device during this implementation pass.
   `1.2`, pitch `-1`. Summaries use the configured compatible AI endpoint.
 - Notification bursts debounce for 30 seconds by default, independently per app
   and identifiable sender. The main list contains one batch, with chronological
-  original messages inside it. Notification batches stay separate from global
-  catch-up briefings. At return, startup, or a speech-policy change, outstanding
+  original messages inside it. At return, eligible waiting event records including
+  notifications form one chronological briefing, reusing prepared source summaries
+  and locally generated sender-only announcements. Failed members remain available
+  for explicit retry; exact speech/reminder requests retain their original rules.
+  A return briefing contains up to 50 waiting records; long speech can use the
+  existing resumable audio segments. At startup or a speech-policy change, outstanding
   notifications are consolidated per app and sender regardless of burst timing.
   Original events and receipt idempotency are preserved; completed, handled,
   archived, or successfully played messages are excluded. Unsuccessful playback

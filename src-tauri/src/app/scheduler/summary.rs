@@ -24,8 +24,18 @@ async fn summary_tick(core: &Arc<Core>) -> Result<(), String> {
         core.changed();
     }
     let backlog = core.db.backlog_pending().await?;
-    for job in core.db.pending_jobs().await? {
+    for job in core.db.summary_jobs().await? {
         if job.status != "pending_summary" || job.handled || job.ready_at > now_ms() {
+            continue;
+        }
+        if let Some(changed) = core
+            .db
+            .prepare_return_timeline(&job.id, &core.settings.read().await.output_language)
+            .await?
+        {
+            if changed {
+                core.changed();
+            }
             continue;
         }
         if core
@@ -45,6 +55,7 @@ async fn summary_tick(core: &Arc<Core>) -> Result<(), String> {
             && !notification_source
             && job.kind == "event"
             && job.summary_retry.attempts == 0
+            && !core.db.timeline_member(&job.id).await?
             && core.runtime.lock().await.manual_grant.as_deref() != Some(&job.id)
         {
             continue;

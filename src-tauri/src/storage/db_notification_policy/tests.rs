@@ -428,7 +428,7 @@ async fn return_consolidates_old_sender_batches_and_redirects_receipts() {
     assert_eq!(db.jobs().await.unwrap().len(), 3);
     // This is the same transaction the delivery worker invokes before returning playback.
     db.begin_backlog().await.unwrap();
-    assert!(db.prepare_briefings().await.unwrap().is_empty());
+    db.consolidate_notifications(None).await.unwrap();
     assert_eq!(db.jobs().await.unwrap().len(), 2);
     let alice = db
         .jobs()
@@ -453,7 +453,7 @@ async fn return_consolidates_old_sender_batches_and_redirects_receipts() {
         assert_eq!(duplicate.id, alice.id);
     }
     db.begin_backlog().await.unwrap();
-    db.prepare_briefings().await.unwrap();
+    db.consolidate_notifications(None).await.unwrap();
     assert_eq!(db.job(&alice.id).await.unwrap().event_ids, alice.event_ids);
     // A later arrival starts another batch, without modifying the frozen input.
     let (next, _) = db
@@ -583,7 +583,7 @@ async fn return_invalidates_old_ai_attempts_and_keeps_unknown_senders_separate()
         .unwrap();
     }
     db.begin_backlog().await.unwrap();
-    db.prepare_briefings().await.unwrap();
+    db.consolidate_notifications(None).await.unwrap();
     assert_eq!(db.jobs().await.unwrap().len(), 3);
     assert!(!db
         .fail_summary_attempt(&attempt, "stale".into(), now_ms())

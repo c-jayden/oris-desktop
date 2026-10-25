@@ -2,8 +2,10 @@ use super::*;
 use std::collections::HashSet;
 
 const MAX_EVENTS: usize = 50;
+// Local composition reuses prepared scripts; merged originals do not consume an AI context budget.
+const MAX_TIMELINE_JOBS: usize = 50;
 
-fn set_pending(conn: &Connection) -> Result<(), String> {
+pub(super) fn set_pending(conn: &Connection) -> Result<(), String> {
     conn.execute("INSERT INTO meta(key,value) VALUES('backlog_pending','true') ON CONFLICT(key) DO UPDATE SET value='true'", []).map_err(error)?;
     conn.execute(
         "INSERT OR IGNORE INTO meta(key,value) VALUES('backlog_episode',?1)",
@@ -13,7 +15,7 @@ fn set_pending(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
-fn members(conn: &Connection, id: &str) -> Result<Vec<Job>, String> {
+pub(super) fn members(conn: &Connection, id: &str) -> Result<Vec<Job>, String> {
     let mut statement = conn.prepare("SELECT j.data FROM briefing_members bm JOIN jobs j ON j.id=bm.original_job_id WHERE bm.briefing_job_id=?1 ORDER BY bm.ordinal").map_err(error)?;
     let rows = statement
         .query_map([id], |row| row.get::<_, String>(0))
@@ -70,11 +72,12 @@ pub(super) fn invalidate_source(conn: &Connection, source_id: &str) -> Result<()
 
 pub(super) fn after_job_edit(conn: &Connection, job: &Job) -> Result<(), String> {
     if job.kind == "briefing" {
+        let timeline = return_timeline::is_timeline(conn, &job.id)?;
         // Explicit skip/cancel applies to the selected briefing and its originals.
         // Releasing them here would immediately recreate the item the user skipped.
         if matches!(job.status.as_str(), "cancelled" | "skipped" | "expired") {
             for mut original in members(conn, &job.id)? {
-                if original.status == "briefing_member" {
+                if original.status == "briefing_member" || (timeline && !original.terminal()) {
                     original.status = job.status.clone();
                     original.handled |= job.handled;
                     original.wait_reason = None;
@@ -93,13 +96,21 @@ pub(super) fn after_job_edit(conn: &Connection, job: &Job) -> Result<(), String>
             .optional()
             .map_err(error)?;
         if let Some(parent) = parent {
+            if return_timeline::is_timeline(conn, &parent)?
+                && matches!(job.status.as_str(), "pending_summary" | "queued" | "failed")
+                && !job.handled
+                && !job.deleted
+                && !job.archived
+            {
+                return Ok(());
+            }
             invalidate(conn, &parent, "原消息已改变，简报需要重新整理")?;
         }
     }
     Ok(())
 }
 
-fn validate(conn: &Connection, id: &str) -> Result<bool, String> {
+pub(super) fn validate(conn: &Connection, id: &str) -> Result<bool, String> {
     let briefing = job_from(conn, id)?;
     if briefing.kind != "briefing" {
         return Ok(true);
@@ -108,13 +119,21 @@ fn validate(conn: &Connection, id: &str) -> Result<bool, String> {
         return Ok(false);
     }
     let originals = members(conn, id)?;
+    let timeline = return_timeline::is_timeline(conn, id)?;
     let mut valid = !originals.is_empty();
     let mut event_ids = Vec::new();
     for original in &originals {
-        let enabled: Option<bool> = conn.query_row("SELECT (json_extract(data,'$.enabled') AND COALESCE(json_extract(data,'$.summary_enabled'),0) AND json_extract(data,'$.kind')<>'notification') FROM sources WHERE id=?1", [&original.source_id], |row| row.get(0)).optional().map_err(error)?;
-        valid &= original.status == "briefing_member"
+        let eligible = if timeline {
+            return_timeline::eligible(conn, original)?
+                || (original.status == "failed" && briefing.status == "pending_summary")
+        } else {
+            let enabled: Option<bool> = conn.query_row("SELECT (json_extract(data,'$.enabled') AND COALESCE(json_extract(data,'$.summary_enabled'),0) AND json_extract(data,'$.kind')<>'notification') FROM sources WHERE id=?1", [&original.source_id], |row| row.get(0)).optional().map_err(error)?;
+            original.status == "briefing_member" && enabled == Some(true)
+        };
+        valid &= eligible
             && !original.handled
-            && enabled == Some(true)
+            && !original.deleted
+            && !original.archived
             && original.expires_at.is_none_or(|at| at > now_ms());
         for event_id in &original.event_ids {
             let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE id=?1 AND COALESCE(json_extract(data,'$.handled'),0)=0)", [event_id], |row| row.get(0)).map_err(error)?;
@@ -122,7 +141,17 @@ fn validate(conn: &Connection, id: &str) -> Result<bool, String> {
             event_ids.push(event_id.clone());
         }
     }
-    valid &= event_ids == briefing.event_ids;
+    if timeline {
+        event_ids.sort();
+        let mut expected = briefing.event_ids.clone();
+        expected.sort();
+        valid &= event_ids == expected;
+        if briefing.status != "pending_summary" {
+            valid &= return_timeline::speech_matches(conn, &briefing)?;
+        }
+    } else {
+        valid &= event_ids == briefing.event_ids;
+    }
     if !valid {
         invalidate(conn, id, "简报中的消息已过期或发生改变，等待重新整理")?;
     }
@@ -155,11 +184,14 @@ impl Database {
             notification_batches::consolidate_pending(&tx)?;
             let episode: String = tx.query_row("SELECT value FROM meta WHERE key='backlog_episode'", [], |row| row.get(0)).map_err(error)?;
             let candidates: Vec<Job> = list_json(&tx, "SELECT data FROM jobs WHERE status IN ('pending_summary','queued','failed') AND json_extract(data,'$.kind')='event' AND COALESCE(json_extract(data,'$.handled'),0)=0 AND NOT EXISTS(SELECT 1 FROM briefing_members bm WHERE bm.original_job_id=jobs.id) ORDER BY created_at,id")?;
+            let timeline = return_timeline::needed(&tx, &candidates)?;
+            let mut candidates = candidates;
+            if timeline { let mut ordered=Vec::new();for job in candidates {ordered.push((return_timeline::first_time(&tx,&job)?,job));}ordered.sort_by(|a,b|(a.0,&a.1.id).cmp(&(b.0,&b.1.id)));candidates=ordered.into_iter().map(|(_,job)|job).collect(); }
             let mut groups: Vec<Vec<Job>> = Vec::new();
             let mut current = Vec::new();
             let mut count = 0;
             for mut original in candidates {
-                if original.summary_retry.attempts > 0 || original.summary_retry.failure_kind.is_some() || tx.query_row("SELECT EXISTS(SELECT 1 FROM mail_summary_inputs WHERE job_id=?1)",[&original.id],|r|r.get::<_,bool>(0)).map_err(error)? { continue; }
+                if !timeline && (original.summary_retry.attempts > 0 || original.summary_retry.failure_kind.is_some() || tx.query_row("SELECT EXISTS(SELECT 1 FROM mail_summary_inputs WHERE job_id=?1)",[&original.id],|r|r.get::<_,bool>(0)).map_err(error)?) { continue; }
                 if mail_visibility::project(&tx,original.clone())?.is_none() {continue;}
                 if original.expires_at.is_some_and(|at| at <= now_ms()) {
                     original.status = "expired".into();
@@ -168,25 +200,27 @@ impl Database {
                     continue;
                 }
                 let enabled: Option<bool> = tx.query_row("SELECT (json_extract(data,'$.enabled') AND COALESCE(json_extract(data,'$.summary_enabled'),0) AND json_extract(data,'$.kind')<>'notification') FROM sources WHERE id=?1", [&original.source_id], |row| row.get(0)).optional().map_err(error)?;
-                if enabled != Some(true) { continue; }
+                if if timeline { !return_timeline::eligible(&tx,&original)? } else {enabled != Some(true)} { continue; }
                 if original.event_ids.is_empty() || original.event_ids.len() > MAX_EVENTS {
                     original.status = "failed".into();
                     original.error = Some("原消息批次大小无效，无法生成简报；原文已保留".into());
                     write_job(&tx, &original)?;
                     continue;
                 }
-                if count + original.event_ids.len() > MAX_EVENTS {
+                let size = if timeline { 1 } else { original.event_ids.len() };
+                let limit = if timeline { MAX_TIMELINE_JOBS } else { MAX_EVENTS };
+                if count + size > limit {
                     groups.push(std::mem::take(&mut current));
                     count = 0;
                 }
-                count += original.event_ids.len();
+                count += size;
                 current.push(original);
             }
             if !current.is_empty() { groups.push(current); }
             let mut output = Vec::new();
             for (segment, originals) in groups.into_iter().enumerate() {
                 let now = now_ms();
-                let job = Job { replay_of:None,playback_run_id:String::new(),playback_history:Default::default(), content:Default::default(), speech:Default::default(), summary_retry: Default::default(), mail_presentations: Vec::new(), output_language: String::new(),
+                let mut job = Job { replay_of:None,playback_run_id:String::new(),playback_history:Default::default(), content:Default::default(), speech:Default::default(), summary_retry: Default::default(), mail_presentations: Vec::new(), output_language: String::new(),
                 summary_event_ids: Vec::new(), summary_mode: None, archived: false, deleted: false,
                     id: uuid::Uuid::new_v4().to_string(), source_id: "local-ui".into(),
                     source_name: "ORIS".into(), kind: "briefing".into(),
@@ -199,10 +233,16 @@ impl Database {
                     ready_at: now, merge_until: now,
                     expires_at: None, handled: false,
                 };
+                if timeline {
+                    job.created_at = originals[0].created_at;
+                    job.summary_mode = Some("timeline".into());
+                    notification_policy::order_originals(&tx,&mut job)?;
+                }
                 write_job(&tx, &job)?;
                 for (ordinal, mut original) in originals.into_iter().enumerate() {
-                    tx.execute("INSERT INTO briefing_members(briefing_job_id,original_job_id,episode_id,ordinal) VALUES(?1,?2,?3,?4)", params![job.id,original.id,episode,ordinal as i64]).map_err(error)?;
-                    original.status = "briefing_member".into();
+                    tx.execute("INSERT INTO briefing_members(briefing_job_id,original_job_id,episode_id,ordinal) VALUES(?1,?2,?3,?4)", params![job.id,original.id,if timeline {format!("timeline:{episode}")}else{episode.clone()},ordinal as i64]).map_err(error)?;
+                    if timeline { if original.summary_retry.attempts == 0 { original.ready_at=now; } original.merge_until=now; }
+                    else { original.status = "briefing_member".into(); }
                     original.wait_reason = Some("已纳入返回简报".into());
                     original.updated_at = now;
                     write_job(&tx, &original)?;

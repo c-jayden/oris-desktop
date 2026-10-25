@@ -255,6 +255,7 @@ export interface Job {
     | "filtered"
     | "notice"
     | "notification_sender"
+    | "timeline"
     | null
   archived?: boolean
   deleted?: boolean

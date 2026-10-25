@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Exercise notification controls against private state and a loopback AI stub.
 
-Playback is muted. A synthetic notification database supplies sender metadata;
+Playback is muted except for a return-queue probe with no speech credential.
+A synthetic notification database supplies sender metadata;
 only a fake app identifier is enabled when collectors run. The system application
 catalog is used only with all source workers stopped. No real message is sent.
 """
@@ -100,6 +101,7 @@ def main():
                 "delete_source",
                 "save_source",
                 "job_action",
+                "check_and_speak",
             }
         ):
             argv += ["--request-key", "notification-fixture-" + uuid.uuid4().hex]
@@ -427,6 +429,52 @@ def main():
         assert "PRIVATE_CATCHUP" not in bob_batch["text"]
         assert len(requests) == requests_before
         assert events_count() == 8
+        return_probe = "skipped: desktop session locked"
+        assert not call("secrets.status")["minimax"]["configured"], (
+            "Return probe requires no speech credential"
+        )
+        if not call("get_snapshot")["presence"]["locked"]:
+            current = command("settings", "get")
+            call(
+                "update_settings",
+                {
+                    "patch": {
+                        "muted": False,
+                        "quiet": False,
+                        "quiet_schedule_enabled": False,
+                        "pause_during_meetings": False,
+                    }
+                },
+                revision=current["revision"],
+            )
+            call("check_and_speak")
+
+            def timeline():
+                with sqlite3.connect(
+                    (data / "oris.sqlite").as_uri() + "?mode=ro", uri=True
+                ) as db:
+                    row = db.execute(
+                        "SELECT data FROM jobs WHERE json_extract(data,'$.summary_mode')='timeline' AND status!='cancelled' ORDER BY created_at DESC LIMIT 1"
+                    ).fetchone()
+                    return json.loads(row[0]) if row else None
+
+            wait(
+                lambda: timeline() is not None and bool(timeline()["text"]),
+                "Return briefing was not composed",
+                timeout=40,
+            )
+            batch = timeline()
+            assert len(batch["event_ids"]) == 6
+            assert batch["text"].find("Bob") < batch["text"].find("Alice")
+            assert "PRIVATE_" not in batch["text"] and len(requests) == requests_before
+            assert not call("secrets.status")["minimax"]["configured"]
+            return_probe = "passed: one chronological parent; private originals excluded; no speech credential"
+            current = command("settings", "get")
+            call(
+                "update_settings",
+                {"patch": {"muted": True}},
+                revision=current["revision"],
+            )
         report = {
             "typed_options_round_trip": True,
             "concurrent_original_and_settings_completed": True,
@@ -434,7 +482,8 @@ def main():
             "stale_save_refused": True,
             "default_debounce_seconds": 30,
             "per_sender_deadlines_independent": True,
-            "main_list_batches": 3,
+            "source_batches_before_return": 3,
+            "return_worker_probe": return_probe,
             "original_events_retained": 8,
             "policy_save_merges_existing_pending": True,
             "restart_consolidates_old_sender_rows": True,
@@ -445,7 +494,7 @@ def main():
             "old_summary_replay_refused": True,
             "private_original_playback_refused": True,
             "repeated_polls_deduplicated": True,
-            "audio_muted": True,
+            "audio_safety": "muted except return probe with confirmed absent speech credential",
             "provider": "loopback synthetic stub",
         }
         print(json.dumps(report, indent=2))

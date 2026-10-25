@@ -12,6 +12,13 @@ impl Core {
         if j.deleted {
             return Err("记录已删除".into());
         }
+        if matches!(
+            action.as_str(),
+            "play" | "retry" | "replay" | "play_original"
+        ) && self.db.timeline_member(&id).await?
+        {
+            return Err("消息已归入返回简报，请播放该简报".into());
+        }
         match action.as_str() {
             "archive" | "restore" | "delete" => {
                 self.db.set_history_visibility(&id, &action).await?;

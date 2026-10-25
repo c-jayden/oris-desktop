@@ -225,6 +225,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         jobs.sort_by_key(|job| if job.id == id { 0 } else { 1 });
     }
     let backlog_pending = core.db.backlog_pending().await?;
+    let timeline_pending = core.db.return_batch_pending().await?;
     for job in jobs {
         if !core.db.valid_replay(&job).await? {
             core.db
@@ -240,7 +241,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
             continue;
         }
         if job.kind == "event"
-            && backlog_pending
+            && (backlog_pending || (timeline_pending && job.priority != "urgent"))
             && core.runtime.lock().await.manual_grant.as_deref() != Some(&job.id)
         {
             continue;

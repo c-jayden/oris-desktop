@@ -8,9 +8,11 @@ export function NotificationOriginals({
   events,
   fallbackText,
   paging,
+  showIdentity = false,
 }: {
   events: EventRecord[]
   fallbackText: string
+  showIdentity?: boolean
   paging?: { sources: boolean; busy: boolean; loadSources: () => void }
 }) {
   return (
@@ -21,7 +23,17 @@ export function NotificationOriginals({
             const timestamp = new Date(event.created_at).toISOString()
             return (
               <li key={event.id} data-original-event={event.id}>
-                <time dateTime={timestamp}>{fullTime(timestamp)}</time>
+                <div className="notification-message-meta">
+                  <time dateTime={timestamp}>{fullTime(timestamp)}</time>
+                  {showIdentity && (
+                    <span>
+                      {event.source}
+                      {event.title && event.title !== event.source
+                        ? ` · ${event.title}`
+                        : ""}
+                    </span>
+                  )}
+                </div>
                 <ExpandableBody
                   text={event.body}
                   label={t("消息正文")}

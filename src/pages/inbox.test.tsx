@@ -1283,6 +1283,9 @@ it("keeps notification originals chronological and disables body playback in sen
   ).toEqual(["early", "late"])
   expect(screen.getByRole("heading", { name: "微信 · Alice" })).toBeVisible()
   expect(screen.queryByRole("heading", { name: "Alice" })).toBeNull()
+  expect(document.querySelector(".message-row-title")?.textContent).toBe(
+    "微信 · Alice"
+  )
   for (const original of originals) {
     expect(original.tagName).toBe("LI")
     expect(original.querySelector("time")).toHaveAttribute("datetime")
@@ -1319,5 +1322,73 @@ it("does not offer stale body narration after a notification source becomes send
   )
   expect(await screen.findByRole("button", { name: "现在播放" })).toBeDisabled()
   expect(screen.getByRole("button", { name: "播放原文" })).toBeDisabled()
+  expect(api.job).not.toHaveBeenCalled()
+})
+
+it("allows safe private return briefing playback and shows compact source-aware originals", async () => {
+  currentSnapshot.sources = [
+    {
+      id: "chat",
+      name: "微信",
+      kind: "notification",
+      enabled: true,
+      summary_enabled: false,
+      sensitivity: "normal",
+      token_hint: null,
+      created_at: 1,
+      config: { sender_only: true },
+    },
+  ]
+  currentSnapshot.jobs = [
+    {
+      ...baseJob,
+      source_id: "local-ui",
+      source_name: "ORIS",
+      kind: "briefing",
+      title: "返回简报 · 2 条消息",
+      summary_mode: "timeline",
+      mail_presentations: [
+        {
+          event_id: "two",
+          title: "Single translated subject",
+          sender: "Source",
+          body: "Translation",
+        },
+      ],
+      output_language: "zh",
+      text: "10:00，微信收到来自Alice的1条新消息。",
+      wait_reason: null,
+      event_ids: ["one", "two"],
+    },
+  ]
+  currentSnapshot.events = ["one", "two"].map((id, index) => ({
+    id,
+    source_id: "chat",
+    source: "微信",
+    source_kind: "notification",
+    title: index ? "Bob" : "Alice",
+    body: "Local original",
+    conversation_id: id,
+    priority: "normal",
+    sensitivity: "normal",
+    created_at: 1780000000000 + index,
+    handled: false,
+  }))
+  render(
+    <WorkspaceProvider>
+      <DialogHost />
+    </WorkspaceProvider>
+  )
+  expect(await screen.findByRole("button", { name: "现在播放" })).toBeEnabled()
+  expect(screen.queryByRole("button", { name: "播放原文" })).toBeNull()
+  expect(screen.getByText("返回简报 · 按时间播报")).toBeVisible()
+  expect(
+    screen.getByRole("heading", { name: "返回简报 · 2 条消息" })
+  ).toBeVisible()
+  expect(document.querySelector(".message-row-title")?.textContent).toBe(
+    "返回简报 · 2 条消息"
+  )
+  expect(screen.getByText("微信 · Alice")).toBeVisible()
+  expect(screen.getByText("微信 · Bob")).toBeVisible()
   expect(api.job).not.toHaveBeenCalled()
 })

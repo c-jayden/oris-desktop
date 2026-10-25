@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { type Job } from "@/lib/api"
 import {
-  jobTitle,
+  messageTitle,
   reasonLabel,
   relativeTime,
   statusLabel,
@@ -86,12 +86,10 @@ export function MessageRow({
           </time>
         </span>
         <span className="message-row-title">
-          {jobTitle(
-            (job.presentation_count ?? job.mail_presentations?.length) === 1 &&
-              job.output_language === snapshot.settings.output_language
-              ? job.mail_presentations?.[0]?.title || job.title
-              : job.title,
-            job.kind
+          {messageTitle(
+            job,
+            snapshot.sources,
+            snapshot.settings.output_language
           )}
         </span>
         {(job.member_count ?? job.event_ids.length) > 1 && (
@@ -148,12 +146,10 @@ export function MessageRow({
           <Checkbox
             id={`select-${job.id}`}
             aria-label={t("选择记录：{0}", [
-              jobTitle(
-                (job.presentation_count ?? job.mail_presentations?.length) ===
-                  1 && job.output_language === snapshot.settings.output_language
-                  ? job.mail_presentations?.[0]?.title || job.title
-                  : job.title,
-                job.kind
+              messageTitle(
+                job,
+                snapshot.sources,
+                snapshot.settings.output_language
               ),
             ])}
             checked={selected}

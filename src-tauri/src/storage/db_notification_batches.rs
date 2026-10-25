@@ -8,7 +8,7 @@ pub(super) fn consolidate(conn: &Connection, source: &Source) -> Result<(), Stri
     if source.kind != "notification" {
         return Ok(());
     }
-    let mut statement = conn.prepare("SELECT data FROM jobs WHERE source_id=?1 AND status IN ('pending_summary','queued','failed') AND NOT EXISTS(SELECT 1 FROM briefing_members WHERE original_job_id=jobs.id) AND NOT EXISTS(SELECT 1 FROM playback_runs WHERE job_id=jobs.id) ORDER BY created_at,id").map_err(error)?;
+    let mut statement = conn.prepare("SELECT data FROM jobs WHERE source_id=?1 AND status IN ('pending_summary','queued','failed') AND NOT EXISTS(SELECT 1 FROM briefing_members WHERE original_job_id=jobs.id) AND NOT EXISTS(SELECT 1 FROM playback_runs WHERE job_id=jobs.id AND completed_at IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM playback_baselines WHERE job_id=jobs.id AND earlier_unknown=1) ORDER BY created_at,id").map_err(error)?;
     let rows = statement
         .query_map([&source.id], |row| row.get::<_, String>(0))
         .map_err(error)?
@@ -24,7 +24,6 @@ pub(super) fn consolidate(conn: &Connection, source: &Source) -> Result<(), Stri
             || job.deleted
             || job.archived
             || job.expires_at.is_some_and(|at| at <= now)
-            || !job.playback_run_id.is_empty()
         {
             continue;
         }
@@ -83,10 +82,14 @@ pub(super) fn consolidate(conn: &Connection, source: &Source) -> Result<(), Stri
                 params![target.id, absorbed.id],
             )
             .map_err(error)?;
+            // Preserve unsuccessful attempt history when its waiting row disappears.
+            conn.execute("UPDATE playback_runs SET job_id=?1,executor_id=CASE WHEN executor_id=?2 THEN ?1 ELSE executor_id END WHERE job_id=?2", params![target.id, absorbed.id]).map_err(error)?;
             conn.execute("DELETE FROM jobs WHERE id=?1", [&absorbed.id])
                 .map_err(error)?;
         }
         notification_policy::order_originals(conn, &mut target)?;
+        conn.execute("UPDATE playback_runs SET finished_at=COALESCE(finished_at,?2) WHERE job_id=?1 AND completed_at IS NULL", params![target.id, now]).map_err(error)?;
+        target.playback_run_id.clear();
         target.title = sender;
         target.source_name = source.name.clone();
         target.status = "pending_summary".into();

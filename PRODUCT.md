@@ -42,7 +42,8 @@ a real device during this implementation pass.
   catch-up briefings. At return, startup, or a speech-policy change, outstanding
   notifications are consolidated per app and sender regardless of burst timing.
   Original events and receipt idempotency are preserved; completed, handled,
-  archived, or previously played messages are excluded. Unknown senders remain
+  archived, or successfully played messages are excluded. Unsuccessful playback
+  attempts remain linked to the merged batch. Unknown senders remain
   separate. Batches retain the existing 20-event / 10,000-character limits.
 - A durable queue feeds one player. Normal live events use a five-second merge
   window per source/conversation. Urgent and exact-speech requests enqueue

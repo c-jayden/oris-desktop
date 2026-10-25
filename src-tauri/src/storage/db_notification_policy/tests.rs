@@ -645,3 +645,57 @@ async fn startup_consolidation_is_bounded_and_does_not_resume_interrupted_speech
     db.recover().await.unwrap();
     assert_eq!(db.jobs().await.unwrap().len(), 3);
 }
+
+#[tokio::test]
+async fn attempted_but_unplayed_notifications_merge_without_losing_attempt_history() {
+    let (_dir, db, mut source) = fixture().await;
+    source.config["sender_only"] = true.into();
+    source.config["debounce_enabled"] = false.into();
+    db.save_source(&source, None).await.unwrap();
+    let mut ids = Vec::new();
+    for index in 0..3 {
+        let (job, _) = db
+            .ingest(
+                source.clone(),
+                message(&source, "Alice", "body", &index.to_string(), index),
+                "event".into(),
+                None,
+                0,
+            )
+            .await
+            .unwrap();
+        db.prepare_notification_notice(&job.id, "zh").await.unwrap();
+        db.ensure_playback_run(&job.id).await.unwrap();
+        ids.push(job.id);
+    }
+    // A successfully completed run stays separate even if its job is re-queued.
+    let completed = ids[2].clone();
+    db.call(move |conn| {
+        conn.execute(
+            "UPDATE playback_runs SET completed_at=1,finished_at=1 WHERE job_id=?1",
+            [completed],
+        )
+        .map_err(error)?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    db.begin_backlog().await.unwrap();
+    db.prepare_briefings().await.unwrap();
+    let jobs = db.jobs().await.unwrap();
+    assert_eq!(jobs.len(), 2);
+    let merged = jobs.iter().find(|job| job.event_ids.len() == 2).unwrap();
+    assert!(merged.playback_run_id.is_empty());
+    let id = merged.id.clone();
+    let attempts = db.call(move |conn| conn.query_row("SELECT count(*) FROM playback_runs WHERE job_id=?1 AND completed_at IS NULL AND finished_at IS NOT NULL", [id], |row| row.get::<_,i64>(0)).map_err(error)).await.unwrap();
+    assert_eq!(attempts, 2);
+    assert_eq!(db.job(&ids[2]).await.unwrap().playback_history.successes, 1);
+    assert!(db
+        .prepare_notification_notice(&merged.id, "zh")
+        .await
+        .unwrap());
+    assert!(db
+        .notification_playback_allowed(&db.job(&merged.id).await.unwrap())
+        .await
+        .unwrap());
+}

@@ -1,4 +1,5 @@
 import { ExpandableBody } from "@/components/oris/expandable-body"
+import { NotificationOriginals } from "@/components/oris/notification-originals"
 import { MailReader } from "@/components/oris/mail-reader"
 import { ReadingPoints } from "@/components/oris/reading-points"
 import { systemText, t } from "@/lib/i18n"
@@ -109,6 +110,21 @@ export function Detail({
       source.config.sender_only === true &&
       (source.id === job.source_id ||
         events.some((event) => event.source_id === source.id))
+  )
+  const isNotification =
+    job.kind === "event" &&
+    (snapshot.sources.some(
+      (source) => source.id === job.source_id && source.kind === "notification"
+    ) ||
+      job.summary_mode === "notification_sender" ||
+      (events.length > 0 &&
+        events.every((event) => event.source_kind === "notification")))
+  const title = jobTitle(
+    (job.presentation_count ?? job.mail_presentations?.length) === 1 &&
+      job.output_language === snapshot.settings.output_language
+      ? job.mail_presentations?.[0]?.title || job.title
+      : job.title,
+    job.kind
   )
   const summary = summaryFeedback(job)
   const isDone = historyStates.has(job.status) || job.handled
@@ -239,16 +255,13 @@ export function Detail({
       </div>
       <div>
         <h2 className="detail-heading">
-          {jobTitle(
-            (job.presentation_count ?? job.mail_presentations?.length) === 1 &&
-              job.output_language === snapshot.settings.output_language
-              ? job.mail_presentations?.[0]?.title || job.title
-              : job.title,
-            job.kind
-          )}
+          {isNotification && job.source_name !== title
+            ? `${job.source_name} · ${title}`
+            : title}
         </h2>
         <p className="page-subtitle">
-          {job.source_name} · {fullTime(job.created_at)}
+          {!isNotification && `${job.source_name} · `}
+          {fullTime(job.created_at)}
         </p>
       </div>
       {job.playback_history &&
@@ -548,7 +561,13 @@ export function Detail({
         </DialogContent>
       </Dialog>
       {job.kind !== "speak" &&
-        (events.length ? (
+        (isNotification ? (
+          <NotificationOriginals
+            events={events}
+            fallbackText={job.original_text}
+            paging={paging}
+          />
+        ) : events.length ? (
           <div className="reading-sources">
             {events.map((event) => (
               <div
@@ -610,7 +629,7 @@ export function Detail({
             label={t("原始消息")}
           />
         ))}
-      {paging?.sources && (
+      {!isNotification && paging?.sources && (
         <BusyButton
           variant="outline"
           busy={paging.busy}

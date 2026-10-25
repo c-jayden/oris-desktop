@@ -1275,6 +1275,14 @@ it("keeps notification originals chronological and disables body playback in sen
   expect(
     originals.map((node) => node.getAttribute("data-original-event"))
   ).toEqual(["early", "late"])
+  expect(screen.getByRole("heading", { name: "微信 · Alice" })).toBeVisible()
+  expect(screen.queryByRole("heading", { name: "Alice" })).toBeNull()
+  for (const original of originals) {
+    expect(original.tagName).toBe("LI")
+    expect(original.querySelector("time")).toHaveAttribute("datetime")
+    expect(original.textContent).not.toContain("Alice")
+    expect(original.textContent).not.toContain("微信")
+  }
   expect(screen.getByText("Earlier local body")).toBeVisible()
   expect(screen.getByText("Later local body")).toBeVisible()
   expect(api.job).not.toHaveBeenCalled()

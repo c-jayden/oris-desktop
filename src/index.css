@@ -2712,6 +2712,47 @@ html[lang="en"] .brand-subtitle {
 .reading-sources {
   gap: 28px;
 }
+/* Notification originals share the mail reader's typography, without mail metadata. */
+.notification-reader {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 8px;
+}
+.notification-originals {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.notification-originals > li {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 8px;
+  padding-block: 20px;
+}
+.notification-originals > li:first-child {
+  padding-top: 8px;
+}
+.notification-originals > li + li {
+  border-top: 1px solid var(--border);
+}
+.notification-originals time {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+.notification-load-more {
+  align-self: flex-start;
+  min-height: 28px;
+  padding-block: 4px;
+}
+.notification-load-more:disabled {
+  opacity: 0.6;
+  cursor: wait;
+  text-decoration: none;
+}
 .reading-source-title,
 .reading-point-groups h3 {
   font-size: 13px;

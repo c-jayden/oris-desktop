@@ -22,7 +22,7 @@ import { api, type EventRecord, type Job, type JobAction } from "@/lib/api"
 import {
   errorText,
   fullTime,
-  jobTitle,
+  messageTitle,
   reasonLabel,
   statusLabel,
 } from "@/lib/presentation"
@@ -119,12 +119,15 @@ export function Detail({
       job.summary_mode === "notification_sender" ||
       (events.length > 0 &&
         events.every((event) => event.source_kind === "notification")))
-  const title = jobTitle(
-    (job.presentation_count ?? job.mail_presentations?.length) === 1 &&
-      job.output_language === snapshot.settings.output_language
-      ? job.mail_presentations?.[0]?.title || job.title
-      : job.title,
-    job.kind
+  const notificationOriginals =
+    isNotification ||
+    (job.kind === "briefing" &&
+      events.length > 0 &&
+      events.every((event) => event.source_kind === "notification"))
+  const title = messageTitle(
+    job,
+    snapshot.sources,
+    snapshot.settings.output_language
   )
   const summary = summaryFeedback(job)
   const isDone = historyStates.has(job.status) || job.handled
@@ -254,11 +257,7 @@ export function Detail({
         )}
       </div>
       <div>
-        <h2 className="detail-heading">
-          {isNotification && job.source_name !== title
-            ? `${job.source_name} · ${title}`
-            : title}
-        </h2>
+        <h2 className="detail-heading">{title}</h2>
         <p className="page-subtitle">
           {!isNotification && `${job.source_name} · `}
           {fullTime(job.created_at)}
@@ -326,25 +325,27 @@ export function Detail({
       )}
       <div>
         <p className="detail-label">
-          {job.summary_mode === "notification_sender"
-            ? t("仅播报发件人")
-            : job.kind === "speak"
-              ? t("播报文本")
-              : job.summary_mode === "ai"
-                ? t("消息摘要 · AI 整理{0}", [
-                    job.output_language === "en"
-                      ? " · English"
-                      : job.output_language === "zh"
-                        ? t(" · 中文")
-                        : "",
-                  ])
-                : job.summary_mode === "original"
-                  ? t("原文播报 · 未启用 AI 整理")
-                  : job.summary_mode === "fallback"
-                    ? t("原文播报 · 整理未完成，已回退")
-                    : job.summary_mode === "filtered"
-                      ? t("已过滤的播报内容")
-                      : t("播报内容")}
+          {job.summary_mode === "timeline"
+            ? t("返回简报 · 按时间播报")
+            : job.summary_mode === "notification_sender"
+              ? t("仅播报发件人")
+              : job.kind === "speak"
+                ? t("播报文本")
+                : job.summary_mode === "ai"
+                  ? t("消息摘要 · AI 整理{0}", [
+                      job.output_language === "en"
+                        ? " · English"
+                        : job.output_language === "zh"
+                          ? t(" · 中文")
+                          : "",
+                    ])
+                  : job.summary_mode === "original"
+                    ? t("原文播报 · 未启用 AI 整理")
+                    : job.summary_mode === "fallback"
+                      ? t("原文播报 · 整理未完成，已回退")
+                      : job.summary_mode === "filtered"
+                        ? t("已过滤的播报内容")
+                        : t("播报内容")}
         </p>
         <p className="detail-content">
           {job.text ||
@@ -388,7 +389,10 @@ export function Detail({
           <Button
             disabled={
               jobBusy ||
-              (senderOnly && job.summary_mode !== "notification_sender") ||
+              (senderOnly &&
+                !["notification_sender", "timeline"].includes(
+                  job.summary_mode ?? ""
+                )) ||
               playbackActive ||
               snapshot.presence.locked ||
               !job.text.trim() ||
@@ -397,7 +401,10 @@ export function Detail({
               job.status === "synthesizing"
             }
             title={
-              senderOnly && job.summary_mode !== "notification_sender"
+              senderOnly &&
+              !["notification_sender", "timeline"].includes(
+                job.summary_mode ?? ""
+              )
                 ? t("此应用仅播报发件人，不朗读正文。")
                 : undefined
             }
@@ -532,13 +539,7 @@ export function Detail({
             <DialogTitle>{t("删除这条播报记录？")}</DialogTitle>
             <DialogDescription>
               {t("删除“")}
-              {jobTitle(
-                (job.presentation_count ?? job.mail_presentations?.length) ===
-                  1 && job.output_language === snapshot.settings.output_language
-                  ? job.mail_presentations?.[0]?.title || job.title
-                  : job.title,
-                job.kind
-              )}
+              {title}
               {t(
                 "”及其关联播放记录，无法在界面恢复；进行中的重播会停止。其他消息不受影响，原邮件不会因此重新入队。"
               )}
@@ -561,8 +562,9 @@ export function Detail({
         </DialogContent>
       </Dialog>
       {job.kind !== "speak" &&
-        (isNotification ? (
+        (notificationOriginals ? (
           <NotificationOriginals
+            showIdentity={!isNotification}
             events={events.map((event) => ({
               ...event,
               body: sourceBody(event),
@@ -575,54 +577,64 @@ export function Detail({
             {events.map((event) => (
               <div
                 key={event.id + ":" + (job.content?.input_key ?? "")}
-                data-original-event={event.id}
+                data-original-event={
+                  event.source_kind === "notification" ? undefined : event.id
+                }
               >
-                <MailReader
-                  tabValue={readerTabs[event.id] ?? "translation"}
-                  onTabChange={(value) =>
-                    setReaderTabs((current) => ({
-                      ...current,
-                      [event.id]: value,
-                    }))
-                  }
-                  job={job}
-                  event={event}
-                  originalText={sourceBody(event)}
-                  title={originals[event.id]?.subject || event.title}
-                  sender={
-                    originals[event.id]?.from ||
-                    event.body.match(/^发件人：([^\n]*)/)?.[1] ||
-                    ""
-                  }
-                  date={
-                    originals[event.id]?.date ||
-                    event.mail_date ||
-                    (event.source_kind === "notification"
-                      ? new Date(event.created_at).toISOString()
-                      : undefined)
-                  }
-                  presentation={
-                    job.output_language === snapshot.settings.output_language
-                      ? job.mail_presentations?.find(
-                          (mail) =>
-                            mail.event_id === event.id ||
-                            (!mail.event_id && events.length === 1)
-                        )
-                      : undefined
-                  }
-                  language={snapshot.settings.output_language}
-                  multiple={events.length > 1}
-                  actions={sourceActions(event)}
-                  missing={missingBody(event)}
-                  readError={readErrors[event.id]}
-                  readNote={readNotes[event.id]}
-                  retrying={pending.has(`translation:${job.id}`)}
-                  retryTranslation={() =>
-                    void perform(`translation:${job.id}`, () =>
-                      api.retryTranslation(job.id)
-                    )
-                  }
-                />
+                {event.source_kind === "notification" ? (
+                  <NotificationOriginals
+                    events={[{ ...event, body: sourceBody(event) }]}
+                    fallbackText=""
+                    showIdentity
+                  />
+                ) : (
+                  <MailReader
+                    tabValue={readerTabs[event.id] ?? "translation"}
+                    onTabChange={(value) =>
+                      setReaderTabs((current) => ({
+                        ...current,
+                        [event.id]: value,
+                      }))
+                    }
+                    job={job}
+                    event={event}
+                    originalText={sourceBody(event)}
+                    title={originals[event.id]?.subject || event.title}
+                    sender={
+                      originals[event.id]?.from ||
+                      event.body.match(/^发件人：([^\n]*)/)?.[1] ||
+                      ""
+                    }
+                    date={
+                      originals[event.id]?.date ||
+                      event.mail_date ||
+                      (event.source_kind === "notification"
+                        ? new Date(event.created_at).toISOString()
+                        : undefined)
+                    }
+                    presentation={
+                      job.output_language === snapshot.settings.output_language
+                        ? job.mail_presentations?.find(
+                            (mail) =>
+                              mail.event_id === event.id ||
+                              (!mail.event_id && events.length === 1)
+                          )
+                        : undefined
+                    }
+                    language={snapshot.settings.output_language}
+                    multiple={events.length > 1}
+                    actions={sourceActions(event)}
+                    missing={missingBody(event)}
+                    readError={readErrors[event.id]}
+                    readNote={readNotes[event.id]}
+                    retrying={pending.has(`translation:${job.id}`)}
+                    retryTranslation={() =>
+                      void perform(`translation:${job.id}`, () =>
+                        api.retryTranslation(job.id)
+                      )
+                    }
+                  />
+                )}
               </div>
             ))}
           </div>
@@ -632,7 +644,7 @@ export function Detail({
             label={t("原始消息")}
           />
         ))}
-      {!isNotification && paging?.sources && (
+      {!notificationOriginals && paging?.sources && (
         <BusyButton
           variant="outline"
           busy={paging.busy}

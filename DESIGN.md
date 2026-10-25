@@ -31,8 +31,11 @@ Chinese UI labels use actionable errors and original-source context.
 - Flat message rows and restrained dividers; detail becomes a sheet in a narrow
   window. Playback controls do not cover scrollable content.
 - Notification details name the app and sender once in the heading. Originals
-  form a chronological list with a timestamp directly above each body, restrained
-  separators, and a compact reading-style load-more action. Mail-specific headers,
+  form a compact chronological list with a timestamp directly above each body,
+  restrained separators, and a reading-style load-more action. Notification pages
+  load up to ten originals, within a bounded payload. List and detail headings use
+  the same source-aware title. Return briefings identify each original source
+  when their contents span multiple senders. Mail-specific headers,
   sender repeats, and visible body labels are omitted from notification originals.
 - Code-native pixel O conveys verification/playback and respects reduced motion.
 - A shared 17-by-17 pixel map gives the O a dense right arc and sparse left edge.

@@ -1,6 +1,6 @@
 import { appLocale, getLanguage, systemText, t } from "@/lib/i18n"
 // Turn backend values into labels and times for display. Do not change app state here.
-import type { Job } from "./api"
+import type { Job, Source } from "./api"
 
 export function isUnspoken(job: Job): boolean {
   return (
@@ -289,3 +289,29 @@ export const historyStates = new Set([
   "expired",
   "cancelled",
 ])
+
+// Lists, detail headings and selection labels share one source-aware title.
+export function messageTitle(
+  job: Job,
+  sources: Pick<Source, "id" | "kind">[],
+  language: string
+): string {
+  const title = jobTitle(
+    job.kind !== "briefing" &&
+      (job.presentation_count ?? job.mail_presentations?.length) === 1 &&
+      job.output_language === language
+      ? job.mail_presentations?.[0]?.title || job.title
+      : job.title,
+    job.kind
+  )
+  const notification =
+    job.kind === "event" &&
+    (job.summary_mode === "notification_sender" ||
+      sources.some(
+        (source) =>
+          source.id === job.source_id && source.kind === "notification"
+      ))
+  return notification && job.source_name && job.source_name !== title
+    ? `${job.source_name} · ${title}`
+    : title
+}

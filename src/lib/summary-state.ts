@@ -3,6 +3,19 @@ import { fullTime } from "./presentation"
 import { systemText, t } from "./i18n"
 
 export function summaryFeedback(job: Job) {
+  if (job.status === "pending_summary" && job.summary_mode === "timeline") {
+    return {
+      label: t("正在整理返回简报"),
+      description: t(
+        "整理完成后，将按消息时间连续播报；私密消息只提示应用和发件人。"
+      ),
+      waitingLabel: t("正在整理返回简报"),
+      error: null,
+      stopped: false,
+      running: true,
+      canRetry: false,
+    }
+  }
   const retry = job.summary_retry
   const error = job.error
     ? systemText(

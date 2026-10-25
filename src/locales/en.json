@@ -1835,5 +1835,9 @@
   "应用选择": "App selection",
   "播报设置": "Announcement settings",
   "只提示应用和可识别的发件人，不整理或朗读正文。保存后也会合并已有待播消息，正文按时间保留在本机；无法识别发件人时只提示应用。": "Announce only the app and identifiable sender, without summarizing or reading bodies. Saving also merges waiting messages, with originals kept locally in time order. If the sender is unknown, announce only the app.",
-  "离开期间积累的待播通知，会在返回后先按应用和发件人合并，再整理播报，不受连续通知等待时间限制。无法识别发件人的消息单独保留。": "When you return, waiting notifications are grouped by app and sender before preparation and playback, regardless of the burst timer. Unknown senders remain separate."
+  "离开期间积累的待播通知，会在返回后先按应用和发件人合并，再整理播报，不受连续通知等待时间限制。无法识别发件人的消息单独保留。": "When you return, waiting notifications are grouped by app and sender before preparation and playback, regardless of the burst timer. Unknown senders remain separate.",
+  "返回简报 · 按时间播报": "Return briefing · chronological playback",
+  "消息已归入返回简报，请播放该简报": "This message is included in a return briefing. Play the briefing instead.",
+  "正在整理返回简报": "Preparing return briefing",
+  "整理完成后，将按消息时间连续播报；私密消息只提示应用和发件人。": "Once preparation finishes, messages play continuously in time order. Private messages announce only the app and sender."
 }

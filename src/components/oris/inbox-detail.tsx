@@ -563,7 +563,10 @@ export function Detail({
       {job.kind !== "speak" &&
         (isNotification ? (
           <NotificationOriginals
-            events={events}
+            events={events.map((event) => ({
+              ...event,
+              body: sourceBody(event),
+            }))}
             fallbackText={job.original_text}
             paging={paging}
           />

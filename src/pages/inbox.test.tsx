@@ -742,92 +742,98 @@ it("offers checkpoint recovery for an interrupted multi-part utterance", async (
   fireEvent.click(await screen.findByRole("button", { name: "继续未完成片段" }))
   await waitFor(() => expect(api.job).toHaveBeenCalledWith(baseJob.id, "retry"))
 })
-it("opens cached evidence in the matching original tab without rereading or replaying", async () => {
-  const event = {
-    id: "proof",
-    source_id: "mail-1",
-    source: "Mailbox",
-    source_kind: "mail",
-    title: "Original source",
-    body: "Please confirm the invoice. Do not pay 500 USD unless approved.",
-    conversation_id: "proof",
-    priority: "normal",
-    sensitivity: "normal",
-    created_at: 1,
-    handled: false,
-  }
-  const content = {
-    reading: {
-      version: "reading-v1",
-      key: "proof",
-      language: "zh",
-      state: "ready",
-      points: [
-        {
-          topic: "付款条件",
-          summary: "审批通过前不得付款500美元。",
-          evidence: [0],
-        },
-      ],
-    },
-    input_key: "proof",
-    stage: "ready",
-    completed_steps: 1,
-    coverage: [],
-    facts: [
-      {
-        event_id: event.id,
-        start: 27,
-        end: 62,
-        quote: "Do not pay 500 USD unless approved.",
-        text: "审批通过前不得付款500美元。",
-        kind: "condition",
+it.each(["mail", "notification"])(
+  "opens complete %s evidence without rereading or replaying",
+  async (kind) => {
+    const event = {
+      id: "proof",
+      source_id: "mail-1",
+      source: "Mailbox",
+      source_kind: kind,
+      title: "Original source",
+      body: "Please confirm the invoice. Do not pay 500 USD unless approved.",
+      conversation_id: "proof",
+      priority: "normal",
+      sensitivity: "normal",
+      created_at: 1,
+      handled: false,
+    }
+    const content = {
+      reading: {
+        version: "reading-v1",
+        key: "proof",
+        language: "zh",
+        state: "ready",
+        points: [
+          {
+            topic: "付款条件",
+            summary: "审批通过前不得付款500美元。",
+            evidence: [0],
+          },
+        ],
       },
-    ],
-    extended: false,
-    translation_state: "completed",
-    translation_done: 1,
-    translation_total: 1,
-  }
-  currentSnapshot.events = [event]
-  currentSnapshot.jobs = [
-    {
-      ...baseJob,
-      event_ids: [event.id],
-      output_language: "zh",
-      content,
-      mail_presentations: [
+      input_key: "proof",
+      stage: "ready",
+      completed_steps: 1,
+      coverage: [],
+      facts: [
         {
           event_id: event.id,
-          title: "账单",
-          sender: "团队",
-          body: "请确认账单。",
+          start: 27,
+          end: 62,
+          quote: "Do not pay 500 USD unless approved.",
+          text: "审批通过前不得付款500美元。",
+          kind: "condition",
         },
       ],
-    },
-  ]
-  const prepare = vi.spyOn(api, "prepareReading").mockResolvedValue(undefined)
-  const proof = vi.spyOn(api, "summaryEvidence").mockResolvedValue(event)
-  render(
-    <WorkspaceProvider>
-      <InboxPage navigate={() => {}} />
-    </WorkspaceProvider>
-  )
-  fireEvent.click(await screen.findByRole("button", { name: "查看要点" }))
-  fireEvent.click(screen.getByText("查看依据"))
-  fireEvent.click(screen.getByRole("button", { name: "查看本次整理依据" }))
-  await waitFor(() =>
-    expect(screen.getByRole("tab", { name: "原文" })).toHaveAttribute(
-      "data-state",
-      "active"
+      extended: false,
+      translation_state: "completed",
+      translation_done: 1,
+      translation_total: 1,
+    }
+    currentSnapshot.events = [{ ...event, body: "Please confirm…" }]
+    currentSnapshot.jobs = [
+      {
+        ...baseJob,
+        event_ids: [event.id],
+        output_language: "zh",
+        content,
+        mail_presentations: [
+          {
+            event_id: event.id,
+            title: "账单",
+            sender: "团队",
+            body: "请确认账单。",
+          },
+        ],
+      },
+    ]
+    const prepare = vi.spyOn(api, "prepareReading").mockResolvedValue(undefined)
+    const proof = vi.spyOn(api, "summaryEvidence").mockResolvedValue(event)
+    render(
+      <WorkspaceProvider>
+        <InboxPage navigate={() => {}} />
+      </WorkspaceProvider>
     )
-  )
-  expect(proof).toHaveBeenCalledWith(baseJob.id, event.id)
-  expect(api.mailOriginal).not.toHaveBeenCalled()
-  expect(api.job).not.toHaveBeenCalled()
-  proof.mockRestore()
-  prepare.mockRestore()
-})
+    fireEvent.click(await screen.findByRole("button", { name: "查看要点" }))
+    fireEvent.click(screen.getByText("查看依据"))
+    fireEvent.click(screen.getByRole("button", { name: "查看本次整理依据" }))
+    if (kind === "mail") {
+      await waitFor(() =>
+        expect(screen.getByRole("tab", { name: "原文" })).toHaveAttribute(
+          "data-state",
+          "active"
+        )
+      )
+    }
+    expect(await screen.findByText(event.body, { exact: true })).toBeVisible()
+    expect(proof).toHaveBeenCalledWith(baseJob.id, event.id)
+    expect(api.mailOriginal).not.toHaveBeenCalled()
+    expect(api.job).not.toHaveBeenCalled()
+    proof.mockRestore()
+    prepare.mockRestore()
+  }
+)
 it("keeps healthy source reread absent and renders only nonempty processing information", async () => {
   currentSnapshot.jobs = [
     {

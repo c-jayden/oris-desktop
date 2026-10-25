@@ -1,6 +1,13 @@
 //! Delivery worker and its local policy.
 use super::*;
 
+fn source_allows_speech(source: &Source, kind: &str) -> bool {
+    source.enabled
+        && (!matches!(kind, "event" | "webhook_batch")
+            || source.summary_enabled
+            || crate::domain::notification_policy::sender_only(source))
+}
+
 pub(super) fn speech_with_welcome(settings: &Settings, welcome: bool, text: &str) -> String {
     if !welcome {
         return text.into();
@@ -256,10 +263,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         if !source.enabled {
             continue;
         }
-        if matches!(job.kind.as_str(), "event" | "webhook_batch")
-            && !source.summary_enabled
-            && !crate::domain::notification_policy::sender_only(&source)
-        {
+        if !source_allows_speech(&source, &job.kind) {
             update_wait(
                 core,
                 &job.id,
@@ -476,10 +480,11 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
             }
             return Ok(());
         }
-        let enabled = core.db.source(&job.source_id).await.is_ok_and(|s| {
-            s.enabled
-                && (!matches!(latest.kind.as_str(), "event" | "webhook_batch") || s.summary_enabled)
-        });
+        let enabled = core
+            .db
+            .source(&job.source_id)
+            .await
+            .is_ok_and(|source| source_allows_speech(&source, &latest.kind));
         let reason = if latest.text != job.text || latest.output_language != job.output_language {
             Some("播报内容已更新，等待重新准备".into())
         } else if native::snapshot()["locked"].as_bool().unwrap_or(true) {
@@ -529,3 +534,28 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
     Ok(())
 }
 // Collect enabled notification sources and save read progress after processing each batch.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notification_policy_allows_sender_announcements_without_ai_at_both_speech_gates() {
+        let mut source: Source = serde_json::from_value(serde_json::json!({
+            "id":"chat", "name":"Chat", "kind":"notification", "enabled":true,
+            "summary_enabled":false, "sensitivity":"normal", "token_hint":null,
+            "created_at":1, "config":{}
+        }))
+        .unwrap();
+        assert!(!source_allows_speech(&source, "event"));
+        source.config["sender_only"] = true.into();
+        assert!(source_allows_speech(&source, "event"));
+        source.enabled = false;
+        assert!(!source_allows_speech(&source, "event"));
+        source.enabled = true;
+        source.kind = "webhook".into();
+        assert!(!source_allows_speech(&source, "webhook_batch"));
+        source.summary_enabled = true;
+        assert!(source_allows_speech(&source, "webhook_batch"));
+    }
+}

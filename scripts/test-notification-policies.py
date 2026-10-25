@@ -387,6 +387,37 @@ def main():
         assert events_count() == 5 and len(jobs()) == 3
         detail = call("messages.detail", {"id": private["id"]})
         assert detail
+        # Separate, already-ready rows must consolidate without a live burst.
+        for index in range(2):
+            emit(f"catchup-{index}", "Bob", f"PRIVATE_CATCHUP_{index}")
+            wait(lambda: events_count() == 6 + index, "Catch-up event missing")
+            time.sleep(2)
+        assert len(jobs()) == 5
+        save_policy(summary_enabled=False)
+        wait(
+            lambda: len(jobs()) == 3, "Policy save did not merge existing pending rows"
+        )
+        bob_batch = next(job for job in jobs() if job["title"] == "Bob")
+        assert len(bob_batch["event_ids"]) == 3
+        emit("catchup-after", "Bob", "PRIVATE_CATCHUP_AFTER")
+        wait(lambda: events_count() == 8, "Later catch-up event missing")
+        assert len(jobs()) == 4
+        # Startup uses the same consolidation as the return boundary, while muted.
+        command("service", "stop")
+        command("service", "start", "--resources", str(resources))
+        wait(lambda: len(jobs()) == 3, "Restart left old sender rows unmerged")
+        wait(
+            lambda: all(
+                job["handled"] or job["summary_mode"] == "notification_sender"
+                for job in jobs()
+            ),
+            "Consolidated announcements not prepared",
+        )
+        bob_batch = next(job for job in jobs() if job["title"] == "Bob")
+        assert len(bob_batch["event_ids"]) == 4
+        assert "PRIVATE_CATCHUP" not in bob_batch["text"]
+        assert len(requests) == requests_before
+        assert events_count() == 8
         report = {
             "typed_options_round_trip": True,
             "concurrent_original_and_settings_completed": True,
@@ -395,7 +426,9 @@ def main():
             "default_debounce_seconds": 30,
             "per_sender_deadlines_independent": True,
             "main_list_batches": 3,
-            "original_events_retained": 5,
+            "original_events_retained": 8,
+            "policy_save_merges_existing_pending": True,
+            "restart_consolidates_old_sender_rows": True,
             "enable_ai_processes_pending": True,
             "private_mode_uses_local_announcements": True,
             "private_bodies_not_sent_to_ai": True,

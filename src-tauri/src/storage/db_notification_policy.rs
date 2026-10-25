@@ -33,6 +33,7 @@ pub(super) fn reconcile(
         }
     }
 
+    notification_batches::consolidate(conn, source)?;
     let mut statement = conn.prepare("SELECT data FROM jobs WHERE source_id=?1 AND status NOT IN ('completed','cancelled','skipped','expired') AND COALESCE(json_extract(data,'$.handled'),0)=0 AND COALESCE(json_extract(data,'$.deleted'),0)=0 AND COALESCE(json_extract(data,'$.archived'),0)=0").map_err(error)?;
     let rows = statement
         .query_map([&source.id], |row| row.get::<_, String>(0))
@@ -58,7 +59,7 @@ pub(super) fn reconcile(
     Ok(())
 }
 
-fn events(conn: &Connection, job: &Job) -> Result<Vec<EventRecord>, String> {
+pub(super) fn events(conn: &Connection, job: &Job) -> Result<Vec<EventRecord>, String> {
     let mut rows = Vec::new();
     for id in &job.event_ids {
         let raw: Option<String> = conn

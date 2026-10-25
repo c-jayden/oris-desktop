@@ -120,13 +120,21 @@ it("selects notification apps without requiring a name or bundle ID", async () =
   )
   fireEvent.click(screen.getByRole("button", { name: "添加" }))
   fireEvent.click(await screen.findByRole("button", { name: "日历" }))
+  expect(screen.getByText("已选择 1 个应用，可多选。")).toBeVisible()
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "播报设置" }), {
+    button: 0,
+    ctrlKey: false,
+  })
   expect(
     screen.getByRole("switch", { name: "使用 AI 整理消息" })
   ).toHaveAttribute("aria-checked", "false")
   expect(screen.getByRole("button", { name: "保存来源" })).toBeEnabled()
   expect(screen.queryByLabelText("来源名称")).toBeNull()
   expect(screen.queryByLabelText("手动填写应用标识")).toBeNull()
-  expect(screen.getByText("已选择 1 个应用，可多选。")).toBeVisible()
+  expect(screen.getByRole("tab", { name: "应用选择" })).toHaveAttribute(
+    "aria-selected",
+    "false"
+  )
 })
 it("does not require an environment variable for a directly entered mail password", () => {
   render(
@@ -540,6 +548,10 @@ it("saves notification speech options atomically and keeps the AI preference und
     </WorkspaceProvider>
   )
   fireEvent.click(await screen.findByRole("button", { name: "编辑 微信" }))
+  expect(screen.getByRole("tab", { name: "播报设置" })).toHaveAttribute(
+    "aria-selected",
+    "true"
+  )
   const ai = screen.getByRole("switch", { name: "使用 AI 整理消息" })
   expect(ai).toHaveAttribute("aria-checked", "false")
   expect(screen.getByLabelText("等待后续消息（秒）")).toHaveValue(30)
@@ -548,6 +560,16 @@ it("saves notification speech options atomically and keeps the AI preference und
   expect(ai).toBeDisabled()
   expect(ai).toHaveAttribute("aria-checked", "true")
   expect(save).not.toHaveBeenCalled()
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "应用选择" }), {
+    button: 0,
+    ctrlKey: false,
+  })
+  expect(screen.queryByRole("switch", { name: "仅播报发件人" })).toBeNull()
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "播报设置" }), {
+    button: 0,
+    ctrlKey: false,
+  })
+  expect(ai).toHaveAttribute("aria-checked", "true")
   fireEvent.click(screen.getByRole("button", { name: "保存来源" }))
   await waitFor(() =>
     expect(save).toHaveBeenCalledWith(["com.tencent.xinWeChat"], "wechat", 4, {

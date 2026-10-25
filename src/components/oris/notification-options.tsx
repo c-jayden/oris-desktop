@@ -16,7 +16,7 @@ export function NotificationOptions({
       <Preference
         label={t("仅播报发件人")}
         description={t(
-          "只提示应用和可识别的发件人，不整理或朗读正文。正文仍保留在本机；无法识别发件人时只提示应用。"
+          "只提示应用和可识别的发件人，不整理或朗读正文。保存后也会合并已有待播消息，正文按时间保留在本机；无法识别发件人时只提示应用。"
         )}
         checked={value.sender_only}
         onChange={(sender_only) => onChange({ ...value, sender_only })}
@@ -39,6 +39,11 @@ export function NotificationOptions({
           {t("摘要 AI 尚未配置。消息会保存，等待配置完成后重试摘要。")}
         </p>
       )}
+      <p className="form-hint">
+        {t(
+          "离开期间积累的待播通知，会在返回后先按应用和发件人合并，再整理播报，不受连续通知等待时间限制。无法识别发件人的消息单独保留。"
+        )}
+      </p>
       <Preference
         label={t("合并同一发件人的连续通知")}
         description={t(

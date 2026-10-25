@@ -406,3 +406,242 @@ async fn missing_event_links_cannot_bypass_a_private_source_or_replay_owner() {
     assert!(db.job_has_private_notifications(&job).await.unwrap());
     assert!(!db.notification_playback_allowed(&job).await.unwrap());
 }
+
+#[tokio::test]
+async fn return_consolidates_old_sender_batches_and_redirects_receipts() {
+    let (_dir, db, mut source) = fixture().await;
+    source.config["debounce_enabled"] = false.into();
+    db.save_source(&source, None).await.unwrap();
+    let mut originals = Vec::new();
+    for (sender, body, key, time) in [
+        ("Alice", "later", "a", 100_000),
+        ("Bob", "separate", "b", 50_000),
+        ("Alice", "earlier", "c", 1),
+    ] {
+        let input = message(&source, sender, body, key, time);
+        let (job, _) = db
+            .ingest(source.clone(), input.clone(), "event".into(), None, 0)
+            .await
+            .unwrap();
+        originals.push((job, input));
+    }
+    assert_eq!(db.jobs().await.unwrap().len(), 3);
+    // This is the same transaction the delivery worker invokes before returning playback.
+    db.begin_backlog().await.unwrap();
+    assert!(db.prepare_briefings().await.unwrap().is_empty());
+    assert_eq!(db.jobs().await.unwrap().len(), 2);
+    let alice = db
+        .jobs()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|job| job.event_ids.len() == 2)
+        .unwrap();
+    assert_eq!(alice.original_text, "earlier\n\nlater");
+    assert_eq!(alice.event_ids.len(), 2);
+    let absorbed = originals
+        .iter()
+        .find(|(job, _)| job.title == "Alice" && job.id != alice.id)
+        .unwrap();
+    assert!(db.job(&absorbed.0.id).await.is_err());
+    for (_, input) in [originals[0].clone(), originals[2].clone()] {
+        let (duplicate, fresh) = db
+            .ingest(source.clone(), input, "event".into(), None, 0)
+            .await
+            .unwrap();
+        assert!(!fresh);
+        assert_eq!(duplicate.id, alice.id);
+    }
+    db.begin_backlog().await.unwrap();
+    db.prepare_briefings().await.unwrap();
+    assert_eq!(db.job(&alice.id).await.unwrap().event_ids, alice.event_ids);
+    // A later arrival starts another batch, without modifying the frozen input.
+    let (next, _) = db
+        .ingest(
+            source.clone(),
+            message(&source, "Alice", "new", "d", 100_001),
+            "event".into(),
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+    assert_ne!(next.id, alice.id);
+    assert_eq!(db.job(&alice.id).await.unwrap().event_ids.len(), 2);
+}
+
+#[tokio::test]
+async fn enabling_private_mode_merges_existing_pending_but_preserves_history() {
+    let (_dir, db, mut source) = fixture().await;
+    source.config["debounce_enabled"] = false.into();
+    db.save_source(&source, None).await.unwrap();
+    let mut jobs = Vec::new();
+    for index in 0..5 {
+        let (job, _) = db
+            .ingest(
+                source.clone(),
+                message(
+                    &source,
+                    "Alice",
+                    &format!("body {index}"),
+                    &index.to_string(),
+                    index,
+                ),
+                "event".into(),
+                None,
+                0,
+            )
+            .await
+            .unwrap();
+        jobs.push(job);
+    }
+    db.edit_job(&jobs[2].id, |job| {
+        job.status = "completed".into();
+        Ok(())
+    })
+    .await
+    .unwrap();
+    db.edit_job(&jobs[3].id, |job| {
+        job.handled = true;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    db.edit_job(&jobs[4].id, |job| {
+        job.archived = true;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    source.config["sender_only"] = true.into();
+    db.save_notification_sources(vec![source.clone()])
+        .await
+        .unwrap();
+    let merged_id = db
+        .jobs()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|job| job.event_ids.len() == 2)
+        .unwrap()
+        .id;
+    assert!(db
+        .prepare_notification_notice(&merged_id, "zh")
+        .await
+        .unwrap());
+    let merged = db.job(&merged_id).await.unwrap();
+    assert_eq!(merged.text, "微信收到来自Alice的2条新消息。");
+    assert_eq!(merged.original_text, "body 0\n\nbody 1");
+    assert!(db.notification_playback_allowed(&merged).await.unwrap());
+    assert_eq!(db.job(&jobs[2].id).await.unwrap().status, "completed");
+    assert!(db.job(&jobs[3].id).await.unwrap().handled);
+    assert!(db.job(&jobs[4].id).await.unwrap().archived);
+}
+
+#[tokio::test]
+async fn return_invalidates_old_ai_attempts_and_keeps_unknown_senders_separate() {
+    let (_dir, db, mut source) = fixture().await;
+    source.summary_enabled = true;
+    source.config["debounce_enabled"] = false.into();
+    db.save_source(&source, None).await.unwrap();
+    let (first, _) = db
+        .ingest(
+            source.clone(),
+            message(&source, "Alice", "one", "one", 1),
+            "event".into(),
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+    let attempt = db
+        .claim_summary(&first.id, first.event_ids.clone(), now_ms())
+        .await
+        .unwrap()
+        .unwrap();
+    db.ingest(
+        source.clone(),
+        message(&source, "Alice", "two", "two", 100_000),
+        "event".into(),
+        None,
+        0,
+    )
+    .await
+    .unwrap();
+    for index in 0..2 {
+        db.ingest(
+            source.clone(),
+            message(&source, "微信", "unknown", &format!("unknown-{index}"), 2),
+            "event".into(),
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+    }
+    db.begin_backlog().await.unwrap();
+    db.prepare_briefings().await.unwrap();
+    assert_eq!(db.jobs().await.unwrap().len(), 3);
+    assert!(!db
+        .fail_summary_attempt(&attempt, "stale".into(), now_ms())
+        .await
+        .unwrap_or(false));
+    let merged = db
+        .jobs()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|job| job.event_ids.len() == 2)
+        .unwrap();
+    assert!(db
+        .claim_summary(&merged.id, merged.event_ids, now_ms())
+        .await
+        .unwrap()
+        .is_some());
+}
+
+#[tokio::test]
+async fn startup_consolidation_is_bounded_and_does_not_resume_interrupted_speech() {
+    let (_dir, db, mut source) = fixture().await;
+    source.config["sender_only"] = true.into();
+    source.config["debounce_enabled"] = false.into();
+    db.save_source(&source, None).await.unwrap();
+    for index in 0..22 {
+        let (job, _) = db
+            .ingest(
+                source.clone(),
+                message(&source, "Alice", "body", &index.to_string(), index),
+                "event".into(),
+                None,
+                0,
+            )
+            .await
+            .unwrap();
+        if index == 0 {
+            db.edit_job(&job.id, |job| {
+                job.status = "playing".into();
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+    }
+    source.enabled = false;
+    db.save_source(&source, None).await.unwrap();
+    db.recover().await.unwrap();
+    let jobs = db.jobs().await.unwrap();
+    assert_eq!(jobs.len(), 3);
+    assert_eq!(
+        jobs.iter()
+            .filter(|job| job.status == "interrupted")
+            .count(),
+        1
+    );
+    assert_eq!(
+        jobs.iter().map(|job| job.event_ids.len()).sum::<usize>(),
+        22
+    );
+    assert!(jobs.iter().all(|job| job.event_ids.len() <= 20));
+    db.recover().await.unwrap();
+    assert_eq!(db.jobs().await.unwrap().len(), 3);
+}

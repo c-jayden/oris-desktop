@@ -39,7 +39,11 @@ a real device during this implementation pass.
 - Notification bursts debounce for 30 seconds by default, independently per app
   and identifiable sender. The main list contains one batch, with chronological
   original messages inside it. Notification batches stay separate from global
-  catch-up briefings. Unknown senders are not merged together.
+  catch-up briefings. At return, startup, or a speech-policy change, outstanding
+  notifications are consolidated per app and sender regardless of burst timing.
+  Original events and receipt idempotency are preserved; completed, handled,
+  archived, or previously played messages are excluded. Unknown senders remain
+  separate. Batches retain the existing 20-event / 10,000-character limits.
 - A durable queue feeds one player. Normal live events use a five-second merge
   window per source/conversation. Urgent and exact-speech requests enqueue
   immediately without cutting off current playback.

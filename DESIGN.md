@@ -15,7 +15,9 @@ Chinese UI labels use actionable errors and original-source context.
 - Keep optional history unlock separate from speech and source connectivity.
 - Show capability-specific setup and failures; no global permission wall.
 - Keep legacy sensitivity classes out of the UI. Notification source editors
-  expose AI organization, sender-only announcements, and per-sender debounce.
+  separate app selection and announcement settings into two tabs. Editing opens
+  announcement settings; adding opens app selection. Settings expose AI
+  organization, sender-only announcements, per-sender debounce, and return batching.
   Sender-only mode explains local body retention and disables AI organization
   without discarding the saved AI preference.
 

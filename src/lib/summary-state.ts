@@ -1,3 +1,4 @@
+// Map persisted AI attempt and stage information to progress, failure and retry controls.
 import type { Job } from "./api"
 import { fullTime } from "./presentation"
 import { systemText, t } from "./i18n"

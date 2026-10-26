@@ -1,5 +1,5 @@
 import { useLanguage } from "@/lib/use-language"
-// Show queued messages, their original text, and actions for one selected job.
+// Choose a source-type icon from the current workspace source configuration.
 import { useWorkspace } from "@/lib/workspace"
 import { Mail, MessageSquareText, Radio, Webhook } from "lucide-react"
 
@@ -18,5 +18,3 @@ export function SourceIcon({ sourceId }: { sourceId: string }) {
     <Webhook />
   )
 }
-
-// Show the selected job and explicit playback controls.

@@ -1,3 +1,4 @@
+// Commit settings with revision checks and coordinate persisted values with file-backed configuration.
 use super::*;
 
 fn revision(conn: &Connection) -> Result<u64, String> {

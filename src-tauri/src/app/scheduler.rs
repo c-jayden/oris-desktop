@@ -1,3 +1,4 @@
+// Start the Service workers; collection, AI preparation and audio delivery run independently.
 mod classification;
 mod delivery;
 #[path = "scheduler/mail.rs"]
@@ -133,6 +134,7 @@ async fn fail_active(core: &Core, id: &str, generation: u64, error: String) -> R
     core.changed();
     Ok(())
 }
+// Apply configured history retention independently of collection and playback.
 async fn maintenance_loop(core: Arc<Core>) {
     loop {
         let days = core.settings.read().await.retention_days;

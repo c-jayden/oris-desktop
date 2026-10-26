@@ -1,3 +1,4 @@
+// Convert editable pronunciation rows to the provider format and validate their limits.
 import { t } from "@/lib/i18n"
 export interface PronunciationEntry {
   id: number

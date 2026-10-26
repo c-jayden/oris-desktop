@@ -1,3 +1,4 @@
+// Coordinate file-backed configuration with SQLite, including failed-commit recovery.
 use super::*;
 use crate::storage::{
     config_file::{self, ConfigFiles},

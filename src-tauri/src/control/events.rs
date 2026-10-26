@@ -1,3 +1,4 @@
+// Publish resource invalidations so clients know when to refresh their cached views.
 use serde::Serialize;
 use std::sync::Mutex;
 use tokio::sync::broadcast;

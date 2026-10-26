@@ -1,3 +1,4 @@
+// Save the shared language used by the interface, AI summaries and automatic speech.
 import { useEffect, useRef, useState } from "react"
 import { api } from "@/lib/api"
 import { useWorkspace } from "@/lib/workspace"

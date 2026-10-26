@@ -1,3 +1,4 @@
+// Build MIME examples to verify body decoding and explicit handling of unreadable content.
 use super::*;
 fn part(encoding: &str, charset: &str, size: usize) -> TextPart {
     TextPart {

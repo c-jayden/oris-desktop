@@ -1,3 +1,4 @@
+// Loopback HTTP peers exercise transport failures without using an external provider.
 use super::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 async fn response(

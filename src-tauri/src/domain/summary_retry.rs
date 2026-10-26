@@ -1,3 +1,4 @@
+// Classify AI failures and compute bounded retry delays; persistence lives in db_summary.
 use serde::{Deserialize, Serialize};
 
 pub const MAX_ATTEMPTS: u32 = 3;

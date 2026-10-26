@@ -1,3 +1,4 @@
+// Inject model replies to check content budgets, evidence validation and resumable stage caches.
 use super::*;
 use std::sync::{Arc, Mutex};
 async fn fixture(

@@ -1,6 +1,6 @@
 import { t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
-// Settings forms send small changes to Rust. Secret values are handled separately.
+// Configure mute, meeting protection, quiet hours and the ordinary-message merge delay.
 import {
   BusyButton,
   NumberField,

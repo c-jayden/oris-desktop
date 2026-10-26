@@ -87,6 +87,7 @@ export function InboxPage({
     media.addEventListener("change", update)
     return () => media.removeEventListener("change", update)
   }, [])
+  // Desktop lists are paged by the Service; preview data uses the same filters locally.
   const remote = snapshot.query_contract === "paged-v1"
   const page = useMessagePages(
     {
@@ -146,6 +147,7 @@ export function InboxPage({
       archiveFilter,
     ]
   )
+  // Selection belongs to one filter scope, so changing the list cannot act on hidden selections.
   const scope = JSON.stringify([
     history,
     filter,

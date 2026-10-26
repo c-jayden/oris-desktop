@@ -1,3 +1,4 @@
+// Check sender grouping and privacy transitions without collecting real system notifications.
 use super::*;
 
 async fn fixture() -> (tempfile::TempDir, Database, Source) {

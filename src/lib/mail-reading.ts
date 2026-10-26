@@ -1,3 +1,4 @@
+// Split readable mail content from recognizable footers while retaining substantive notices.
 import { messageLinks } from "./message-links"
 
 export function protectedStatement(text: string) {

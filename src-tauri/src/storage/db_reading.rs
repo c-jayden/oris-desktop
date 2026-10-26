@@ -1,3 +1,4 @@
+// Lease reading-point work and save derived steps only for the current content revision.
 use super::*;
 use crate::domain::reading::{Reading, ReadingPoint, VERSION};
 pub(super) fn initialize(c: &Connection) -> Result<(), String> {

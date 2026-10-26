@@ -1,3 +1,4 @@
+// Authenticate a local control connection and match framed requests to their replies.
 use super::protocol;
 use serde_json::{json, Value};
 use std::{path::Path, time::Duration};

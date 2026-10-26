@@ -1,6 +1,6 @@
 import { t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
-// App entry, workspace access, navigation, and shared player controls.
+// Compose navigation, page content and player controls around the Service snapshot.
 import { ConfirmDialog } from "@/components/oris/confirm-dialog"
 import type { ReviewDraft } from "@/components/oris/mail-review"
 import { useTheme } from "@/components/theme-provider"

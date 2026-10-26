@@ -476,6 +476,7 @@ public func orisNotificationsEnable(_ enabled: Int32) {
   }
 }
 
+// Transfer buffered banner observations to Rust, then clear only this in-memory buffer.
 @_cdecl("oris_notifications_drain")
 public func orisNotificationsDrain() -> UnsafeMutablePointer<CChar>? {
   return jsonCString(

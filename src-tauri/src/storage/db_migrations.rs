@@ -1,3 +1,4 @@
+// Upgrade older SQLite layouts and preserve the data needed by newer job and receipt models.
 use super::*;
 use serde_json::{json, Value};
 

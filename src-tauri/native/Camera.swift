@@ -336,6 +336,7 @@ public func orisCameraDevices() -> UnsafeMutablePointer<CChar>? {
         as [String: Any]
     })
 }
+// The Rust preview lease controls these native session operations.
 @_cdecl("oris_camera_preview_start")
 public func orisCameraPreviewStart(_ device: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
   cameraJSON(OrisCamera.shared.startPreview(String(cString: device)))

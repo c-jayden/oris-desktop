@@ -1,3 +1,4 @@
+// Opt-in provider timing checks use synthetic mail and a temporary database, without audio playback.
 use super::*;
 struct TimingLog(Mutex<Vec<String>>);
 static TIMINGS: TimingLog = TimingLog(Mutex::new(Vec::new()));

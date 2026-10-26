@@ -1,3 +1,4 @@
+// Exercise cached content and playback checkpoints against disposable database records.
 use super::*;
 async fn fixture() -> (tempfile::TempDir, Database, Job) {
     let dir = tempfile::tempdir().unwrap();

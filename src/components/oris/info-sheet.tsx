@@ -1,3 +1,4 @@
+// Present contextual help in a shared side sheet rather than adding it to every form.
 import type { ReactElement, ReactNode } from "react"
 import {
   Sheet,

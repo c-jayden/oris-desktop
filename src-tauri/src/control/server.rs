@@ -1,3 +1,4 @@
+// Accept local clients and provide the shared connection state used by request handlers.
 mod connection;
 mod requests;
 use super::{

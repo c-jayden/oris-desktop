@@ -1,3 +1,4 @@
+// Apply current-user uninstall registry changes through validated native transactions.
 use super::{allowed, for_binding, legacy_owner, Plan, Values, KEY};
 use crate::platform::{windows_binding::Binding, windows_legacy::Fence, windows_security};
 use std::ptr;

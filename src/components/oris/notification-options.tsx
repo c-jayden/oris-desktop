@@ -1,3 +1,4 @@
+// Edit notification AI, sender-only and debounce options inside the source editor.
 import { NumberField, Preference } from "@/components/oris/form-controls"
 import { t } from "@/lib/i18n"
 import type { NotificationOptionsValue } from "@/lib/api"

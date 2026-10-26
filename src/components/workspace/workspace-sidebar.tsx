@@ -1,6 +1,6 @@
 import { systemText, t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
-// App entry, workspace access, navigation, and shared player controls.
+// Render page navigation, message counts and the current presence indicator.
 import { PixelCore } from "@/components/oris/pixel-core"
 import { Button } from "@/components/ui/button"
 import {

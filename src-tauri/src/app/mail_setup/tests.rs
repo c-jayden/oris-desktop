@@ -1,3 +1,4 @@
+// Exercise draft activation and credential races with injected connection and storage outcomes.
 use super::*;
 use crate::storage::env_file::EnvStore;
 use std::sync::{

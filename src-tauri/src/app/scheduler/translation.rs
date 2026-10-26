@@ -1,4 +1,4 @@
-//! Translation worker and its local policy.
+//! Translate original mail separately from speech preparation, reusing completed body fragments.
 use super::*;
 
 pub(super) async fn translation_loop(core: Arc<Core>) {

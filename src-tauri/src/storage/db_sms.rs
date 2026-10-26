@@ -1,3 +1,4 @@
+// Persist SMS watermarks, processing claims and counts without duplicating collected messages.
 use super::*;
 use crate::platform::sms::Watermark;
 use serde::{Deserialize, Serialize};

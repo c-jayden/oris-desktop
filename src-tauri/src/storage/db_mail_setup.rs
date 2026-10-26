@@ -1,3 +1,4 @@
+// Activate a tested mail draft only if its source revision and setup attempt are still current.
 use super::*;
 impl Database {
     #[cfg(test)]

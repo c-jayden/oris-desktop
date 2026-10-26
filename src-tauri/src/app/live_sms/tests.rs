@@ -1,3 +1,4 @@
+// Use synthetic SMS rows and controlled classifier results to check collection and recovery boundaries.
 use super::*;
 use crate::storage::db::Database;
 use std::sync::atomic::{AtomicUsize, Ordering};

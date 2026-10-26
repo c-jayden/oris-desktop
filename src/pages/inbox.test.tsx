@@ -1,4 +1,4 @@
-// Regression checks for this UI module. Mock data keeps these tests separate from real services.
+// Exercise message selection, paging and actions through a mocked workspace and Service API.
 // @vitest-environment jsdom
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import {

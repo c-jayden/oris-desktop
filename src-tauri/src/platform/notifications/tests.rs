@@ -1,3 +1,4 @@
+// Synthetic SQLite rows and archived payloads exercise notification decoding and deduplication.
 use super::*;
 
 fn fixture_connection() -> Connection {

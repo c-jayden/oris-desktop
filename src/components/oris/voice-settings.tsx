@@ -1,3 +1,4 @@
+// Coordinate voice selection, provider credentials, output devices and revisioned settings writes.
 import { AppLanguageSettings } from "./app-language-settings"
 import { systemText, t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"

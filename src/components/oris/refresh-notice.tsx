@@ -1,3 +1,4 @@
+// Present the shared refresh operation as a transient notice without replacing page content.
 import { useEffect, useState } from "react"
 import { createPortal } from "react-dom"
 import { Check, CircleAlert, X } from "lucide-react"

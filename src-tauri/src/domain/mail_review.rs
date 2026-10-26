@@ -1,3 +1,4 @@
+// Represent review results and validate classification against the supplied original mail.
 fn default_language() -> String {
     "zh".into()
 }

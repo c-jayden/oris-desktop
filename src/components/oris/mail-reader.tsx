@@ -1,3 +1,4 @@
+// Keep original mail and translated presentation separate while exposing their reading states.
 import { useMemo, useState, type ReactNode } from "react"
 import { CircleAlert, LoaderCircle } from "lucide-react"
 import type { EventRecord, Job, MailPresentation } from "@/lib/api"

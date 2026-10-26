@@ -1,3 +1,4 @@
+// Use Windows deployment APIs to observe, register and remove the bound sparse package identity.
 use super::{Observed, Registration, Removal, Transition};
 use crate::platform::{
     windows_binding::Binding, windows_files, windows_legacy::Fence, windows_msix,

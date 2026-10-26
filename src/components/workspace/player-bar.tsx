@@ -1,6 +1,6 @@
 import { t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
-// App entry, workspace access, navigation, and shared player controls.
+// Display Service playback state and send player actions; audio does not play in React.
 import { Button } from "@/components/ui/button"
 import { api } from "@/lib/api"
 import { playbackTime } from "@/lib/presentation"

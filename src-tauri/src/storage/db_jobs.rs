@@ -1,6 +1,7 @@
 //! Persisted message queries, ingestion and job actions.
 use super::*;
 impl Database {
+    // The visible list projects grouped or filtered records; stored originals remain separate.
     pub async fn jobs(&self) -> Result<Vec<Job>, String> {
         self.call(|c| {
             let jobs:Vec<Job>=list_json(c,"SELECT data FROM jobs WHERE COALESCE(json_extract(data,'$.deleted'),0)=0 AND json_extract(data,'$.replay_of') IS NULL AND NOT EXISTS(SELECT 1 FROM briefing_members bm WHERE bm.original_job_id=jobs.id) ORDER BY created_at DESC")?;
@@ -239,6 +240,7 @@ impl Database {
             if keywords("urgent_keywords").iter().any(|v| haystack.contains(v)) { priority="urgent".into(); }
             let includes = keywords("include_keywords");
             let filtered = kind == "event" && source.kind != "sms" && (keywords("exclude_keywords").iter().any(|v| haystack.contains(v)) || (!includes.is_empty() && !includes.iter().any(|v| haystack.contains(v))));
+            // Create the original record before selecting a playback job or an external batch.
             let ev = EventRecord { mail_date:input.mail_date.clone(), mail_identity:input.mail_identity.clone(), source_kind:source.kind.clone(), id:uuid::Uuid::new_v4().to_string(), source_id:source.id.clone(), source:source.name.clone(), title:title.clone(), body:body.clone(), conversation_id:input.conversation_id.clone(), priority:priority.clone(), sensitivity:sensitivity.clone(), created_at:if source.kind=="notification" {input.notification_time.unwrap_or(now).min(now)} else {now}, handled:false };
             if kind=="event" && source.kind=="webhook" && source.config.get("debounce_enabled").and_then(serde_json::Value::as_bool)==Some(true){
                 let expires=input.ttl_seconds.map(|s|now+(s.min(604800)*1000) as i64);

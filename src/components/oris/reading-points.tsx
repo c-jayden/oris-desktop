@@ -1,3 +1,4 @@
+// Display derived points alongside the exact original evidence available for inspection.
 import { useState } from "react"
 import type { EventRecord, Job } from "@/lib/api"
 import { t, systemText } from "@/lib/i18n"

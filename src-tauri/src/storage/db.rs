@@ -1,3 +1,4 @@
+// Own the SQLite worker and assemble storage modules; async callers submit work through Database::call.
 #[path = "db_ai_recovery.rs"]
 mod ai_recovery;
 #[path = "db_jobs.rs"]

@@ -1,3 +1,4 @@
+// Translate native SMS access states into permission guidance without treating unknown states as denial.
 import { t } from "@/lib/i18n"
 export function smsAccessPresentation(
   access: Record<string, unknown>,

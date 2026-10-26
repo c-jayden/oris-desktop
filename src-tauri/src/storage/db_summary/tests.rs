@@ -1,3 +1,4 @@
+// Drive attempt clocks explicitly to check retry limits, leases and stale-result rejection.
 use super::*;
 use crate::{domain::summary_retry::FailureKind, integrations::services::SummaryResult};
 async fn fixture() -> (tempfile::TempDir, Database, Job) {

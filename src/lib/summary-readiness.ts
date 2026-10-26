@@ -1,3 +1,4 @@
+// Describe missing AI configuration, preferring the readiness report supplied by the Service.
 import { t } from "@/lib/i18n"
 import type { Snapshot } from "./api"
 export function summaryReadiness(snapshot: Snapshot) {

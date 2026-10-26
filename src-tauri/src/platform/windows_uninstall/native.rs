@@ -1,3 +1,4 @@
+// Execute the journaled Windows uninstall plan while keeping retained data outside code cleanup.
 use super::{retained_outside, Cleanup, Journal};
 use crate::{
     platform::{

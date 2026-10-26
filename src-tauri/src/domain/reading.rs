@@ -1,3 +1,4 @@
+// Store derived reading points with references back to their supporting source facts.
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]

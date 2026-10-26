@@ -1,3 +1,4 @@
+// Simulate original-mail reloads and stale summary attempts using disposable storage.
 use super::*;
 use crate::domain::model::{Incoming, Source};
 use crate::integrations::services::SummaryResult;

@@ -1,3 +1,4 @@
+// Exercise the copy audit with temporary source fixtures rather than the running application.
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"

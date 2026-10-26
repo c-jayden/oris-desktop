@@ -1,3 +1,4 @@
+// Manage the review draft and actions for planning, starting and reusing a historical mail review.
 import { Button } from "@/components/ui/button"
 import {
   DialogClose,

@@ -1,3 +1,4 @@
+// Exercise review membership and cached analysis independently of a real IMAP connection.
 use super::*;
 fn run(id: &str, account: &str, validity: u32, total: usize) -> ReviewRun {
     ReviewRun {

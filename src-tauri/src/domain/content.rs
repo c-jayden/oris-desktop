@@ -1,3 +1,4 @@
+// Content-processing models and pure rules for chunking, evidence coverage and speech segments.
 use serde::{Deserialize, Serialize};
 pub const POLICY_VERSION: &str = "content-v2-fast";
 pub const CHUNK_BYTES: usize = 4000;

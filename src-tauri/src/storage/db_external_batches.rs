@@ -1,3 +1,4 @@
+// Collect external requests into durable batches and keep their receipts linked to one delivery.
 use super::*;
 use crate::integrations::services::SummaryResult;
 

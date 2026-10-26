@@ -1,3 +1,4 @@
+// Expose SMS collection status, source controls and the permissions needed to read messages.
 import { t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
 import { useState } from "react"

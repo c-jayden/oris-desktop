@@ -1,3 +1,4 @@
+// Typed React-to-Tauri calls; Rust commands forward business operations to the local Service.
 import { previewSnapshot } from "./api-preview"
 import type {
   AutomationRule,
@@ -30,17 +31,12 @@ import type {
 } from "./api-types"
 export { defaultSettings, previewSnapshot } from "./api-preview"
 export type * from "./api-types"
-// Typed calls from React to Tauri. The real app state and queue stay in Rust.
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 
 export const MINIMAX_CONSOLE_URL = "https://platform.minimax.cn/console/plan"
 
-// One complete view of backend state used to render the app.
-
 export const desktopAvailable = () => isTauri()
-
-// Empty preview data for a browser; it does not claim real device access.
 
 // Keep Tauri calls in one place so pages do not depend on the native transport.
 async function command<T>(
@@ -51,7 +47,7 @@ async function command<T>(
     throw new Error("当前为界面预览。请在 ORIS 桌面应用中执行此操作。")
   return invoke<T>(name, args)
 }
-// Small UI-facing methods map to Rust command names and argument shapes.
+// List rows deliberately omit large originals; fetch detail before displaying the full content.
 
 function messageRow(row: Job): Job {
   return row.detail_loaded === false

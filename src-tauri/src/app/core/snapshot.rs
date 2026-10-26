@@ -155,5 +155,4 @@ impl Core {
         }
         Ok(value)
     }
-    // Check a settings change before saving it. Some changes also clear identity approval.
 }

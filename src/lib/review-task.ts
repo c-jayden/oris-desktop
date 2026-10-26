@@ -1,3 +1,4 @@
+// Choose the review task shown by the UI and distinguish a draft from a started attempt.
 import { t } from "@/lib/i18n"
 import type { MailReviewRun } from "./api"
 export function hasStartedReview(run: MailReviewRun) {

@@ -36,6 +36,7 @@ if (
   throw new Error(
     "Release builds require the shared single-worker Cargo policy."
   )
+// Serialize release builds because their source snapshots share one Cargo output directory.
 const lock = path.join(parent, ".release-build.lock")
 if (fs.existsSync(lock)) {
   const owner = Number(fs.readFileSync(lock, "utf8"))

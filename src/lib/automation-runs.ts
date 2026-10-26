@@ -1,3 +1,4 @@
+// Keep run ordering and status labels consistent between recent runs and history.
 import type { AutomationRun } from "./api"
 export const sortRuns = (runs: AutomationRun[]) =>
   [...runs].sort(

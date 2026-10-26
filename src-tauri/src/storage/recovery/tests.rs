@@ -1,3 +1,4 @@
+// Exercise offline recovery with disposable snapshots rather than modifying a live user dataset.
 use super::*;
 use crate::domain::model::{AutomationRule, Incoming, Source};
 #[test]

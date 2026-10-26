@@ -1,3 +1,4 @@
+// Service executable entry point; this process owns background workers and business storage.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 fn main() {
     if std::env::args().skip(1).eq(["--runtime-role"]) {

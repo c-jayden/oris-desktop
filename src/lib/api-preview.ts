@@ -1,3 +1,4 @@
+// Provide inert browser-preview data when no desktop Service is connected.
 import type { Settings, Snapshot } from "./api-types"
 export const defaultSettings: Settings = {
   output_language: "zh",

@@ -1,3 +1,4 @@
+// Coordinate historical mail review, on-demand original reads and explicit summary recovery.
 use crate::{
     app::core::Core,
     domain::{

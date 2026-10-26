@@ -1,3 +1,4 @@
+// Filter eligible batch actions and collect per-message failures without hiding partial results.
 import type { Job, JobAction } from "./api"
 
 export type BatchAction = Extract<

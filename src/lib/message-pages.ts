@@ -1,3 +1,4 @@
+// Maintain scoped message pages and ignore responses from superseded requests.
 import { useCallback, useEffect, useRef, useState } from "react"
 import { api, type Job, type MessageQuery } from "./api"
 import { errorText } from "./presentation"
@@ -31,6 +32,7 @@ export function useMessagePages(
   const load = useCallback(
     async (append: boolean) => {
       if (!enabled) return
+      // Only the latest request may publish a page after the filter or history lock changes.
       const token = ++epoch.current.value
       setBusy(true)
       const previous =

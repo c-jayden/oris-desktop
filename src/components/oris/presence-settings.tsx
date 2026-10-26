@@ -1,6 +1,6 @@
 import { systemText, t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
-// Settings forms send small changes to Rust. Secret values are handled separately.
+// Configure the speaking mode and shared idle threshold, with optional camera assistance.
 import { CameraPanel } from "@/components/oris/camera-panel"
 import {
   BusyButton,
@@ -271,5 +271,3 @@ export function PresenceSettings() {
     </>
   )
 }
-
-// Control when automatic speech should wait, including meeting protection.

@@ -1,3 +1,4 @@
+// Save ignored SMS topics in order and reconcile edits with the latest source revision.
 import { systemText, t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
 import { useEffect, useRef, useState } from "react"

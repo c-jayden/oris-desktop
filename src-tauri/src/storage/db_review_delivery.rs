@@ -1,3 +1,4 @@
+// Turn reviewed mail into durable speech deliveries while preventing duplicate reminders.
 use super::*;
 use crate::domain::mail_review::{Analysis, ReviewRun};
 use crate::integrations::mail::MailMessage;

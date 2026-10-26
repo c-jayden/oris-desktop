@@ -328,6 +328,3 @@ pub async fn localize_mail(
     result.verification = None;
     Ok(result)
 }
-
-// Qwen3.8 hybrid models support direct responses without a hidden reasoning pass.
-// This is a per-request policy; the saved model, endpoint and credentials stay intact.

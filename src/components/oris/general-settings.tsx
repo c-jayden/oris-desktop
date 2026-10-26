@@ -1,7 +1,7 @@
 import { AppLanguageSettings } from "@/components/oris/app-language-settings"
 import { t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
-// Settings forms send small changes to Rust. Secret values are handled separately.
+// Edit general preferences, startup behavior and the external-request listener.
 import {
   BusyButton,
   ChoiceField,
@@ -149,5 +149,3 @@ export function GeneralSettings() {
     </>
   )
 }
-
-// Show live permission checks and controls for stored app data.

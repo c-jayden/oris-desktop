@@ -1,3 +1,4 @@
+// Use disposable databases to check ingestion, retention and preserved source records.
 use super::*;
 #[tokio::test]
 async fn unlimited_retention_preserves_old_records_but_finite_retention_expires_them() {

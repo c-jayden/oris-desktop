@@ -1,3 +1,4 @@
+// Read and publish Windows shell links after checking their ownership and expected targets.
 use super::{Change, Link, Plan, Spec};
 use crate::platform::{
     windows_binding::Binding, windows_discovery, windows_files as files, windows_legacy::Fence,

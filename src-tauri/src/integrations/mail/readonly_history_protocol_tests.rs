@@ -1,3 +1,4 @@
+// A scripted IMAP peer checks the exact read-only commands used for historical mail.
 use super::*;
 struct Script {
     bytes: std::io::Cursor<Vec<u8>>,

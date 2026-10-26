@@ -1,3 +1,4 @@
+// Service-owned application state shared by client actions, collectors and playback workers.
 mod playback;
 mod presence;
 mod runtime;
@@ -11,7 +12,7 @@ pub(crate) use presence::input_clock_advanced;
 pub use runtime::{invalidate, Runtime};
 use sources::{mail_test_signature, voice_test_signature};
 
-// Shared app actions. Both the window and HTTP API use this same state and queue.
+// Client requests and collectors converge on the same Service actions and queue.
 use crate::{
     domain::model::*,
     integrations::{mail, services},
@@ -68,6 +69,7 @@ pub struct Core {
     pub executor: tokio::runtime::Handle,
     pub tasks: super::tasks::BackgroundTasks,
     stopping: std::sync::atomic::AtomicBool,
+    // Settings cache persisted preferences; Runtime holds transient presence and playback state.
     pub settings: RwLock<Settings>,
     pub runtime: Mutex<Runtime>,
     pub sms_policy: Mutex<()>,
@@ -206,7 +208,7 @@ impl Core {
         crate::integrations::codex_hook::bootstrap(&core).await?;
         Ok(core)
     }
-    // Tell React to fetch a fresh snapshot after app state changes.
+    // Register work with the Service task group so shutdown can cancel and drain it.
     pub fn spawn_background(
         &self,
         future: impl std::future::Future<Output = ()> + Send + 'static,
@@ -244,10 +246,12 @@ impl Core {
         native::set_sms_codes_allowed(false);
         self.changed();
     }
+    // Runtime-only changes let clients refresh indicators without reloading message pages.
     pub fn runtime_changed(&self) {
         self.tray_changed.notify_one();
         self.host.runtime_changed();
     }
+    // Content or configuration changes invalidate the broader workspace view.
     pub fn changed(&self) {
         self.tray_changed.notify_one();
         self.host.changed();
@@ -346,7 +350,7 @@ impl Core {
         self.changed();
         Ok(())
     }
-    // Create built-in sources and apply optional source settings from .env.
+    // Pass source input to the transactional ingestion layer and notify clients only for new work.
     pub async fn ingest(
         self: &Arc<Self>,
         source: Source,
@@ -383,7 +387,6 @@ impl Core {
         )
         .await
     }
-    // Wake the sampler; focus events themselves are not proof of physical input.
     // Native presence edges have no enclosing database mutation; persist their
     // rule intents before execution, using one durable identity per observed edge.
     pub async fn fire(self: &Arc<Self>, event: &str, source_id: Option<String>, payload: Value) {

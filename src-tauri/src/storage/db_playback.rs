@@ -1,3 +1,4 @@
+// Track actual playback runs and replay ownership separately from the original message record.
 use super::*;
 pub(super) fn initialize(c: &Connection) -> Result<(), String> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS playback_runs(run_id TEXT PRIMARY KEY,job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,executor_id TEXT NOT NULL,text_key TEXT NOT NULL,requested_at INTEGER NOT NULL,completed_at INTEGER,finished_at INTEGER);CREATE INDEX IF NOT EXISTS playback_runs_owner ON playback_runs(job_id,completed_at);CREATE TABLE IF NOT EXISTS playback_baselines(job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,earlier_unknown INTEGER NOT NULL);").map_err(error)

@@ -1,3 +1,4 @@
+// Opt-in checks use fictional provider inputs; existing local evidence is inspected read-only.
 use super::*;
 fn inspect_legacy_read_only(home: &std::path::Path) -> Value {
     let result = (|| -> Result<Value, String> {

@@ -1,3 +1,4 @@
+// Verify review delivery receipts, replay behavior and durable recovery with synthetic mail.
 use super::*;
 fn run(id: &str) -> ReviewRun {
     ReviewRun {

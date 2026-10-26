@@ -1,5 +1,5 @@
 import { t } from "@/lib/i18n"
-// App entry, workspace access, navigation, and shared player controls.
+// Define page and settings-section metadata used by the workspace navigation.
 import { History, Inbox, Plug, Settings, Workflow } from "lucide-react"
 
 export const pages = [

@@ -1,3 +1,4 @@
+// Exercise code-alert behavior with fake clipboard and application dependencies.
 import AppKit
 
 func orisCameraSessionBlocked() -> Bool { false }

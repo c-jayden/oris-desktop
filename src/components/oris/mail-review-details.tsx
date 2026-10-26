@@ -1,3 +1,4 @@
+// Show one review attempt and its available playback actions in the detail sheet.
 import { Button } from "@/components/ui/button"
 import {
   SheetContent,

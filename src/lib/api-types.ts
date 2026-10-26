@@ -1,3 +1,4 @@
+// Shared frontend wire types for Service state, paged records and command arguments.
 export type SourceKind = "webhook" | "mail" | "notification" | "sms"
 
 export type JobAction =
@@ -117,6 +118,7 @@ export interface Settings {
   autostart: boolean
 }
 
+// Partial updates avoid replacing preferences that another editor saved concurrently.
 export type SettingsPatch = Partial<
   Omit<Settings, "speech" | "summary" | "server" | "shortcuts">
 > & {
@@ -139,6 +141,7 @@ export interface Source {
   created_at: number
 }
 
+// The collected original is separate from the job summary and translated presentation.
 export interface EventRecord {
   mail_date?: string | null
   source_kind?: string
@@ -215,6 +218,7 @@ export interface ContentState {
   translation_error?: string | null
 }
 
+// A playback unit can refer to several originals and keeps its own preparation and playback state.
 export interface Job {
   detail_loaded?: boolean
   member_count?: number
@@ -348,6 +352,7 @@ export interface MessageQuery {
   limit?: number
 }
 
+// List pages carry summaries and a stable continuation cursor, not full message bodies.
 export interface MessagePage {
   items: Job[]
   next: [number, string] | null
@@ -367,12 +372,14 @@ export interface EventPage {
   next: number | null
 }
 
+// Invalidations identify what became stale; clients fetch the affected state separately.
 export interface ResourceChange {
   resource?: string
   resync_required?: boolean
   connection_lost?: boolean
 }
 
+// Workspace state is a read model from the Service; React does not own the underlying jobs.
 export interface Snapshot {
   query_contract?: "paged-v1"
   settings_revision?: number

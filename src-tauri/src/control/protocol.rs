@@ -1,3 +1,4 @@
+// Define the local control envelopes, handshake metadata and bounded frame encoding.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io;

@@ -1,4 +1,4 @@
-//! Delivery worker and its local policy.
+//! Advance queued speech through eligibility checks, synthesis and playback checkpoints.
 use super::*;
 
 fn source_allows_speech(source: &Source, kind: &str) -> bool {
@@ -90,6 +90,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         let rt = core.runtime.lock().await;
         (rt.playback.job_id.clone(), rt.generation)
     };
+    // An active utterance is rechecked before the worker considers another queued job.
     if let Some(id) = active {
         let job = match core.db.job(&id).await {
             Ok(job) => job,
@@ -218,6 +219,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         }
         return Ok(());
     }
+    // Select the next eligible job only after handling the current playback state.
     let mut jobs = core.db.pending_jobs().await?;
     jobs.sort_by_key(|job| (if job.priority == "urgent" { 0 } else { 1 }, job.created_at));
     let manual = core.runtime.lock().await.manual_grant.clone();
@@ -534,7 +536,6 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
     }
     Ok(())
 }
-// Collect enabled notification sources and save read progress after processing each batch.
 
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,6 @@
 import { systemText, t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
-// Settings forms send small changes to Rust. Secret values are handled separately.
+// Show permission status, history access protection and retention or clearing controls.
 import { BusyButton, ChoiceField } from "@/components/oris/form-controls"
 import { HistoryLockSettings } from "@/components/oris/history-lock-settings"
 import { PermissionList } from "@/components/oris/permission-gate"

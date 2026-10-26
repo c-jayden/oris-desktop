@@ -1,4 +1,4 @@
-// Regression checks for this UI module. Mock data keeps these tests separate from real services.
+// Check command names, payloads and browser-preview boundaries through a mocked Tauri transport.
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { api, previewSnapshot } from "./api"
 

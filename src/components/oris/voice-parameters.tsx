@@ -1,3 +1,4 @@
+// Edit speech parameters and pronunciation entries in a draft that the parent commits.
 import { systemText, t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
 import { useRef, useState } from "react"

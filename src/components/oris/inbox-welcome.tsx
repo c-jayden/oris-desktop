@@ -1,6 +1,6 @@
 import { t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
-// Show queued messages, their original text, and actions for one selected job.
+// Present the next incomplete setup step before the user has a working message flow.
 import { BusyButton } from "@/components/oris/form-controls"
 import { PixelCore } from "@/components/oris/pixel-core"
 import { Button } from "@/components/ui/button"

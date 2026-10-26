@@ -1,3 +1,4 @@
+// Classify newly polled mail before deciding whether to enqueue speech or a safe notice.
 use super::core::Core;
 use crate::{
     domain::{

@@ -1,6 +1,6 @@
 import { t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
-// App entry, workspace access, navigation, and shared player controls.
+// Collect text for an explicit manual utterance and submit it through the shared workspace action flow.
 import { BusyButton } from "@/components/oris/form-controls"
 import { Button } from "@/components/ui/button"
 import {

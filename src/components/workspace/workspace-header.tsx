@@ -1,6 +1,6 @@
 import { t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
-// App entry, workspace access, navigation, and shared player controls.
+// Show the current page title alongside shared refresh, manual speech and mute actions.
 import { BusyButton } from "@/components/oris/form-controls"
 import { Button } from "@/components/ui/button"
 import { api } from "@/lib/api"

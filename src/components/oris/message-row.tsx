@@ -1,7 +1,7 @@
 import { t } from "@/lib/i18n"
 import { summaryFeedback } from "@/lib/summary-state"
 import { useLanguage } from "@/lib/use-language"
-// Show queued messages, their original text, and actions for one selected job.
+// Render a selectable message summary without fetching its full original body.
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { type Job } from "@/lib/api"

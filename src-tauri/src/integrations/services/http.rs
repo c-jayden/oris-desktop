@@ -185,5 +185,3 @@ pub(super) async fn request_json_detailed(
     );
     parsed
 }
-
-// Ask MiniMax for complete audio bytes. Playback happens later in speech.rs.

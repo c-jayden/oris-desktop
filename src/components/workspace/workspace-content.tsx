@@ -1,6 +1,6 @@
 import { t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
-// App entry, workspace access, navigation, and shared player controls.
+// Select the current page after connection, loading and history-access checks.
 import { HistoryLock } from "@/components/oris/history-lock"
 import type { ReviewDraft } from "@/components/oris/mail-review"
 import { Button } from "@/components/ui/button"

@@ -1,3 +1,4 @@
+// Shared UTF conversion and JSON escaping helpers for the Windows native bridge.
 #pragma once
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX

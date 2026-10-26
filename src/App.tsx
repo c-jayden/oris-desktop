@@ -1,5 +1,5 @@
 import { useLanguage } from "@/lib/use-language"
-// App entry, workspace access, navigation, and shared player controls.
+// Compose shared providers; DesktopWorkspace owns the visible application shell.
 import { PermissionsProvider } from "@/lib/permissions"
 import { WorkspaceProvider } from "@/lib/workspace"
 

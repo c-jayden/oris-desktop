@@ -1,4 +1,4 @@
-//! Summary worker and its local policy.
+//! Prepare local notices or AI summaries under durable, bounded retry attempts.
 use super::*;
 
 pub(super) async fn summary_loop(core: Arc<Core>) {
@@ -12,7 +12,7 @@ pub(super) async fn summary_loop(core: Arc<Core>) {
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }
-// A claimed briefing is summarized from its fixed originals, never from other summaries.
+// Local return scripts and sender-only notices are prepared before claiming remaining AI work.
 async fn summary_tick(core: &Arc<Core>) -> Result<(), String> {
     if core.db.recover_ai_work().await? {
         core.changed();
@@ -147,6 +147,7 @@ async fn summary_tick(core: &Arc<Core>) -> Result<(), String> {
     }
     Ok(())
 }
+// Reclassify uncertain mail, run the resumable content pipeline, then commit only the current attempt.
 async fn run_summary_attempt(
     core: &Arc<Core>,
     attempt: crate::domain::summary_retry::SummaryAttempt,

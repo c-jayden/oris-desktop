@@ -1,3 +1,4 @@
+// Format mail dates and deadlines without inventing missing or unparseable timestamps.
 import { t, appLocale } from "@/lib/i18n"
 export function mailLocalTime(
   value: string | undefined,

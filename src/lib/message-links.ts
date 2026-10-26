@@ -1,3 +1,4 @@
+// Parse visible text and link destinations for safe message rendering without executing HTML.
 import { Lexer, type Token } from "marked"
 export interface MessagePart {
   text: string

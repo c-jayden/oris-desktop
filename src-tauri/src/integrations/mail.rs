@@ -1,3 +1,4 @@
+// Read and decode new IMAP messages; historical range operations live in mail/history.
 mod history;
 use history::header_message;
 #[cfg(test)]

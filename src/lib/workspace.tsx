@@ -181,6 +181,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           void refresh()
           return
         }
+        // Coalesce bursts of updates, but keep runtime-only refreshes from invalidating loaded messages.
         contentInvalidated ||= change?.resource !== "runtime"
         if (invalidateTimer === undefined)
           invalidateTimer = setTimeout(() => {

@@ -1,3 +1,4 @@
+// Derive readable detail points from verified facts, retaining source references and resumable steps.
 use crate::{
     domain::{
         content::{generic_footer_lines, Fact},
@@ -379,6 +380,7 @@ where
     if facts.is_empty() {
         return Ok(vec![]);
     }
+    // Group source-backed facts into bounded requests before consolidating the resulting reading points.
     let budget = (job.content.chunk_bytes.max(512) * 2).min(9000);
     let mut groups: Vec<Vec<(usize, Fact)>> = Vec::new();
     let mut group = Vec::new();

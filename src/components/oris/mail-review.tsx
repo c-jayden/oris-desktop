@@ -1,3 +1,4 @@
+// Keep the review dialog, resumable draft and history sheet coordinated with Service updates.
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogTrigger } from "@/components/ui/dialog"
 import { Sheet } from "@/components/ui/sheet"

@@ -5,7 +5,7 @@ import { ReadingPoints } from "@/components/oris/reading-points"
 import { systemText, t } from "@/lib/i18n"
 import { summaryFeedback } from "@/lib/summary-state"
 import { useLanguage } from "@/lib/use-language"
-// Show queued messages, their original text, and actions for one selected job.
+// Render one job with its preparation state, playback actions and inspectable original evidence.
 import { BusyButton } from "@/components/oris/form-controls"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"

@@ -1,4 +1,4 @@
-//! Notifications worker and its local policy.
+//! Match collected system notifications to configured sources and persist collection progress.
 use super::*;
 
 pub(super) async fn notification_loop(core: Arc<Core>) {
@@ -134,6 +134,7 @@ pub(super) async fn notification_loop(core: Arc<Core>) {
                     last_collection = diagnostics;
                     core.runtime.lock().await.notification_access["last_collection"] =
                         last_collection.clone();
+                    // Checkpoint only the progress reached by this batch; failed ingestion leaves work retryable.
                     match core
                         .db
                         .set_meta("notification_cursor", &next_cursor.to_string())

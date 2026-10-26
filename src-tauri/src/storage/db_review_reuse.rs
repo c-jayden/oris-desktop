@@ -1,3 +1,4 @@
+// Reuse matching review scopes and localized results while keeping delivery identities stable.
 use super::*;
 use crate::domain::mail_review::{identity, ReviewRun};
 

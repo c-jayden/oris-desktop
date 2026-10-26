@@ -1,4 +1,4 @@
-//! Presence worker and its local policy.
+//! Combine session, input and camera observations into playback availability and return events.
 use super::*;
 
 // Camera observations are only needed after the common input-idle threshold.

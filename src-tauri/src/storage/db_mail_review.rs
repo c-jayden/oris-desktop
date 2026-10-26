@@ -1,3 +1,4 @@
+// Maintain the mail ledger and review membership independently of live mailbox polling.
 use super::*;
 use crate::{
     domain::mail_review::{identity, Analysis, ReviewItem, ReviewRun},

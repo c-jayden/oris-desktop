@@ -1,3 +1,4 @@
+// Build synthetic queues to check briefing membership, invalidation and completion behavior.
 use super::*;
 
 fn source(id: &str) -> Source {

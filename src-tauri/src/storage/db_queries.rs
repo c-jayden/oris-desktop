@@ -1,3 +1,4 @@
+// Build paged message lists and fetch large detail bodies only when requested.
 use super::*;
 use serde::Deserialize;
 

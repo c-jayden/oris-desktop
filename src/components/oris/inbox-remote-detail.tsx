@@ -1,5 +1,5 @@
 import { t } from "@/lib/i18n"
-// Show queued messages, their original text, and actions for one selected job.
+// Load detail pages with revision guards and preserve expanded content across unchanged refreshes.
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { api, type MessageDetail } from "@/lib/api"

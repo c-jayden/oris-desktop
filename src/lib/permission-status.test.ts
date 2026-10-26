@@ -1,4 +1,4 @@
-// Regression checks for this UI module. Mock data keeps these tests separate from real services.
+// Check that incomplete or unknown native permission reports never count as full authorization.
 import { describe, expect, it } from "vitest"
 import { allPermissionsGranted } from "./permission-status"
 import type { PermissionReport } from "./api"

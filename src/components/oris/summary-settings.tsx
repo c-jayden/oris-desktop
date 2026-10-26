@@ -1,6 +1,6 @@
 import { t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
-// Settings forms send small changes to Rust. Secret values are handled separately.
+// Configure and test the AI provider while keeping credential editing separate from ordinary settings.
 import { BusyButton, TextField } from "@/components/oris/form-controls"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { FieldGroup } from "@/components/ui/field"
@@ -191,5 +191,3 @@ export function SummarySettings() {
     </section>
   )
 }
-
-// Choose a speaking mode and share one idle timer between activity and camera assistance.

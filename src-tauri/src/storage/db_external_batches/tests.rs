@@ -1,3 +1,4 @@
+// Check that external batching preserves receipts through retries, filtering and recovery.
 use super::*;
 fn source(id: &str, enabled: bool, ai: bool) -> Source {
     Source {

@@ -1,3 +1,4 @@
+// Decide which mail may be spoken, filtered or treated as a verification-code notification.
 use super::mail_review::Analysis;
 use crate::integrations::mail::MailMessage;
 use serde::{Deserialize, Serialize};

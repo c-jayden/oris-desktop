@@ -1,3 +1,4 @@
+// Verify mail filtering, code handling and ledger reuse using synthetic mail records.
 use super::*;
 use crate::{
     domain::{

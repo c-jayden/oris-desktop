@@ -1,3 +1,4 @@
+// Page through script runs and load full output only when a run is expanded.
 import { systemText, t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
 import { useCallback, useEffect, useRef, useState } from "react"

@@ -1,3 +1,4 @@
+// Derive reading points from synthetic evidence with injected provider replies.
 use super::*;
 async fn fixture() -> (tempfile::TempDir, Database, Job, Vec<EventRecord>) {
     let dir = tempfile::tempdir().unwrap();

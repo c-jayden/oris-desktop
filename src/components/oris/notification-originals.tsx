@@ -1,3 +1,4 @@
+// Display collected notification originals as compact chronological entries with optional identities.
 import { ChevronDown, LoaderCircle } from "lucide-react"
 import type { EventRecord } from "@/lib/api"
 import { t } from "@/lib/i18n"

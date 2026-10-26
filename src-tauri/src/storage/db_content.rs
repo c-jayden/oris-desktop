@@ -1,3 +1,4 @@
+// Persist content-step caches, translation claims and resumable speech checkpoints.
 use super::*;
 use crate::domain::content::{ContentState, SpeechPart, SpeechProgress};
 pub(super) fn initialize(c: &Connection) -> Result<(), String> {
@@ -165,6 +166,7 @@ impl Database {
     pub async fn translation_jobs(&self) -> Result<Vec<Job>, String> {
         self.call(|c|list_json(c,"SELECT data FROM jobs WHERE json_extract(data,'$.replay_of') IS NULL AND COALESCE(json_extract(data,'$.deleted'),0)=0 AND status NOT IN ('skipped','cancelled','expired') AND COALESCE(json_extract(data,'$.content.translation_state'),'') IN ('pending','running','retry','failed') ORDER BY created_at")).await
     }
+    // A translation claim belongs to one content/configuration revision and can expire after interruption.
     pub async fn claim_translation(
         &self,
         id: &str,

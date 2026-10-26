@@ -1,3 +1,4 @@
+// Compose synthetic return queues to verify ordering, private notices and member retry behavior.
 use super::*;
 async fn fixture() -> (tempfile::TempDir, Database) {
     let dir = tempfile::tempdir().unwrap();

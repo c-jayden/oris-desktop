@@ -1,3 +1,4 @@
+// Inject interrupted and failed commits to verify durable operation recovery.
 use super::*;
 #[cfg(all(target_os = "macos", feature = "isolated-release"))]
 #[tokio::test]

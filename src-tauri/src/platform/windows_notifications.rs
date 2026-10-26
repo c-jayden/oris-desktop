@@ -1,3 +1,4 @@
+// Adapt native Windows notification results into the shared capture model.
 use super::notifications::CapturedNotification;
 use serde_json::{json, Value};
 use std::ffi::c_char;

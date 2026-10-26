@@ -1,4 +1,4 @@
-//! Mail worker and its local policy.
+//! Poll enabled mail sources, classify new mail and advance durable cursors after ingestion.
 use super::*;
 
 pub(super) async fn mail_manager(core: Arc<Core>) {
@@ -204,4 +204,3 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
         }
     }
 }
-// Apply the data retention setting at a slow interval.

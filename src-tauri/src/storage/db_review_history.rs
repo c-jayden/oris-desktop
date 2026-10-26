@@ -1,3 +1,4 @@
+// Expose started review attempts and reuse completed results without treating drafts as history.
 use super::*;
 use crate::domain::mail_review::ReviewRun;
 

@@ -1,3 +1,4 @@
+# Check completion batching and durable deduplication with a temporary queue and synthetic events.
 import concurrent.futures
 import tempfile
 import unittest

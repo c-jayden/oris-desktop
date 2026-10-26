@@ -1,3 +1,4 @@
+// Execute persisted script intents with bounded concurrency and record each outcome.
 use crate::{app::core::Core, integrations::automation};
 use std::{sync::Arc, time::Duration};
 

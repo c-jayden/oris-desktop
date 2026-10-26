@@ -23,6 +23,7 @@ pub enum FailureKind {
     Authentication,
     Configuration,
     InvalidResponse,
+    Rejected,
 }
 impl FailureKind {
     pub fn name(self) -> &'static str {
@@ -34,12 +35,17 @@ impl FailureKind {
             Self::Authentication => "authentication",
             Self::Configuration => "configuration",
             Self::InvalidResponse => "invalid_response",
+            Self::Rejected => "rejected",
         }
     }
     pub fn retryable(self) -> bool {
         matches!(
             self,
-            Self::Timeout | Self::Connection | Self::RateLimited | Self::Unavailable
+            Self::Timeout
+                | Self::Connection
+                | Self::RateLimited
+                | Self::Unavailable
+                | Self::InvalidResponse
         )
     }
 }

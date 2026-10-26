@@ -123,7 +123,7 @@ pub(super) async fn request_json_detailed(
     if !response.status().is_success() {
         let kind = match status {
             401 | 403 => FailureKind::Authentication,
-            400 | 413 | 422 => FailureKind::InvalidResponse,
+            400 | 413 | 422 => FailureKind::Configuration,
             429 => FailureKind::RateLimited,
             408 | 425 | 500..=599 => FailureKind::Unavailable,
             _ => FailureKind::Configuration,

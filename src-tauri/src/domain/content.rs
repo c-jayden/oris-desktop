@@ -483,3 +483,33 @@ mod url_boundary_tests {
             .any(|f| f.quote.contains("500") && f.quote.contains("unless")));
     }
 }
+
+// Accept a complete Markdown JSON wrapper, never repair or invent JSON fields.
+pub fn model_json_text(text: &str) -> &str {
+    let text = text.trim();
+    let Some((opening, rest)) = text.split_once('\n') else {
+        return text;
+    };
+    if !matches!(opening.trim_end(), "```json" | "```") {
+        return text;
+    }
+    rest.strip_suffix("```").map(str::trim).unwrap_or(text)
+}
+
+#[cfg(test)]
+mod model_json_tests {
+    use super::model_json_text;
+    #[test]
+    fn only_complete_wrappers_are_removed() {
+        let json = r#"{"facts":[],"summary":"完整内容"}"#;
+        assert_eq!(model_json_text(&format!("```json\n{json}\n```")), json);
+        assert_eq!(model_json_text(&format!("```\r\n{json}\r\n```")), json);
+        for text in [
+            "```json\n{}",
+            "{} trailing prose",
+            "```json\n{}\n``` trailing prose",
+        ] {
+            assert_eq!(model_json_text(text), text);
+        }
+    }
+}

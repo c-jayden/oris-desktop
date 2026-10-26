@@ -33,6 +33,33 @@ impl Database {
         })
         .await
     }
+    pub async fn discard_content_step(
+        &self,
+        attempt: &crate::domain::summary_retry::SummaryAttempt,
+        key: &str,
+        step: &str,
+    ) -> Result<(), String> {
+        let (attempt, key, step) = (attempt.clone(), key.to_owned(), step.to_owned());
+        self.call(move |c| {
+            let mut job = job_from(c, &attempt.job_id)?;
+            if job.content.input_key != key || job.status != "pending_summary"
+                || job.summary_retry.attempt_id.as_deref() != Some(&attempt.token)
+                || job.handled
+                || job.deleted
+            {
+                return Err("整理任务已更新，旧步骤已停止".into());
+            }
+            c.execute(
+                "DELETE FROM content_steps WHERE job_id=?1 AND input_key=?2 AND (step=?3 OR step LIKE 'merging:%' OR step='compressing:once')",
+                params![attempt.job_id, key, step],
+            )
+            .map_err(error)?;
+            job.content.completed_steps = c.query_row("SELECT COUNT(*) FROM content_steps WHERE job_id=?1 AND input_key=?2", params![attempt.job_id,key], |row|row.get(0)).map_err(error)?;
+            write_job(c, &job)?;
+            Ok(())
+        })
+        .await
+    }
     pub async fn save_content_step(
         &self,
         id: &str,

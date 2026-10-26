@@ -129,11 +129,11 @@ async fn timeout_backoff_attempt_success_and_final_failure_are_durable_and_bound
     assert_eq!(db.jobs().await.unwrap().len(), 1);
 }
 #[tokio::test]
-async fn authentication_configuration_and_invalid_results_stop_after_one_request() {
+async fn authentication_configuration_and_rejections_stop_after_one_request() {
     for kind in [
         FailureKind::Authentication,
         FailureKind::Configuration,
-        FailureKind::InvalidResponse,
+        FailureKind::Rejected,
     ] {
         let (_dir, db, job) = fixture().await;
         let now = now_ms() + 1;

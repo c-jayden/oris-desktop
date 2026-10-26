@@ -489,3 +489,80 @@ async fn provider_failures_do_not_spend_the_local_validation_correction() {
     assert_eq!(error.kind, FailureKind::Timeout);
     assert_eq!(*calls.lock().unwrap(), 1);
 }
+
+#[tokio::test]
+async fn invalid_cached_step_is_replaced_without_discarding_verified_neighbors() {
+    let (_dir, db, _, attempt, events) = fixture("真实通知内容。".into()).await;
+    let chunk = &chunks(body_parts(&events[0]).1, CHUNK_BYTES)[0];
+    let name = format!("extracting:{}:{}:{}", events[0].id, chunk.start, chunk.end);
+    db.content_stage(
+        &attempt.job_id,
+        &attempt.token,
+        "repair-cache",
+        "extracting",
+    )
+    .await
+    .unwrap();
+    let invalid = json!({"title":"状态更新","sender":"测试团队 <sender@example.test>","summary":"原文没有说过的内容。","facts":[{"quote":"Invented quote","text":"内容","kind":"fact"}]});
+    db.save_content_step(
+        &attempt.job_id,
+        "repair-cache",
+        &name,
+        invalid,
+        Some(&attempt.token),
+    )
+    .await
+    .unwrap();
+    db.save_content_step(
+        &attempt.job_id,
+        "repair-cache",
+        "verified-neighbor",
+        json!({"summary":"已核实步骤"}),
+        Some(&attempt.token),
+    )
+    .await
+    .unwrap();
+    let result = run(
+        &db,
+        &attempt,
+        "repair-cache",
+        "zh",
+        &events,
+        CHUNK_BYTES,
+        |_, input| std::future::ready(Ok(extracted(&input, "测试团队发来真实通知。"))),
+    )
+    .await
+    .unwrap();
+    assert!(result.text.contains("真实通知"));
+    assert!(db
+        .content_step(&attempt.job_id, "repair-cache", "verified-neighbor")
+        .await
+        .unwrap()
+        .is_some());
+    let value = db
+        .content_step(&attempt.job_id, "repair-cache", &name)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(value["facts"][0]["quote"], "真实通知内容");
+}
+
+#[test]
+fn spoken_validation_rejects_invented_links_before_the_step_is_cached() {
+    let event = EventRecord {
+        id: "e".into(),
+        source_id: "s".into(),
+        source: "Test".into(),
+        source_kind: "notification".into(),
+        title: "消息".into(),
+        body: "普通内容".into(),
+        created_at: 0,
+        handled: false,
+        mail_date: None,
+        mail_identity: None,
+        conversation_id: String::new(),
+        priority: "normal".into(),
+        sensitivity: "normal".into(),
+    };
+    assert!(validate_speech("请访问 https://invented.example.test", "zh", &[event]).is_err());
+}

@@ -359,9 +359,20 @@ pub(crate) async fn content_json(
         REAL_CALL_METRICS.get_or_init(Default::default).lock().unwrap().push(json!({"phase":phase,"elapsed_ms":started.elapsed().as_millis(),"prompt_tokens":response.pointer("/usage/prompt_tokens").and_then(Value::as_u64),"completion_tokens":response.pointer("/usage/completion_tokens").and_then(Value::as_u64),"reasoning_tokens":response.pointer("/usage/completion_tokens_details/reasoning_tokens").and_then(Value::as_u64)}));
     }
     let choice = response.pointer("/choices/0").ok_or("AI 未返回完整结果")?;
+    if choice["finish_reason"].as_str() == Some("content_filter")
+        || choice
+            .pointer("/message/refusal")
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.trim().is_empty())
+    {
+        return Err(SummaryFailure::new(
+            FailureKind::Rejected,
+            "内容服务拒绝处理，原文与成功步骤已保留",
+        ));
+    }
     if matches!(
         choice["finish_reason"].as_str(),
-        Some("length" | "content_filter" | "tool_calls")
+        Some("length" | "tool_calls")
     ) {
         return Err("AI 响应未完整结束，已保留已完成步骤".into());
     }
@@ -369,7 +380,7 @@ pub(crate) async fn content_json(
         .pointer("/message/content")
         .and_then(Value::as_str)
         .ok_or("AI 未返回文本")?;
-    serde_json::from_str(text).map_err(|_| {
+    serde_json::from_str(crate::domain::content::model_json_text(text)).map_err(|_| {
         SummaryFailure::new(
             FailureKind::InvalidResponse,
             "AI 返回的步骤格式无效，已保留已完成步骤",

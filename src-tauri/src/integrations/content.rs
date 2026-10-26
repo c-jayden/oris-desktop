@@ -99,13 +99,15 @@ where
     )
     .await?;
     if let Some(mut cached) = db.content_step(&attempt.job_id, key, name).await? {
-        validate(&mut cached)?;
-        log::info!(
-            "CONTENT_CACHE_HIT attempt={} stage={}",
-            attempt.token,
-            name.split(':').next().unwrap_or("other")
-        );
-        return Ok(cached);
+        if validate(&mut cached).is_ok() {
+            log::info!(
+                "CONTENT_CACHE_HIT attempt={} stage={}",
+                attempt.token,
+                name.split(':').next().unwrap_or("other")
+            );
+            return Ok(cached);
+        }
+        db.discard_content_step(attempt, key, name).await?;
     }
     if input.to_string().len() > 24_000 {
         return Err("单个语义片段超过模型输入预算，原文保留且未声称完整处理".into());
@@ -115,9 +117,10 @@ where
     let mut correction = None;
     let value = loop {
         let request_prompt = match &correction {
-            Some(error) => format!(
+            Some(error) if stage == "extracting" => format!(
                 "{prompt}\nThe previous extraction failed validation: {error}. Re-extract from the supplied input. Every quote must be a short, contiguous, verbatim substring of body, never subject or sender metadata. Do not join separate passages, paraphrase quotes or shorten URLs. Keep all supported substantive facts. If this fragment contains only background/footer material, facts may be empty and the summary must describe only that fragment, not infer the message from its subject. Return the complete corrected JSON."
             ),
+            Some(error) => format!("{prompt}\nPrevious output failed validation: {error}. Return corrected JSON using only supplied facts; preserve their supported constraints and uncertainty. Do not invent missing details or drop distinct messages."),
             None => prompt.clone(),
         };
         let work = {
@@ -144,7 +147,9 @@ where
         };
         match validate(&mut value) {
             Ok(()) => break value,
-            Err(error) if stage == "extracting" && correction.is_none() => {
+            Err(error)
+                if matches!(stage.as_str(), "extracting" | "merging") && correction.is_none() =>
+            {
                 // One correction shares the request budget and lease. Never cache invalid evidence.
                 correction = Some(error);
                 db.content_stage(&attempt.job_id, &attempt.token, key, &stage)
@@ -180,6 +185,33 @@ fn summary_value(value: &Value) -> Result<String, String> {
         return Err("内容摘要超出安全预算，已保留详细步骤".into());
     }
     Ok(text.into())
+}
+fn validate_speech(text: &str, language: &str, events: &[EventRecord]) -> Result<(), String> {
+    if !prose_language(text, language) {
+        return Err("简报语言与目标语言不一致，原文已保留".into());
+    }
+    let allowed: std::collections::BTreeSet<_> = events
+        .iter()
+        .flat_map(|event| services::link_tokens(&format!("{}\n{}", event.title, event.body)))
+        .collect();
+    if !services::link_tokens(text).is_subset(&allowed) {
+        return Err("简报中的链接或邮箱与原文不符".into());
+    }
+    for event in events
+        .iter()
+        .filter(|event| matches!(event.source_kind.as_str(), "mail" | "sms"))
+    {
+        let (sender, body, _) = body_parts(event);
+        let mail = super::mail::MailMessage {
+            uid: 0,
+            subject: event.title.clone(),
+            from: sender.into(),
+            date: String::new(),
+            body: body.into(),
+        };
+        crate::domain::mail_policy::reject_spoken_codes(&mail, text)?;
+    }
+    Ok(())
 }
 fn validate_extract(value: &mut Value, chunk: &TextChunk) -> Result<(), String> {
     summary_value(value)?;
@@ -284,6 +316,11 @@ where
                 let input = json!({"event_id":event.id,"kind":event.source_kind,"subject":event.title,"sender":sender,"sent_at":event.mail_date,"range":[chunk.start,chunk.end],"context_range":[chunk.context_start,chunk.context_end],"body":chunk.text,"body_available":!body.is_empty()&&!body.starts_with("[No readable")&&!body.starts_with("[Text body could not")});
                 step(db, attempt, key, &name, prompt, input, calls, |value| {
                     validate_extract(value, &chunk)?;
+                    validate_speech(
+                        &summary_value(value)?,
+                        language,
+                        std::slice::from_ref(event),
+                    )?;
                     for fact in value["facts"].as_array().unwrap() {
                         if !services::link_tokens(fact["text"].as_str().unwrap())
                             .is_subset(allowed_links)
@@ -441,15 +478,7 @@ where
                 prompt,
                 json!({"facts":group}),
                 &calls,
-                |v| {
-                    summary_value(v).and_then(|text| {
-                        if prose_language(&text, language) {
-                            Ok(())
-                        } else {
-                            Err("简报语言与目标语言不一致，原文已保留".into())
-                        }
-                    })
-                },
+                |v| validate_speech(&summary_value(v)?, language, events),
             )
             .await?;
             reduced.push(summary_value(&value)?);
@@ -462,12 +491,23 @@ where
         let prompt=format!("{} {} Compress only the supplied draft; do not re-read any email or translate its full body. Aim for {} characters (30-60 seconds). Preserve all stated actors, amounts, deadlines, negations, conditions and requested action. Do not cut characters. If indispensable detail cannot fit, use complete thematic sentences and keep the detailed facts separate. Return JSON with summary.",crate::domain::spoken::COMMON,crate::domain::spoken::language_policy(language),target_chars(language));
         db.content_stage(&attempt.job_id, &attempt.token, key, "compressing")
             .await?;
-        if let Some(value) = db
+        let cached = db
             .content_step(&attempt.job_id, key, "compressing:once")
-            .await?
-        {
-            text = summary_value(&value)?;
+            .await?;
+        let cached_text = cached
+            .as_ref()
+            .and_then(|value| summary_value(value).ok())
+            .filter(|value| {
+                validate_speech(value, language, events).is_ok()
+                    && preserves_constraints(&text, value)
+            });
+        if let Some(value) = cached_text {
+            text = value;
         } else {
+            if cached.is_some() {
+                db.discard_content_step(attempt, key, "compressing:once")
+                    .await?;
+            }
             if calls.lock().map_err(|_| "内容调用预算不可用")?.0 >= MAX_CALLS {
                 return Err("内容处理达到调用预算，成功步骤已保留".into());
             }
@@ -492,7 +532,8 @@ where
             };
             let chosen = compressed
                 .filter(|compressed| {
-                    prose_language(compressed, language) && preserves_constraints(&text, compressed)
+                    validate_speech(compressed, language, events).is_ok()
+                        && preserves_constraints(&text, compressed)
                 })
                 .unwrap_or_else(|| text.clone());
             db.save_content_step(
@@ -506,23 +547,7 @@ where
             text = chosen;
         }
     }
-    for event in events
-        .iter()
-        .filter(|event| matches!(event.source_kind.as_str(), "mail" | "sms"))
-    {
-        let (sender, body, _) = body_parts(event);
-        let mail = super::mail::MailMessage {
-            uid: 0,
-            subject: event.title.clone(),
-            from: sender.into(),
-            date: String::new(),
-            body: body.into(),
-        };
-        crate::domain::mail_policy::reject_spoken_codes(&mail, &text)?;
-    }
-    if !prose_language(&text, language) {
-        return Err("简报语言与目标语言不一致，原文已保留".into());
-    }
+    validate_speech(&text, language, events)?;
     speech_parts(&text, if language == "en" { 1200 } else { 400 })?;
     state.extended = text.chars().count() > target_chars(language);
     state.stage = "ready".into();

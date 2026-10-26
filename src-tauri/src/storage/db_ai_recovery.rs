@@ -67,8 +67,7 @@ impl Database {
                 let ready: bool = tx.query_row("SELECT analysis_state='done' AND analysis_json IS NOT NULL FROM mail_ledger WHERE key=?1", [key], |r| r.get(0)).map_err(error)?;
                 if !ready { return Err("邮件正在由其他整理任务处理，请稍后重试".into()); }
             }
-            let (sender, body) = crate::domain::spoken::email_parts(&event.body).unwrap_or(("", &event.body));
-            let mail = crate::integrations::mail::MailMessage { uid: 0, subject: event.title.clone(), from: sender.into(), body: body.into(), date: event.mail_date.clone().unwrap_or_default() };
+            let mail = crate::domain::mail_review::event_message(&event);
             if changed > 0 {
             mail_visibility::remember(&tx, key, &analysis, Some(&mail))?;
             let kind = if crate::domain::mail_policy::is_promotion(&analysis, Some(&mail)) { "promotion" } else if crate::domain::mail_policy::is_verification_mail(&analysis, Some(&mail)) { "verification" } else { "ordinary" };
@@ -145,6 +144,9 @@ mod tests {
             .unwrap()
             .0;
         let event = db.job_events(&job).await.unwrap().remove(0);
+        let original = crate::domain::mail_review::event_message(&event);
+        assert_eq!(original.from, "Team <sender@example.test>");
+        assert_eq!(original.body, mail.body);
         (dir, db, job, event)
     }
     fn analysis(promotion: bool) -> Analysis {

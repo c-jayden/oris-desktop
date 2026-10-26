@@ -27,15 +27,7 @@ pub(super) async fn recover(
                 "邮件来源或 AI 配置已改变，旧分类已停止",
             ));
         }
-        let (sender, body) =
-            crate::domain::spoken::email_parts(&event.body).unwrap_or(("", &event.body));
-        let message = mail::MailMessage {
-            uid: 0,
-            subject: event.title.clone(),
-            from: sender.into(),
-            date: event.mail_date.clone().unwrap_or_default(),
-            body: body.into(),
-        };
+        let message = crate::domain::mail_review::event_message(event);
         // Reuse the content key so already verified summary steps remain available.
         let key = current.content.input_key;
         core.db

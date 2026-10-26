@@ -83,6 +83,21 @@ pub fn identity(account: &str, mailbox: &str, validity: u32, uid: u32) -> String
     };
     token_hash(&serde_json::to_string(&(account, mailbox, validity, uid)).unwrap_or_default())
 }
+// Classification needs the complete original sender, not the shortened spoken name.
+pub fn event_message(event: &crate::domain::model::EventRecord) -> MailMessage {
+    let (sender, body) = event
+        .body
+        .strip_prefix("发件人：")
+        .and_then(|text| text.split_once('\n'))
+        .unwrap_or((&event.source, &event.body));
+    MailMessage {
+        uid: 0,
+        subject: event.title.clone(),
+        from: sender.into(),
+        date: event.mail_date.clone().unwrap_or_default(),
+        body: body.into(),
+    }
+}
 pub fn text(message: &MailMessage) -> String {
     format!(
         "{}\n{}\n{}\n{}",

@@ -348,3 +348,144 @@ fn language_model_configuration_and_body_changes_invalidate_cache_keys() {
     c.model = "new-model".into();
     assert_ne!(zh, context_key(&c, "zh", &[event], "credential"));
 }
+
+#[tokio::test]
+async fn extraction_repairs_bad_quotes_once_and_caches_only_verified_source_ranges() {
+    let (_dir, db, _, attempt, events) =
+        fixture("Dot 会主动\n  跟进各项细节。金额 500 元。".into()).await;
+    let calls = Arc::new(Mutex::new(0));
+    let count = calls.clone();
+    let result = run(
+        &db,
+        &attempt,
+        "repair",
+        "zh",
+        &events,
+        CHUNK_BYTES,
+        move |prompt, input| {
+            let mut count = count.lock().unwrap();
+            *count += 1;
+            let mut value = extracted(&input, "测试团队介绍了任务跟进功能，金额为500元。");
+            value["facts"][0]["quote"] = json!(if *count == 1 {
+                "Fixture update"
+            } else {
+                "Dot 会主动 跟进各项细节。"
+            });
+            assert_eq!(
+                prompt.contains("previous extraction failed validation"),
+                *count == 2
+            );
+            std::future::ready(Ok(value))
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(*calls.lock().unwrap(), 2);
+    let facts = &result.content.as_ref().unwrap().facts;
+    assert!(!facts.is_empty());
+    for fact in facts {
+        assert_eq!(
+            events[0].body.get(fact.start..fact.end),
+            Some(fact.quote.as_str())
+        );
+    }
+    assert!(facts.iter().any(|fact| fact.quote.contains("主动\n  跟进")));
+    let cached = run(
+        &db,
+        &attempt,
+        "repair",
+        "zh",
+        &events,
+        CHUNK_BYTES,
+        |_, _| async { panic!("Validated extraction must be reused") },
+    )
+    .await
+    .unwrap();
+    assert_eq!(cached.text, result.text);
+}
+
+#[tokio::test]
+async fn ungrounded_extraction_stops_after_one_correction_without_caching() {
+    let (_dir, db, _, attempt, events) = fixture("实际金额 500 元。".into()).await;
+    let calls = Arc::new(Mutex::new(0));
+    let count = calls.clone();
+    let error = run(
+        &db,
+        &attempt,
+        "unverified",
+        "zh",
+        &events,
+        CHUNK_BYTES,
+        move |_, input| {
+            *count.lock().unwrap() += 1;
+            let mut value = extracted(&input, "测试团队说明金额。");
+            value["facts"][0]["quote"] = json!("实际金额 50 元。");
+            std::future::ready(Ok(value))
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.kind, FailureKind::InvalidResponse);
+    assert_eq!(*calls.lock().unwrap(), 2);
+    let chunk = &chunks(body_parts(&events[0]).1, CHUNK_BYTES)[0];
+    let name = format!("extracting:{}:{}:{}", events[0].id, chunk.start, chunk.end);
+    assert!(db
+        .content_step(&attempt.job_id, "unverified", &name)
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn background_only_fragment_can_correct_metadata_quotes_to_no_body_facts() {
+    let (_dir, db, _, attempt, events) = fixture("隐私 条款\nCopyright Example".into()).await;
+    let mut calls = 0;
+    let result = run(
+        &db,
+        &attempt,
+        "footer",
+        "zh",
+        &events,
+        CHUNK_BYTES,
+        move |_, input| {
+            calls += 1;
+            let mut value = extracted(
+                &input,
+                "这一片段仅包含邮件页脚及隐私条款导航，没有新增事项。",
+            );
+            value["facts"] = if calls == 1 {
+                json!([{"quote":"Fixture update","text":"主题更新","kind":"fact"}])
+            } else {
+                json!([])
+            };
+            std::future::ready(Ok(value))
+        },
+    )
+    .await
+    .unwrap();
+    assert!(result.text.contains("页脚"));
+    assert!(result.content.unwrap().coverage[0].complete);
+}
+
+#[tokio::test]
+async fn provider_failures_do_not_spend_the_local_validation_correction() {
+    let (_dir, db, _, attempt, events) = fixture("普通正文。".into()).await;
+    let calls = Arc::new(Mutex::new(0));
+    let count = calls.clone();
+    let error = run(
+        &db,
+        &attempt,
+        "network",
+        "zh",
+        &events,
+        CHUNK_BYTES,
+        move |_, _| {
+            *count.lock().unwrap() += 1;
+            std::future::ready(Err(SummaryFailure::timeout()))
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.kind, FailureKind::Timeout);
+    assert_eq!(*calls.lock().unwrap(), 1);
+}

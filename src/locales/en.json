@@ -1839,5 +1839,7 @@
   "返回简报 · 按时间播报": "Return briefing · chronological playback",
   "消息已归入返回简报，请播放该简报": "This message is included in a return briefing. Play the briefing instead.",
   "正在整理返回简报": "Preparing return briefing",
-  "整理完成后，将按消息时间连续播报；私密消息只提示应用和发件人。": "Once preparation finishes, messages play continuously in time order. Private messages announce only the app and sender."
+  "整理完成后，将按消息时间连续播报；私密消息只提示应用和发件人。": "Once preparation finishes, messages play continuously in time order. Private messages announce only the app and sender.",
+  "正在检查邮件类型": "Checking email type",
+  "正在核实邮件用途；确认是推广邮件后会过滤播报，原文仍保留。": "Checking the purpose of this email. Confirmed promotions are excluded from speech; originals remain available."
 }

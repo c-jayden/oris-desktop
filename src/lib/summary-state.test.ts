@@ -11,7 +11,7 @@ const job = {
 it("distinguishes scheduled retry, active retry and exhausted recovery", () => {
   const waiting = summaryFeedback(job)!
   expect(waiting.label).toBe("等待重试")
-  expect(waiting.canRetry).toBe(true)
+  expect(waiting.canRetry).toBe(false)
   expect(waiting.error).not.toContain("未自动重试")
   const active = summaryFeedback({
     ...job,
@@ -68,4 +68,15 @@ it("reports compression as content processing and does not blame AI settings for
     "请检查 AI 摘要设置"
   )
   expect(summaryFeedback(failed)?.description).toContain("成功步骤")
+})
+
+it("explains classification recovery before summary generation", () => {
+  const result = summaryFeedback({
+    ...job,
+    content: { stage: "classifying" } as Job["content"],
+    summary_retry: { ...job.summary_retry, attempt_id: "active", attempts: 1 },
+  } as Job)!
+  expect(result.label).toBe("正在检查邮件类型")
+  expect(result.canRetry).toBe(false)
+  expect(result.description).toContain("原文仍保留")
 })

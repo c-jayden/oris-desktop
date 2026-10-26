@@ -1,3 +1,5 @@
+#[path = "db_ai_recovery.rs"]
+mod ai_recovery;
 #[path = "db_jobs.rs"]
 mod jobs_store;
 #[path = "db_retention.rs"]

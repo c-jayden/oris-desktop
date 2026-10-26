@@ -149,7 +149,7 @@ impl Database {
             .into();
             job.summary_retry = SummaryRetry::default();
             job.error = None;
-            job.wait_reason = None;
+            job.wait_reason = Some("summary_retry_requested".into());
             job.ready_at = now;
             job.updated_at = now;
             write_job(c, &job)?;

@@ -270,3 +270,56 @@ async fn already_prepared_public_records_are_reused_in_one_return_batch() {
     assert_eq!(ready.text.matches("Prepared public summary").count(), 2);
     assert!(db.notification_playback_allowed(&ready).await.unwrap());
 }
+
+#[tokio::test]
+async fn recoverable_member_failure_keeps_the_whole_return_batch_waiting() {
+    use crate::domain::summary_retry::{FailureKind, SummaryFailure};
+    let (_dir, db) = fixture().await;
+    let private = notification("Private", true);
+    let public = notification("Public", false);
+    db.save_source(&private, None).await.unwrap();
+    db.save_source(&public, None).await.unwrap();
+    add(&db, &private, "Alice", 1).await;
+    let normal = add(&db, &public, "Bob", 2).await;
+    db.begin_backlog().await.unwrap();
+    let parent = db.prepare_briefings().await.unwrap().remove(0);
+    let attempt = db
+        .claim_summary(&normal.id, normal.event_ids.clone(), now_ms())
+        .await
+        .unwrap()
+        .unwrap();
+    db.fail_summary_attempt(
+        &attempt,
+        SummaryFailure::new(FailureKind::InvalidResponse, "Invalid model evidence"),
+        now_ms(),
+    )
+    .await
+    .unwrap();
+    db.prepare_return_timeline(&parent.id, "zh").await.unwrap();
+    assert_eq!(db.job(&parent.id).await.unwrap().status, "pending_summary");
+    assert!(db.timeline_member(&normal.id).await.unwrap());
+    let waiting = db.job(&normal.id).await.unwrap();
+    let retry = db
+        .claim_summary(&normal.id, normal.event_ids.clone(), waiting.ready_at)
+        .await
+        .unwrap()
+        .unwrap();
+    db.save_summary_attempt(
+        &retry,
+        crate::integrations::services::SummaryResult {
+            text: "已核实的消息摘要。".into(),
+            output_language: "zh".into(),
+            covered_event_ids: normal.event_ids.clone(),
+            mail_presentations: vec![],
+            content: None,
+        },
+    )
+    .await
+    .unwrap();
+    db.prepare_return_timeline(&parent.id, "zh").await.unwrap();
+    let ready = db.job(&parent.id).await.unwrap();
+    assert_eq!(ready.status, "queued");
+    assert_eq!(ready.event_ids.len(), 2);
+    assert!(ready.text.contains("已核实的消息摘要"));
+    assert!(!ready.text.contains("SECRET"));
+}

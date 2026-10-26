@@ -25,11 +25,11 @@ fn result() -> Analysis {
     }
 }
 #[tokio::test]
-async fn content_failure_uses_one_header_only_attempt_without_body_or_date() {
+async fn content_failure_retries_full_body_without_downgrading_evidence() {
     let mut calls = Vec::new();
     let value = analyze_with_fallback(&mail(), |m, headers| {
         calls.push((m, headers));
-        std::future::ready(if headers {
+        std::future::ready(if calls.len() == 2 {
             Ok(result())
         } else {
             Err(MailAnalysisError::content("invalid evidence"))
@@ -38,10 +38,19 @@ async fn content_failure_uses_one_header_only_attempt_without_body_or_date() {
     .await
     .unwrap();
     assert_eq!(calls.len(), 2);
-    assert!(calls[1].0.body.is_empty());
-    assert!(calls[1].0.date.is_empty());
-    assert_eq!(value.basis, "headers");
-    assert!(value.deadline.is_none());
+    assert!(calls
+        .iter()
+        .all(|(m, headers)| !headers && m.body == "Original body"));
+    assert_eq!(value.basis, "body");
+    let mut count = 0;
+    assert!(analyze_with_fallback(&mail(), |m, headers| {
+        count += 1;
+        assert!(!headers && !m.body.is_empty());
+        std::future::ready(Err(MailAnalysisError::content("still invalid")))
+    })
+    .await
+    .is_err());
+    assert_eq!(count, 2);
 }
 #[tokio::test]
 async fn service_failures_never_retry_and_bad_body_skips_full_request() {

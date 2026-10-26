@@ -1,3 +1,4 @@
+mod classification;
 mod delivery;
 #[path = "scheduler/mail.rs"]
 mod mail_worker;
@@ -147,26 +148,14 @@ async fn checked_content_call(
     prompt: String,
     input: Value,
 ) -> Result<Value, crate::domain::summary_retry::SummaryFailure> {
-    let valid = || async {
-        let current = core.settings.read().await;
-        let now = crate::storage::secrets::get_secret("summary")
-            .ok()
-            .flatten()
-            .map(|s| crate::storage::db::token_hash(&s));
-        current.summary.base_url == saved.summary.base_url
-            && current.summary.model == saved.summary.model
-            && current.summary.context_tokens == saved.summary.context_tokens
-            && current.output_language == saved.output_language
-            && now == tag
-    };
-    if !valid().await {
+    if !summary_configuration_matches(core, saved, &tag).await {
         return Err(crate::domain::summary_retry::SummaryFailure::new(
             crate::domain::summary_retry::FailureKind::Configuration,
             "摘要服务或语言已改变，旧步骤已停止",
         ));
     }
     let value = services::content_json(&saved.summary, prompt, input).await?;
-    if !valid().await {
+    if !summary_configuration_matches(core, saved, &tag).await {
         return Err(crate::domain::summary_retry::SummaryFailure::new(
             crate::domain::summary_retry::FailureKind::Configuration,
             "摘要服务或语言已改变，旧步骤已停止",
@@ -186,3 +175,20 @@ mod camera_resource_tests;
 #[cfg(test)]
 #[path = "scheduler/camera_focus_regressions.rs"]
 mod camera_focus_regressions;
+
+async fn summary_configuration_matches(
+    core: &Core,
+    saved: &Settings,
+    tag: &Option<String>,
+) -> bool {
+    let current = core.settings.read().await;
+    let now = crate::storage::secrets::get_secret("summary")
+        .ok()
+        .flatten()
+        .map(|s| crate::storage::db::token_hash(&s));
+    current.summary.base_url == saved.summary.base_url
+        && current.summary.model == saved.summary.model
+        && current.summary.context_tokens == saved.summary.context_tokens
+        && current.output_language == saved.output_language
+        && &now == tag
+}

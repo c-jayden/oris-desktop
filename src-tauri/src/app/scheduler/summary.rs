@@ -14,6 +14,9 @@ pub(super) async fn summary_loop(core: Arc<Core>) {
 }
 // A claimed briefing is summarized from its fixed originals, never from other summaries.
 async fn summary_tick(core: &Arc<Core>) -> Result<(), String> {
+    if core.db.recover_ai_work().await? {
+        core.changed();
+    }
     core.db.expire_mail_recoveries(now_ms()).await?;
     // Freeze incoming external batches without issuing an untracked AI request.
     // They then share the same durable attempt budget as ordinary summaries.
@@ -55,6 +58,7 @@ async fn summary_tick(core: &Arc<Core>) -> Result<(), String> {
             && !notification_source
             && job.kind == "event"
             && job.summary_retry.attempts == 0
+            && job.wait_reason.as_deref() != Some("summary_retry_requested")
             && !core.db.timeline_member(&job.id).await?
             && core.runtime.lock().await.manual_grant.as_deref() != Some(&job.id)
         {
@@ -168,36 +172,64 @@ async fn run_summary_attempt(
         .ok()
         .flatten()
         .map(|s| crate::storage::db::token_hash(&s));
-    let key = crate::integrations::content::context_key(
-        &settings.summary,
-        &settings.output_language,
-        &events,
-        credential_tag.as_deref().unwrap_or(""),
-    );
-    let work = crate::integrations::content::run(
-        &core.db,
-        &attempt,
-        &key,
-        &settings.output_language,
-        &events,
-        crate::domain::content::model_chunk_bytes(settings.summary.context_tokens),
-        |prompt, input| {
-            let core = core.clone();
-            let saved = settings.clone();
-            let tag = credential_tag.clone();
-            let event_job = attempt.job_id.clone();
-            async move {
-                let current = core.db.job(&event_job).await?;
-                if core.db.job_has_private_notifications(&current).await? {
-                    return Err(crate::domain::summary_retry::SummaryFailure::new(
-                        crate::domain::summary_retry::FailureKind::Configuration,
-                        "通知已改为仅播报发件人，正文整理已停止",
-                    ));
+    let work = async {
+        if super::classification::recover(
+            core,
+            &attempt,
+            &settings,
+            credential_tag.clone(),
+            &events,
+        )
+        .await?
+        {
+            return Ok(None);
+        }
+        let current = core.db.job(&attempt.job_id).await?;
+        if current.status != "pending_summary"
+            || current.summary_retry.attempt_id.as_deref() != Some(&attempt.token)
+        {
+            return Ok(None);
+        }
+        let (events, _) = core.db.summary_events(&current).await?;
+        if events.is_empty() {
+            return Err(SummaryFailure::new(
+                FailureKind::InvalidResponse,
+                "没有可核实的原始消息，未生成简报",
+            ));
+        }
+        let key = crate::integrations::content::context_key(
+            &settings.summary,
+            &settings.output_language,
+            &events,
+            credential_tag.as_deref().unwrap_or(""),
+        );
+        crate::integrations::content::run(
+            &core.db,
+            &attempt,
+            &key,
+            &settings.output_language,
+            &events,
+            crate::domain::content::model_chunk_bytes(settings.summary.context_tokens),
+            |prompt, input| {
+                let core = core.clone();
+                let saved = settings.clone();
+                let tag = credential_tag.clone();
+                let event_job = attempt.job_id.clone();
+                async move {
+                    let current = core.db.job(&event_job).await?;
+                    if core.db.job_has_private_notifications(&current).await? {
+                        return Err(crate::domain::summary_retry::SummaryFailure::new(
+                            crate::domain::summary_retry::FailureKind::Configuration,
+                            "通知已改为仅播报发件人，正文整理已停止",
+                        ));
+                    }
+                    checked_content_call(&core, &saved, tag, prompt, input).await
                 }
-                checked_content_call(&core, &saved, tag, prompt, input).await
-            }
-        },
-    );
+            },
+        )
+        .await
+        .map(Some)
+    };
     let result = services::SUMMARY_ATTEMPT
         .scope(attempt.token.clone(), async {
             tokio::time::timeout(Duration::from_secs(900), work)
@@ -224,7 +256,10 @@ async fn run_summary_attempt(
         result
     };
     match result {
-        Ok(summary) => {
+        Ok(None) => {
+            core.changed();
+        }
+        Ok(Some(summary)) => {
             if core.db.save_summary_attempt(&attempt, summary).await? {
                 log::info!(
                     "SUMMARY_ATTEMPT_SUCCEEDED attempt={} elapsed_ms={}",

@@ -115,6 +115,9 @@ export const waitingReasonLabels: Record<string, string> = {
   get summary_in_progress() {
     return t("AI 正在整理消息")
   },
+  get summary_retry_requested() {
+    return t("等待整理")
+  },
   get summary_retry_scheduled() {
     return t("等待自动重试")
   },

@@ -163,7 +163,19 @@ impl Database {
     }
     // Read the work queue separately from the limited history shown in the UI.
     pub async fn pending_jobs(&self) -> Result<Vec<Job>, String> {
-        self.call(|c| {let jobs:Vec<Job>=list_json(c, "SELECT data FROM jobs WHERE status IN ('pending_summary','queued') AND NOT EXISTS (SELECT 1 FROM briefing_members bm WHERE bm.original_job_id=jobs.id) ORDER BY created_at")?;let mut visible=Vec::new();for job in jobs{if let Some(job)=mail_visibility::project(c,job)?{visible.push(job);}}Ok(visible)}).await
+        self.call(|c| {
+            let jobs: Vec<Job> = list_json(c, "SELECT data FROM jobs WHERE status IN ('pending_summary','queued') AND NOT EXISTS (SELECT 1 FROM briefing_members bm WHERE bm.original_job_id=jobs.id) ORDER BY created_at")?;
+            let mut visible = Vec::new();
+            for job in jobs {
+                if job.status == "queued" && ai_recovery::unclassified(c, &job)? {
+                    continue;
+                }
+                if let Some(job) = mail_visibility::project(c, job)? {
+                    visible.push(job);
+                }
+            }
+            Ok(visible)
+        }).await
     }
     // Save the original event and its job together. Repeated requests must not create extra jobs.
     pub async fn ingest(

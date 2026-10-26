@@ -42,33 +42,39 @@ export function summaryFeedback(job: Job) {
   if (job.status === "pending_summary" && retry?.attempt_id) {
     return {
       label: t(
-        job.content?.stage === "compressing" ? "正在精简播报" : "正在整理"
+        job.content?.stage === "classifying"
+          ? "正在检查邮件类型"
+          : job.content?.stage === "compressing"
+            ? "正在精简播报"
+            : "正在整理"
       ),
       description:
-        job.content?.stage === "compressing"
-          ? t(
-              "正在精简播报，保留金额、期限、否定与条件；不会重新读取或翻译全文。"
-            )
-          : job.content?.stage === "extracting"
+        job.content?.stage === "classifying"
+          ? t("正在核实邮件用途；确认是推广邮件后会过滤播报，原文仍保留。")
+          : job.content?.stage === "compressing"
             ? t(
-                "正在理解正文，等待内容服务返回（含排队与模型处理）；已缓存 {0} 个成功步骤。当前理解阶段已用时约 {1} 秒（单次服务请求上限 60 秒）。",
-                [
-                  job.content.completed_steps,
-                  Math.max(
-                    0,
-                    Math.floor(
-                      (Date.now() -
-                        (job.content.stage_started_at ??
-                          retry.started_at ??
-                          Date.now())) /
-                        1000
-                    )
-                  ),
-                ]
+                "正在精简播报，保留金额、期限、否定与条件；不会重新读取或翻译全文。"
               )
-            : job.content?.stage === "merging"
-              ? t("正在合并已提取的事实，等待模型返回；已完成的片段已缓存。")
-              : t("AI 正在整理（第 {0}/{1} 次尝试）", [retry.attempts, 3]),
+            : job.content?.stage === "extracting"
+              ? t(
+                  "正在理解正文，等待内容服务返回（含排队与模型处理）；已缓存 {0} 个成功步骤。当前理解阶段已用时约 {1} 秒（单次服务请求上限 60 秒）。",
+                  [
+                    job.content.completed_steps,
+                    Math.max(
+                      0,
+                      Math.floor(
+                        (Date.now() -
+                          (job.content.stage_started_at ??
+                            retry.started_at ??
+                            Date.now())) /
+                          1000
+                      )
+                    ),
+                  ]
+                )
+              : job.content?.stage === "merging"
+                ? t("正在合并已提取的事实，等待模型返回；已完成的片段已缓存。")
+                : t("AI 正在整理（第 {0}/{1} 次尝试）", [retry.attempts, 3]),
       waitingLabel: t("AI 正在整理消息"),
       error: null,
       stopped: false,
@@ -90,7 +96,7 @@ export function summaryFeedback(job: Job) {
       error,
       stopped: false,
       running: false,
-      canRetry: true,
+      canRetry: !scheduled || !retry,
     }
   }
   if (job.status === "failed" && retry?.failure_kind) {

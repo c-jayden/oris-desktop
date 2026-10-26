@@ -73,7 +73,9 @@ pub async fn classify(
     if !fresh {
         return Ok(match state.as_str() {
             "verification" | "promotion" | "discarded" => Delivery::Consumed,
-            "processing" => notice(message, "新邮件分类尚未完成，请查看原文。"),
+            "processing" if mail_policy::potential_code(message) => {
+                notice(message, "新邮件分类尚未完成，请查看原文。")
+            }
             "ordinary_code" => notice(message, "收到需要核对的账户或业务邮件，请查看原文。"),
             "uncertain" if mail_policy::potential_code(message) => notice(
                 message,

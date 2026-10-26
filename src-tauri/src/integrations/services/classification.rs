@@ -5,6 +5,7 @@ use super::*;
 pub struct MailAnalysisError {
     pub message: String,
     pub content: bool,
+    pub failure: SummaryFailure,
 }
 impl MailAnalysisError {
     pub(super) fn service(message: impl Into<String>) -> Self {
@@ -17,26 +18,50 @@ impl MailAnalysisError {
             value if value.starts_with("Provider returned HTTP 5") => {
                 "AI服务暂时不可用，请稍后重试".into()
             }
-            value if value.contains("timed out") => "AI服务请求超时，未自动重试".into(),
+            value if value.contains("timed out") => "AI服务请求超时，原文已保留".into(),
             value if value.contains("Could not connect to provider") => {
                 "无法连接AI服务，请检查地址和网络".into()
             }
-            _ => raw,
+            _ => raw.clone(),
+        };
+        let kind = if raw.contains("HTTP 401") || raw.contains("HTTP 403") {
+            FailureKind::Authentication
+        } else if raw.contains("HTTP 429") {
+            FailureKind::RateLimited
+        } else if raw.contains("HTTP 5") {
+            FailureKind::Unavailable
+        } else if raw.contains("timed out") {
+            FailureKind::Timeout
+        } else if raw.contains("Could not connect") {
+            FailureKind::Connection
+        } else {
+            FailureKind::Configuration
         };
         Self {
+            failure: SummaryFailure::new(kind, message.clone()),
             message,
             content: false,
         }
     }
     pub(super) fn content(message: impl Into<String>) -> Self {
+        let message = message.into();
         Self {
-            message: message.into(),
+            failure: SummaryFailure::new(FailureKind::InvalidResponse, message.clone()),
+            message,
             content: true,
         }
     }
+    fn provider(failure: SummaryFailure) -> Self {
+        let mut error = Self::service(failure.message.clone());
+        error.failure = SummaryFailure {
+            message: error.message.clone(),
+            ..failure
+        };
+        error
+    }
 }
 
-// A successful but invalid model answer may fall back once. Transport/auth/quota failures never do.
+// Retry invalid full-body output once without silently downgrading available evidence.
 pub(super) async fn analyze_with_fallback<F, Fut>(
     message: &crate::integrations::mail::MailMessage,
     mut call: F,
@@ -47,15 +72,12 @@ where
         Output = Result<crate::domain::mail_review::Analysis, MailAnalysisError>,
     >,
 {
-    let reason = if crate::integrations::mail::body_usable(message) {
-        match call(message.clone(), false).await {
-            Ok(value) => return Ok(value),
-            Err(error) if error.content => "正文分析结果未通过校验",
-            Err(error) => return Err(error),
-        }
-    } else {
-        "正文不可用"
-    };
+    if crate::integrations::mail::body_usable(message) {
+        return match call(message.clone(), false).await {
+            Err(error) if error.content => call(message.clone(), false).await,
+            result => result,
+        };
+    }
     if message.subject.trim().is_empty() && message.from.trim().is_empty() {
         return Err(MailAnalysisError::content(
             "正文不可用，且没有可分析的标题或发件人",
@@ -64,12 +86,7 @@ where
     let mut headers = message.clone();
     headers.body.clear();
     headers.date.clear();
-    let mut result = call(headers, true)
-        .await
-        .map_err(|error| MailAnalysisError {
-            message: format!("{reason}；仅标题和发件人的分析也失败：{}", error.message),
-            content: error.content,
-        })?;
+    let mut result = call(headers, true).await?;
     result.basis = "headers".into();
     result.verification = None;
     if let Some(purpose) = &mut result.purpose {
@@ -79,7 +96,7 @@ where
         }
     }
     result.deadline = None;
-    result.fallback_reason = Some(reason.into());
+    result.fallback_reason = Some("正文不可用".into());
     Ok(result)
 }
 pub async fn analyze_mail(
@@ -117,14 +134,32 @@ async fn analyze_mail_once(
     } else {
         crate::domain::mail_review::text(message)
     };
-    let response=request_json(endpoint(&config.base_url,"chat/completions").map_err(E::service)?,&secret,json!({"model":config.model,"stream":false,"messages":[{"role":"system","content":instructions},{"role":"user","content":input}]}),MAX_SUMMARY_RESPONSE_BYTES).await.map_err(E::service)?;
+    let mut payload = content_payload(config, instructions, &json!({"body":input}), true);
+    payload["max_tokens"] = json!((config.context_tokens / 2).clamp(512, 2048));
+    let response = request_json_detailed(
+        client().map_err(E::service)?,
+        endpoint(&config.base_url, "chat/completions").map_err(E::service)?,
+        &secret,
+        payload,
+        MAX_SUMMARY_RESPONSE_BYTES,
+    )
+    .await
+    .map_err(E::provider)?;
     let choice = response
         .pointer("/choices/0")
         .ok_or_else(|| E::service("AI服务未返回结果"))?;
-    if matches!(
-        choice["finish_reason"].as_str(),
-        Some("length" | "content_filter")
-    ) {
+    if choice["finish_reason"].as_str() == Some("content_filter")
+        || choice
+            .pointer("/message/refusal")
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.trim().is_empty())
+    {
+        return Err(E::provider(SummaryFailure::new(
+            FailureKind::Rejected,
+            "内容服务拒绝分类，原文已保留",
+        )));
+    }
+    if matches!(choice["finish_reason"].as_str(), Some("length")) {
         return Err(E::content("AI响应内容未完整结束"));
     }
     if choice["finish_reason"].as_str() == Some("tool_calls") {
@@ -148,7 +183,7 @@ async fn analyze_mail_once(
         .map_err(E::content)?;
     result.output_language = language.into();
     result.summary = crate::domain::spoken::clean_summary(&result.summary);
-    crate::domain::spoken::validate_length(&result.summary, language, 1).map_err(E::service)?;
+    crate::domain::spoken::validate_length(&result.summary, language, 1).map_err(E::content)?;
     if headers
         && (result.deadline.is_some()
             || (!message.subject.contains(&result.evidence)

@@ -90,9 +90,22 @@ pub fn text(message: &MailMessage) -> String {
     )
 }
 pub fn parse_analysis(content: &str, message: &MailMessage) -> Result<Analysis, String> {
-    let mut result: Analysis =
-        serde_json::from_str(content).map_err(|_| "AI结果格式无效，可重试")?;
+    let mut result: Analysis = serde_json::from_str(super::content::model_json_text(content))
+        .map_err(|_| "AI结果格式无效，可重试")?;
     let input = text(message);
+    // Some providers repeat the explicit purpose in the priority field. Normalize
+    // only an independently evidenced, non-substantive promotion with no deadline.
+    if result.category == "promotion"
+        && result.deadline.is_none()
+        && !super::mail_policy::substantive_notice(&input)
+        && result
+            .purpose
+            .as_ref()
+            .is_some_and(|purpose| purpose.kind == "promotion" && !purpose.substantive_notice)
+    {
+        result.category = "low".into();
+    }
+
     if !["action", "important", "low"].contains(&result.category.as_str())
         || result.summary.trim().is_empty()
         || result.summary.chars().count() > 800
@@ -229,5 +242,29 @@ mod tests {
         assert!(
             parse_analysis(&valid.replace("\"action\"", "\"execute_command\""), &mail).is_err()
         );
+    }
+    #[test]
+    fn promotion_priority_alias_requires_a_matching_non_substantive_purpose() {
+        let mail = MailMessage {
+            uid: 1,
+            subject: "Optional features".into(),
+            from: "Team".into(),
+            date: String::new(),
+            body: "Explore optional features.".into(),
+        };
+        let value = serde_json::json!({"category":"promotion","summary":"可选功能推广。","reason":"自愿使用邀请。","evidence":"Explore optional features.","deadline":null,"purpose":{"kind":"promotion","evidence":"Explore optional features.","substantive_notice":false}});
+        assert_eq!(
+            parse_analysis(&value.to_string(), &mail).unwrap().category,
+            "low"
+        );
+        let mut mismatched = value.clone();
+        mismatched["purpose"]["kind"] = "business".into();
+        assert!(parse_analysis(&mismatched.to_string(), &mail).is_err());
+        let mut critical = mail.clone();
+        critical.body.push_str(" Your account has been suspended.");
+        assert!(parse_analysis(&value.to_string(), &critical).is_err());
+        let mut false_evidence = value;
+        false_evidence["purpose"]["evidence"] = "Invented".into();
+        assert!(parse_analysis(&false_evidence.to_string(), &mail).is_err());
     }
 }

@@ -170,6 +170,30 @@ pub async fn delete_source(core: App<'_>, id: String) -> Result<(), String> {
     core.changed();
     Ok(())
 }
+pub async fn preview_reminders_from_text(
+    core: App<'_>,
+    text: String,
+    clarification: String,
+    timezone: String,
+    batch_id: String,
+) -> Result<Value, String> {
+    core.require_history_unlocked().await?;
+    let settings = core.settings.read().await.clone();
+    let result = crate::integrations::services::draft_reminders(
+        &settings.summary,
+        &settings.output_language,
+        text,
+        clarification,
+        timezone,
+        batch_id,
+    )
+    .await;
+    core.require_history_unlocked().await?;
+    Ok(match result {
+        Ok(value) => value,
+        Err(error) => json!({"validation_error":error}),
+    })
+}
 pub async fn preview_reminder_batch(
     core: App<'_>,
     batch: crate::domain::reminders::Batch,

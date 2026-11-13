@@ -660,3 +660,14 @@ pub async fn reminder_plan_action(
     )
     .await
 }
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn preview_reminders_from_text(
+    core: App<'_>,
+    text: String,
+    clarification: String,
+    timezone: String,
+    batch_id: String,
+) -> Result<Value, String> {
+    core.call("preview_reminders_from_text",serde_json::json!({"text":text,"clarification":clarification,"timezone":timezone,"batch_id":batch_id})).await
+}

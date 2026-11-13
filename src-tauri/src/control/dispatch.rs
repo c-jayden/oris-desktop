@@ -32,6 +32,7 @@ pub const METHODS: &[&str] = &[
     "get_reminders",
     "get_reminder_plans",
     "preview_reminder_batch",
+    "preview_reminders_from_text",
     "create_reminder_batch",
     "reminder_plan_action",
     "job_action",
@@ -279,6 +280,27 @@ pub async fn invoke(core: &Arc<Core>, method: &str, params: Value) -> Result<Val
                 serde_json::from_value(params).map_err(|_| "Invalid action parameters")?;
             serde_json::to_value(actions::delete_source(actions::App::new(core), p.id).await?)
                 .map_err(|_| "Response serialization failed".into())
+        }
+        "preview_reminders_from_text" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Params {
+                text: String,
+                #[serde(default)]
+                clarification: String,
+                timezone: String,
+                batch_id: String,
+            }
+            let p: Params =
+                serde_json::from_value(params).map_err(|_| "Invalid reminder description")?;
+            actions::preview_reminders_from_text(
+                actions::App::new(core),
+                p.text,
+                p.clarification,
+                p.timezone,
+                p.batch_id,
+            )
+            .await
         }
         "get_reminder_plans" => actions::get_reminder_plans(actions::App::new(core)).await,
         "preview_reminder_batch" | "create_reminder_batch" => {

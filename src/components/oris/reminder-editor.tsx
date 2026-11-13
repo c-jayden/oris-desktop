@@ -6,7 +6,7 @@ import {
   FieldDescription,
 } from "@/components/ui/field"
 import { useState } from "react"
-import { ArrowLeft, Check, Copy, Plus, X } from "lucide-react"
+import { ArrowLeft, Check, LoaderCircle, Plus, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -17,13 +17,12 @@ import {
   SheetTitle,
   SheetDescription,
 } from "@/components/ui/sheet"
+import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
 import { ChoiceField } from "@/components/oris/form-controls"
 import { api } from "@/lib/api"
 import { useWorkspace } from "@/lib/workspace"
 import { appLocale, t } from "@/lib/i18n"
 import {
-  aiInstructions,
-  exampleBatch,
   localInputDate,
   scheduleLabel,
   type ReminderBatch,
@@ -36,11 +35,11 @@ export function ReminderEditor({
   onClose,
   onCreated,
 }: {
-  mode: "manual" | "import"
+  mode: "manual" | "ai"
   onClose: () => void
   onCreated: () => Promise<void>
 }) {
-  const { perform, pending } = useWorkspace()
+  const { perform, pending, snapshot } = useWorkspace()
   const [title, setTitle] = useState("")
   const [text, setText] = useState("")
   const [repeat, setRepeat] = useState("once")
@@ -52,35 +51,23 @@ export function ReminderEditor({
   const [unit, setUnit] = useState("60")
   const [end, setEnd] = useState("never")
   const [count, setCount] = useState(7)
-  const [until, setUntil] = useState(() =>
-    localInputDate(new Date(Date.now() + 7 * 86400_000))
-  )
-  const [jsonText, setJsonText] = useState("")
-  const [anchors, setAnchors] = useState<Record<string, string>>({})
+  const [until, setUntil] = useState(() => {
+    const date = new Date(Date.now() + 7 * 86400_000)
+    date.setHours(23, 59, 0, 0)
+    return localInputDate(date)
+  })
+  const [description, setDescription] = useState("")
+  const [clarification, setClarification] = useState("")
+  const [questions, setQuestions] = useState<string[]>([])
   const [preview, setPreview] = useState<ReminderPreview | null>(null)
   const [error, setError] = useState("")
   const [batchId] = useState(() => crypto.randomUUID())
-  const busy = pending.has("reminder-preview") || pending.has("reminder-create")
-  const missingAnchors = Array.from(
-    new Set(
-      [...jsonText.matchAll(/"@([a-zA-Z][\w-]*)"/g)].map((match) => match[1])
-    )
-  )
+  const generating = pending.has("reminder-draft")
+  const busy =
+    generating ||
+    pending.has("reminder-preview") ||
+    pending.has("reminder-create")
   const build = (): ReminderBatch => {
-    if (mode === "import") {
-      const parsed = JSON.parse(
-        jsonText.replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "")
-      ) as ReminderBatch
-      return {
-        ...parsed,
-        anchors: {
-          ...parsed.anchors,
-          ...Object.fromEntries(
-            Object.entries(anchors).filter(([, value]) => value)
-          ),
-        },
-      }
-    }
     const schedule: ReminderSchedule =
       repeat === "daily"
         ? {
@@ -121,18 +108,28 @@ export function ReminderEditor({
   }
   const inspect = () => {
     setError("")
-    void perform("reminder-preview", async () => {
-      try {
-        setPreview(await api.previewReminderBatch(build()))
-      } catch (error) {
-        setError(
-          error instanceof SyntaxError
-            ? t("JSON 格式不正确，请检查后重试。")
-            : String(error)
-        )
-        throw error
+    void perform(
+      mode === "ai" ? "reminder-draft" : "reminder-preview",
+      async () => {
+        try {
+          if (mode === "ai") {
+            const draft = await api.draftReminders(
+              description,
+              clarification,
+              Intl.DateTimeFormat().resolvedOptions().timeZone ||
+                "Asia/Shanghai",
+              batchId
+            )
+            setQuestions(draft.questions || [])
+            if (draft.batch && draft.preview)
+              setPreview({ batch: draft.batch, preview: draft.preview })
+          } else setPreview(await api.previewReminderBatch(build()))
+        } catch (error) {
+          setError(error instanceof Error ? error.message : String(error))
+          throw error
+        }
       }
-    })
+    )
   }
   const create = () => {
     if (!preview) return
@@ -159,14 +156,14 @@ export function ReminderEditor({
               ? t("确认提醒计划")
               : mode === "manual"
                 ? t("新建提醒")
-                : t("导入 AI 计划")}
+                : t("一句话创建")}
           </SheetTitle>
           <SheetDescription>
             {preview
               ? t("确认时间和次数后，整批创建。不会立即播报。")
               : mode === "manual"
                 ? t("先写下要提醒的事，再选择什么时候重复。")
-                : t("让 GPT 等 AI 整理计划，将生成的 JSON 粘贴到这里。")}
+                : t("直接描述要提醒的事、重复频率，以及持续到什么时候。")}
           </SheetDescription>
         </SheetHeader>
         <div className="reminder-editor-body">
@@ -181,19 +178,23 @@ export function ReminderEditor({
                       new Date(next_at).toLocaleString(appLocale()),
                     ])}
                   </p>
-                  <p>
-                    {plan.end?.count
-                      ? t("共 {0} 次提醒", [plan.end.count])
-                      : plan.end?.until
-                        ? t("结束于 {0}", [
-                            new Date(plan.end.until).toLocaleString(
-                              appLocale()
-                            ),
-                          ])
-                        : plan.schedule.kind === "once"
-                          ? t("只提醒一次")
-                          : t("持续重复")}
-                  </p>
+                  {plan.end?.count && (
+                    <p>{t("共 {0} 次提醒", [plan.end.count])}</p>
+                  )}
+                  {plan.end?.until && (
+                    <p>
+                      {t("结束于 {0}", [
+                        new Date(plan.end.until).toLocaleString(appLocale()),
+                      ])}
+                    </p>
+                  )}
+                  {!plan.end?.count && !plan.end?.until && (
+                    <p>
+                      {plan.schedule.kind === "once"
+                        ? t("只提醒一次")
+                        : t("一直重复，未设置结束时间")}
+                    </p>
+                  )}
                   <p className="reminder-preview-text">{plan.text}</p>
                 </article>
               ))}
@@ -315,13 +316,13 @@ export function ReminderEditor({
               {repeat !== "once" && (
                 <>
                   <ChoiceField
-                    label={t("结束条件")}
+                    label={t("重复到")}
                     value={end}
                     onChange={setEnd}
                     options={[
-                      { value: "never", label: t("持续重复") },
-                      { value: "count", label: t("提醒指定次数后结束") },
-                      { value: "until", label: t("在指定时间结束") },
+                      { value: "never", label: t("一直重复") },
+                      { value: "count", label: t("指定次数") },
+                      { value: "until", label: t("指定日期和时间") },
                     ]}
                   />
                   {end === "count" && (
@@ -346,7 +347,7 @@ export function ReminderEditor({
                   {end === "until" && (
                     <Field>
                       <label>
-                        {t("结束时间")}
+                        {t("截止日期和时间")}
                         <Input
                           type="datetime-local"
                           value={until}
@@ -371,73 +372,72 @@ export function ReminderEditor({
             </FieldGroup>
           ) : (
             <FieldGroup className="reminder-fields">
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    void perform(
-                      "copy",
-                      () => navigator.clipboard.writeText(aiInstructions()),
-                      t("已复制")
-                    )
-                  }
-                >
-                  <Copy />
-                  {t("复制给 AI 的格式说明")}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setJsonText(JSON.stringify(exampleBatch(), null, 2))
-                    setAnchors({})
-                  }}
-                >
-                  {t("填入多时段示例")}
-                </Button>
-              </div>
               <Field>
                 <label>
-                  {t("AI 生成的计划 JSON")}
+                  {t("告诉 ORIS 你的安排")}
                   <Textarea
-                    className="reminder-json"
-                    value={jsonText}
-                    spellCheck={false}
-                    placeholder={
-                      '{"version": 1, "batch_id": "…", "plans": […]}'
-                    }
+                    autoFocus
+                    className="reminder-description"
+                    value={description}
+                    disabled={busy}
+                    maxLength={6000}
+                    placeholder={t(
+                      "例如：每天早上9点提醒整理资料，到月底结束。另外每隔4小时提醒休息，共7次。"
+                    )}
                     onChange={(event) => {
-                      setJsonText(event.target.value)
+                      setDescription(event.target.value)
+                      setQuestions([])
+                      if (!event.target.value.trim()) setClarification("")
                       setError("")
                     }}
                   />
                 </label>
+                <FieldDescription>
+                  {t("使用已配置的 AI：{0}", [
+                    snapshot.settings.summary.model || t("尚未配置"),
+                  ])}
+                </FieldDescription>
               </Field>
-              {missingAnchors.map((anchor) => (
-                <Field key={anchor}>
-                  <label>
-                    {anchor === "breakfast"
-                      ? t("早餐后的提醒时刻")
-                      : t("为 @{0} 指定时刻", [anchor])}
-                    <Input
-                      type="time"
-                      value={anchors[anchor] || ""}
-                      onChange={(event) =>
-                        setAnchors({ ...anchors, [anchor]: event.target.value })
-                      }
-                    />
-                  </label>
-                  <FieldDescription>
-                    {t("不会根据“早餐后”等描述自行猜测时刻。")}
-                  </FieldDescription>
-                </Field>
-              ))}
+              {(questions.length > 0 || clarification.length > 0) && (
+                <>
+                  {questions.length > 0 && (
+                    <Alert>
+                      <AlertTitle>{t("还需要确认")}</AlertTitle>
+                      <AlertDescription>
+                        <ul>
+                          {questions.map((question) => (
+                            <li key={question}>{question}</li>
+                          ))}
+                        </ul>
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                  <Field>
+                    <label>
+                      {t("补充信息")}
+                      <Textarea
+                        value={clarification}
+                        disabled={busy}
+                        maxLength={6000}
+                        placeholder={t("例如：早餐后通常是8点半，从明天开始。")}
+                        onChange={(event) =>
+                          setClarification(event.target.value)
+                        }
+                      />
+                    </label>
+                  </Field>
+                </>
+              )}
               <p className="form-hint">
                 {t(
-                  "也可通过外部来源令牌调用 POST /v1/reminders/batch；相同批次重试不会重复创建。"
+                  "仅将这里的描述、补充信息和当前时间发送给已配置的 AI，不读取你的邮件或短信。生成后先预览，确认后才创建。"
                 )}
               </p>
+              {generating && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {t("AI 正在整理安排，尚未创建任何提醒。")}
+                </p>
+              )}
             </FieldGroup>
           )}
           {error && (
@@ -464,16 +464,30 @@ export function ReminderEditor({
             </>
           ) : (
             <>
-              <Button variant="ghost" onClick={onClose}>
+              <Button variant="ghost" disabled={busy} onClick={onClose}>
                 {t("取消")}
               </Button>
               <Button
                 disabled={
-                  busy || (mode === "manual" ? !title.trim() : !jsonText.trim())
+                  busy ||
+                  (mode === "manual"
+                    ? !title.trim()
+                    : !description.trim() ||
+                      (questions.length > 0 && !clarification.trim()))
                 }
                 onClick={inspect}
               >
-                {t("预览计划")}
+                {generating && (
+                  <LoaderCircle
+                    className="animate-spin"
+                    data-icon="inline-start"
+                  />
+                )}
+                {generating
+                  ? t("正在整理…")
+                  : mode === "ai"
+                    ? t(questions.length ? "补充并重新生成" : "生成提醒计划")
+                    : t("预览计划")}
               </Button>
             </>
           )}

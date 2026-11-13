@@ -3267,14 +3267,7 @@ html[lang="en"] .brand-subtitle {
   gap: 12px;
   align-items: end;
 }
-.reminder-json {
-  min-height: 260px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+
 .reminder-editor-footer {
   display: flex;
   justify-content: space-between;
@@ -3323,4 +3316,10 @@ html[lang="en"] .brand-subtitle {
 .reminder-fields fieldset > button {
   align-self: flex-start;
   width: auto;
+}
+
+.reminder-description {
+  min-height: 180px;
+  resize: vertical;
+  line-height: 1.8;
 }

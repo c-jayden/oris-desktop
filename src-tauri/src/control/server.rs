@@ -77,7 +77,11 @@ fn ephemeral(method: &str) -> bool {
     )
 }
 fn read(method: &str) -> bool {
-    method.starts_with("get_") || method == "preview_reminder_batch"
+    method.starts_with("get_")
+        || matches!(
+            method,
+            "preview_reminder_batch" | "preview_reminders_from_text"
+        )
 }
 
 fn configuration_expectation(

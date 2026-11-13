@@ -55,9 +55,9 @@ runtime acceptance. Historical mocked UI checks do not validate this revision.
 
 The main reminder view is a flat plan list with schedule, next time and compact
 controls. Tabs separate plans, actionable occurrences and ended plans. Manual
-creation and AI JSON import open a side panel; the main page does not retain a
-wide inline form. Preview renders human-readable schedules and finite counts
-before creation. Missing time anchors use explicit fields, never inferred clocks.
+creation and natural-language AI drafting open a side panel; the main page does not retain a
+wide inline form. AI asks for unclear details and preview renders human-readable schedules, counts
+and end times before creation. Missing time anchors use explicit fields, never inferred clocks.
 Generic speech creation/refresh controls remain on the other workspace pages.
 Token values have their own wrapping style rather than the scrolling code-block
 style. Shared semantic colors, native controls, fields, tabs and empty states stay

@@ -635,6 +635,15 @@
         "src-tauri/src/app/actions.rs",
         "src-tauri/src/storage/db_reminders.rs"
       ]
+    },
+    "preview_reminders_from_text": {
+      "entry": "service",
+      "effect": "Send only submitted description, clarification and clock context to the configured AI; return questions or a validated draft without creating reminders.",
+      "boundary": "Authenticated local owner, history unlock before and after the provider call; ephemeral response, bounded provider timeout.",
+      "evidence": [
+        "src-tauri/src/integrations/services/reminders.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
     }
   }
 }

@@ -36,7 +36,7 @@ export function RemindersPage() {
   const [jobs, setJobs] = useState<Job[]>([])
   const [error, setError] = useState("")
   const [view, setView] = useState<"plans" | "pending" | "ended">("plans")
-  const [editor, setEditor] = useState<"manual" | "import" | null>(null)
+  const [editor, setEditor] = useState<"manual" | "ai" | null>(null)
   const load = useCallback(async () => {
     try {
       const [plans, jobs] = desktopAvailable()
@@ -104,13 +104,9 @@ export function RemindersPage() {
           ))}
         </TabsList>
         <div className="reminder-create-actions">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setEditor("import")}
-          >
+          <Button variant="outline" size="sm" onClick={() => setEditor("ai")}>
             <Sparkles data-icon="inline-start" />
-            {t("导入 AI 计划")}
+            {t("一句话创建")}
           </Button>
           <Button size="sm" onClick={() => setEditor("manual")}>
             <Plus data-icon="inline-start" />
@@ -143,7 +139,7 @@ export function RemindersPage() {
                 <p>
                   {view === "plans"
                     ? t(
-                        "一次提醒、每天多个时刻，或每隔一段时间重复。也可以把 AI 整理的计划一次导入。"
+                        "一次提醒、每天多个时刻，或每隔一段时间重复。也可以用一句话描述，让 AI 帮你安排。"
                       )
                     : view === "pending"
                       ? t(

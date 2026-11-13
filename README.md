@@ -157,8 +157,9 @@ is not Face ID, Windows Hello or a liveness guarantee.
 ### Reminders and audible playback
 
 The Reminders page manages one-time, daily multi-time and interval plans. Create
-manually in the side panel or import a batch prepared by an external AI. A readable
-preview precedes manual/import creation. Plans support occurrence counts, end
+manually in the side panel or describe the plan in natural language to the
+configured AI. Missing details prompt clarification, and a readable preview
+precedes creation. Plans support occurrence counts, end
 times, pause/resume and cancellation of future reminders. Each occurrence remains
 independently snoozable and completable; speech never establishes task completion.
 

@@ -15,6 +15,7 @@ vi.mock("@/lib/api", () => ({
   desktopAvailable: () => true,
   api: {
     reminders: vi.fn(),
+    draftReminders: vi.fn(),
     reminderPlans: vi.fn(),
     previewReminderBatch: vi.fn(),
     createReminderBatch: vi.fn(),
@@ -25,6 +26,7 @@ vi.mock("@/lib/api", () => ({
 vi.mock("@/lib/workspace", () => ({
   useWorkspace: () => ({
     pending: new Set(),
+    snapshot: { settings: { summary: { model: "fixture-model" } } },
     perform: async (_key: string, action: () => Promise<unknown>) => {
       try {
         await action()
@@ -75,24 +77,56 @@ it("keeps creation out of the main page and requires preview before a write", as
     vi.mocked(api.createReminderBatch).mock.calls[0][0].plans[0]
   ).toMatchObject({ title: "Bring documents", schedule: { kind: "once" } })
 })
-it("imports a seven-occurrence plan separately from an unlimited three-times-daily plan", async () => {
+it("creates from natural language, asks for missing details, then requires confirmation", async () => {
+  const batch = {
+    version: 1 as const,
+    batch_id: "draft",
+    plans: [
+      {
+        key: "daily",
+        title: "整理资料",
+        text: "整理资料",
+        schedule: {
+          kind: "daily" as const,
+          timezone: "Asia/Shanghai",
+          starts_on: "2030-01-01",
+          times: ["08:30", "20:00"],
+        },
+        end: { count: 7, until: "2030-02-01T20:00:00+08:00" },
+      },
+    ],
+  }
+  vi.mocked(api.draftReminders)
+    .mockResolvedValueOnce({ questions: ["早餐后几点提醒？"] })
+    .mockResolvedValueOnce({
+      questions: [],
+      batch,
+      preview: batch.plans.map((plan) => ({
+        plan,
+        next_at: Date.now() + 60_000,
+      })),
+    })
   render(<RemindersPage />)
-  fireEvent.click(screen.getByRole("button", { name: "导入 AI 计划" }))
-  fireEvent.click(screen.getByRole("button", { name: "填入多时段示例" }))
-  expect(screen.getByLabelText("早餐后的提醒时刻")).toHaveValue("")
-  fireEvent.change(screen.getByLabelText("早餐后的提醒时刻"), {
-    target: { value: "08:30" },
+  fireEvent.click(screen.getByRole("button", { name: "一句话创建" }))
+  fireEvent.change(screen.getByLabelText("告诉 ORIS 你的安排"), {
+    target: { value: "早餐后和晚上8点提醒整理资料，共7次，到一月底结束" },
   })
-  fireEvent.click(screen.getByRole("button", { name: "预览计划" }))
-  await screen.findByText("确认提醒计划")
-  const batch = vi.mocked(api.previewReminderBatch).mock.calls[0][0]
-  expect(batch.anchors?.breakfast).toBe("08:30")
-  expect(batch.plans[0].end?.count).toBe(7)
-  expect(batch.plans[1].end).toBeUndefined()
-  expect(batch.plans[1].schedule).toMatchObject({
-    times: ["@breakfast", "15:30", "20:00"],
-  })
+  fireEvent.click(screen.getByRole("button", { name: "生成提醒计划" }))
+  expect(await screen.findByText("早餐后几点提醒？")).toBeVisible()
   expect(api.createReminderBatch).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText("补充信息"), {
+    target: { value: "早餐后8点半，从2030年1月1日开始" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "补充并重新生成" }))
+  await screen.findByText("确认提醒计划")
+  expect(screen.getByText("共 7 次提醒")).toBeVisible()
+  expect(screen.getByText(/结束于/)).toBeVisible()
+  expect(api.createReminderBatch).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole("button", { name: "创建 1 项计划" }))
+  await waitFor(() =>
+    expect(api.createReminderBatch).toHaveBeenCalledWith(batch)
+  )
+  expect(vi.mocked(api.draftReminders).mock.calls[1][1]).toContain("8点半")
 })
 it("snoozes only the occurrence, not its repeating plan", async () => {
   vi.mocked(api.reminders).mockResolvedValue([

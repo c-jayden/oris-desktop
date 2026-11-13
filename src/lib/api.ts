@@ -223,6 +223,26 @@ export const api = {
   notificationApps: () => command<NotificationApp[]>("get_notification_apps"),
   sample: (text: string) => command<Job>("submit_sample", { text }),
   reminderPlans: () => command<ReminderPlan[]>("get_reminder_plans"),
+  draftReminders: async (
+    text: string,
+    clarification: string,
+    timezone: string,
+    batch_id: string
+  ) => {
+    const draft = await command<
+      Partial<ReminderPreview> & {
+        questions?: string[]
+        validation_error?: string
+      }
+    >("preview_reminders_from_text", {
+      text,
+      clarification,
+      timezone,
+      batch_id,
+    })
+    if (draft.validation_error) throw new Error(draft.validation_error)
+    return draft
+  },
   previewReminderBatch: async (batch: ReminderBatch) => {
     const preview = await command<
       ReminderPreview & { validation_error?: string }

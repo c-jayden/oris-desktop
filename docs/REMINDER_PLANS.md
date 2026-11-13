@@ -1,10 +1,20 @@
 # Reminder plans and AI batch creation
 
-Manual creation and imported AI plans use the same validated schedule model.
-The application does not infer medical advice, doses, breakfast times or whether
-an action was actually performed. Importing JSON requires a readable preview and
-an explicit Create action; HTTP callers already holding a source credential can
-submit the same batch directly.
+Manual creation and natural-language AI drafting use the same validated schedule
+model. The user describes the task, repetition and end condition directly in ORIS.
+The configured AI service returns either clarification questions or a draft.
+Only the submitted description, clarification, current time and timezone leave
+the application; mailbox, SMS and history contents are not used as context.
+
+The draft shows its first occurrence, recurrence, count and end time before the
+user explicitly creates it. Drafting itself never writes a plan. Ambiguous meal
+or event-relative clock times require clarification rather than a guessed time.
+The application does not infer medical advice, doses or action completion.
+
+The manual panel labels the end control **Repeat until**: no end date, a specific
+date/time, or a set count. Both count and end time are shown when present in an AI
+draft. The underlying JSON batch API remains available for programmatic clients;
+pasting JSON is not the primary user workflow.
 
 ## Local HTTP
 
@@ -60,7 +70,7 @@ Dates below are examples, not an active medication plan:
 ```
 
 If breakfast time is unknown, leave `anchors` empty and retain `@breakfast`.
-The import panel asks for its clock time. The API rejects unresolved anchors;
+Natural-language drafting asks for missing clock times. The API rejects unresolved anchors;
 it never invents a time. Start dates and timezones must also be supplied.
 
 Other schedules:
@@ -97,7 +107,7 @@ future slot. No new occurrence is created after an end time, even after a long o
 
 ## Local control and development
 
-GUI/CLI methods: `get_reminder_plans`, `preview_reminder_batch`,
+GUI/CLI methods: `preview_reminders_from_text`, `get_reminder_plans`, `preview_reminder_batch`,
 `create_reminder_batch`, `reminder_plan_action`. Batch calls take `{"batch":...}`.
 Existing one-time `create_reminder` and occurrence actions remain compatible.
 Mutations require the established local request-key protocol.
@@ -122,3 +132,22 @@ widths and heights, with `white-space: pre-wrap`. The native ORIS Dev window was
 opened and its two example plans plus one pending example were verified through
 the accessibility tree. Production installation and production data were not
 modified. The development app remains muted for review.
+
+## Production-data development copy
+
+At the user's explicit request, the subsequent development profile is a separate
+SQLite backup of the current production dataset, plus config, credentials,
+security/revision files, identity data and integration files. Runtime sockets,
+locks, installation bindings, logs and historical backups are not cloned. The
+source installation and dataset are unchanged. The new copy is not muted; its
+other delivery and source policies remain those of the copied configuration.
+The older synthetic preview remains separate. Do not synchronize writes back.
+
+Natural-language verification covered clarification without writes, count plus
+end-time preservation, submitted-text-only provider input and explicit final
+creation. The copied configured provider also generated a valid synthetic draft
+with two occurrences and an end date; the draft was not created. Native UI checks
+verified mute off, the manual Repeat until/date-time fields, and the natural-text
+editor using the copied model. macOS camera and Full Disk Access permissions are
+not data files; this development host still requires separate OS authorization
+for camera assistance and SMS reading. No system privacy settings were changed.

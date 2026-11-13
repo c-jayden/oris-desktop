@@ -1,5 +1,7 @@
 // Shared AI and speech provider contracts, output validation and request construction.
 mod classification;
+mod reminders;
+pub(crate) use reminders::draft_reminders;
 mod http;
 mod speech;
 pub use classification::{analyze_mail, analyze_sms, localize_mail, review_missing};
@@ -293,7 +295,7 @@ pub async fn test_summary(config: &SummarySettings, language: &str) -> Result<St
 
 // Supported hybrid models can skip their reasoning pass for this request without changing saved settings.
 fn content_payload(config: &SummarySettings, prompt: String, input: &Value, fast: bool) -> Value {
-    let mut payload = json!({"model":config.model,"max_tokens":if input.get("reading_points").is_some(){2048u32.min(config.context_tokens/2)}else if input.get("draft").is_some(){1024u32.min(config.context_tokens/2)}else if input.get("core").is_some(){(config.context_tokens/2).clamp(512,8192)}else if input.get("body").is_some(){(config.context_tokens/3).clamp(512,1536)}else{(config.context_tokens/3).clamp(512,1024)},"stream":false,"messages":[{"role":"system","content":prompt},{"role":"user","content":input.to_string()}]});
+    let mut payload = json!({"model":config.model,"max_tokens":if input.get("reminder_description").is_some(){(config.context_tokens/2).clamp(1024,8192)}else if input.get("reading_points").is_some(){2048u32.min(config.context_tokens/2)}else if input.get("draft").is_some(){1024u32.min(config.context_tokens/2)}else if input.get("core").is_some(){(config.context_tokens/2).clamp(512,8192)}else if input.get("body").is_some(){(config.context_tokens/3).clamp(512,1536)}else{(config.context_tokens/3).clamp(512,1024)},"stream":false,"messages":[{"role":"system","content":prompt},{"role":"user","content":input.to_string()}]});
     let model = config.model.to_ascii_lowercase();
     if fast && (model.starts_with("qwen3.8-max") || model.starts_with("qwen3.8-flash")) {
         payload["enable_thinking"] = json!(false);

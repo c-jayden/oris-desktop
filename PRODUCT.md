@@ -64,11 +64,12 @@ a real device during this implementation pass.
 
 ## Reminder plans
 
-- Manual and AI-authored JSON batches use one schedule model: once, daily clock
+- Manual and natural-language AI drafts use one schedule model: once, daily clock
   times in an IANA timezone, or a fixed minute interval; optional count/end time.
-- AI formatting is external. Import shows a readable preview; authenticated local
-  HTTP clients may create an atomic batch directly. Missing relative times such
-  as breakfast remain unresolved until the user provides a clock time.
+- The configured AI turns submitted natural language into a readable draft,
+  asking for unclear clock times such as breakfast. Confirmation creates plans;
+  drafting alone never writes them. Authenticated HTTP clients may still create
+  atomic JSON batches directly.
 - Plans and occurrences are separate. Snooze affects one occurrence; pausing and
   cancelling a plan affect future occurrences. Counts represent reminders, never
   medical inventory or proof of an action performed.
@@ -94,8 +95,10 @@ platform secret store.
 ## Delivery boundary
 
 The current reminder refinement is an isolated native development preview only.
-Do not replace the installed ORIS app or modify its real data, credentials,
-external schedules or medication plans. Use private fixture data, muted playback
-and no copied production credentials. Updating the formal installation requires
+Do not replace the installed ORIS app or write back to its real data, credentials,
+external schedules or medication plans. The user explicitly authorized copying
+the production data and credentials into an independent development profile and
+unmuting that copy. Keep original runtime/installation bindings out of the clone.
+Updating the formal installation requires
 a later explicit instruction. Public release and Windows native acceptance remain
 separate work.

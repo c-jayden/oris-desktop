@@ -401,7 +401,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         let claimed = core
             .db
             .edit_job(&job.id, |j| {
-                if j.status != "queued" || j.handled {
+                if j.status != "queued" || j.handled || j.ready_at > now_ms() {
                     return Ok(false);
                 }
                 j.status = "synthesizing".into();
@@ -510,6 +510,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         };
         if !matches!(latest.status.as_str(), "synthesizing" | "paused")
             || latest.handled
+            || latest.ready_at > now_ms()
             || !enabled
             || latest.expires_at.is_some_and(|at| at <= now_ms())
             || reason.is_some()

@@ -52,3 +52,6 @@ old counts are preserved and old messages/codes are not replayed.
 Release package and installed acceptance are recorded after packaging. Native
 Windows mute detection and physical SMS forwarding are not claimed by these
 Mac and synthetic checks.
+
+The delivery claim and the final pre-playback fence recheck `ready_at`. A snooze
+that races with queue enumeration cannot authorize playback at the old time.

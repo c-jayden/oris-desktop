@@ -1,3 +1,4 @@
+import { httpSpeechExample } from "@/lib/http-examples"
 import { appLocale, t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
 // Create and edit message sources: notifications, email, and external requests.
@@ -44,7 +45,6 @@ import {
   Bell,
   CircleAlert,
   Copy,
-  KeyRound,
   Mail,
   MessageSquareText,
   Plus,
@@ -121,6 +121,18 @@ export function ConnectionsPage({
     if (value) setReviewLaunchPending(false)
   }, [])
   const [exampleCopy, setExampleCopy] = useState("")
+  const [exampleRequestId, setExampleRequestId] = useState(() =>
+    crypto.randomUUID()
+  )
+  const openExamples = (open: boolean) => {
+    setHelpOpen(open)
+    setExampleCopy("")
+    if (open) setExampleRequestId(crypto.randomUUID())
+  }
+  const revealToken = (value: string) => {
+    setExampleRequestId(crypto.randomUUID())
+    setToken(value)
+  }
   const [selectedInterface, setSelectedInterface] = useState("")
   const addresses = snapshot.diagnostics.api_addresses ?? []
   const address =
@@ -221,26 +233,17 @@ export function ConnectionsPage({
             {source.kind === "webhook" && (
               <Button
                 variant="ghost"
-                size="icon"
-                aria-label={t("重新生成 {0} 的令牌", [source.name])}
+                size="sm"
+                aria-label={t("查看 {0} 的令牌", [source.name])}
                 onClick={() =>
-                  confirm({
-                    title: t("重新生成访问令牌？"),
-                    description: t(
-                      "旧令牌会立即失效，需要在调用方更新新令牌。"
-                    ),
-                    label: t("重新生成"),
-                    onConfirm: async () => {
-                      const result = await api.rotateToken(
-                        source.id,
-                        source.revision ?? 0
-                      )
-                      setToken(result.token)
-                    },
+                  void perform(`token:${source.id}`, async () => {
+                    const result = await api.sourceToken(source.id)
+                    revealToken(result.token)
                   })
                 }
               >
-                <KeyRound />
+                <Copy data-icon="inline-start" />
+                {t("令牌与示例")}
               </Button>
             )}
             <Button
@@ -334,13 +337,7 @@ export function ConnectionsPage({
             )}
 
             {tab === "webhook" && (
-              <Sheet
-                open={helpOpen}
-                onOpenChange={(open) => {
-                  setHelpOpen(open)
-                  setExampleCopy("")
-                }}
-              >
+              <Sheet open={helpOpen} onOpenChange={openExamples}>
                 <SheetTrigger asChild>
                   <Button variant="ghost" size="sm">
                     {t("接入方式与调用示例")}
@@ -385,7 +382,11 @@ export function ConnectionsPage({
                         onClick={() =>
                           void navigator.clipboard
                             .writeText(
-                              `curl '${baseUrl}/v1/speak' -H 'Authorization: Bearer <TOKEN>' -H 'Content-Type: application/json' -d '{"text":"部署已完成，有一个结果需要你确认。","event_id":"deploy-001"}'`
+                              httpSpeechExample(
+                                baseUrl,
+                                "<TOKEN>",
+                                exampleRequestId
+                              )
                             )
                             .then(() => setExampleCopy(t("已复制")))
                             .catch(() =>
@@ -404,17 +405,22 @@ export function ConnectionsPage({
                         {exampleCopy}
                       </p>
                     )}
-                    <pre className="code-block">{`POST ${baseUrl}/v1/speak
-Authorization: Bearer <TOKEN>
-Content-Type: application/json
-
-{
-  "text": "部署已完成，有一个结果需要你确认。",
-  "event_id": "deploy-001"
-}`}</pre>
+                    <pre className="code-block">
+                      {httpSpeechExample(baseUrl, "<TOKEN>", exampleRequestId)}
+                    </pre>
                     <p className="form-hint mt-3">
                       {t(
-                        "返回 202 和 job_id 代表已保存并入队。相同来源重复使用 event_id 不会重复播报；播放仍遵守在场与勿扰规则。"
+                        "返回 202 和 job_id 只代表已接收。查询 playback_completed 和 completed_at 确认播放；在场、静音和勿扰仍会影响何时播报。"
+                      )}
+                    </p>
+                    <p className="form-hint mt-3">
+                      {t(
+                        "同一件事重试，复用相同 ID 和内容；另一件事请重新打开示例，生成新 ID。长期接入请使用调用方稳定的事件 ID。"
+                      )}
+                    </p>
+                    <p className="form-hint mt-3">
+                      {t(
+                        "通用来源默认不做 AI 整理或消息合并。/v1/speak 始终逐字播报；/v1/events 按来源开关整理，未启用 AI 时保留消息但不自动朗读正文。"
                       )}
                     </p>
                   </div>
@@ -428,7 +434,7 @@ Content-Type: application/json
                 onClick={() => setEditor({ source: null, kind: tab })}
               >
                 <Plus data-icon="inline-start" />
-                {t("添加")}
+                {tab === "webhook" ? t("添加来源") : t("添加")}
               </Button>
             )}
           </div>
@@ -657,7 +663,7 @@ Content-Type: application/json
           kind={editor.kind}
           open
           onClose={() => setEditor(null)}
-          onToken={setToken}
+          onToken={revealToken}
         />
       )}
       <Dialog
@@ -668,9 +674,11 @@ Content-Type: application/json
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t("保存这个访问令牌")}</DialogTitle>
+            <DialogTitle>{t("访问令牌")}</DialogTitle>
             <DialogDescription>
-              {t("令牌只在创建时完整展示。把它配置到调用方后关闭此窗口。")}
+              {t(
+                "可随时从来源列表查看和复制，不会改变现有连接。播报示例含此令牌，请勿公开分享。"
+              )}
             </DialogDescription>
           </DialogHeader>
           <pre className="code-block break-all whitespace-pre-wrap">
@@ -685,6 +693,16 @@ Content-Type: application/json
             >
               <Copy data-icon="inline-start" />
               {t("复制令牌")}
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                if (token)
+                  copy(httpSpeechExample(baseUrl, token, exampleRequestId))
+              }}
+            >
+              <Copy data-icon="inline-start" />
+              {t("复制播报示例")}
             </Button>
             <Button onClick={() => setToken(null)}>{t("已保存")}</Button>
           </DialogFooter>

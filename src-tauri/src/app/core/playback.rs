@@ -20,6 +20,24 @@ impl Core {
             return Err("消息已归入返回简报，请播放该简报".into());
         }
         match action.as_str() {
+            "snooze" => {
+                if j.kind != "reminder" || j.handled || j.status == "cancelled" {
+                    return Err("仅可延后未完成的提醒".into());
+                }
+                self.stop_if_active(&id).await?;
+                self.db
+                    .edit_job(&id, |job| {
+                        job.ready_at = now_ms() + 600_000;
+                        job.status = "queued".into();
+                        job.wait_reason = None;
+                        job.error = None;
+                        job.speech = Default::default();
+                        job.playback_run_id.clear();
+                        Ok(())
+                    })
+                    .await?;
+            }
+
             "archive" | "restore" | "delete" => {
                 self.db.set_history_visibility(&id, &action).await?;
                 if action == "delete" {
@@ -37,14 +55,27 @@ impl Core {
                 }
                 self.db.mark_handled(&id, action == "handled").await?;
             }
-            "cancel" | "skip" => {
+            "cancel" if j.kind == "reminder" => {
                 self.stop_if_active(&id).await?;
-                let status = if action == "skip" {
-                    "skipped"
-                } else {
-                    "cancelled"
+                self.db
+                    .edit_job(&id, |job| {
+                        job.status = "cancelled".into();
+                        job.wait_reason = None;
+                        Ok(())
+                    })
+                    .await?;
+            }
+            "cancel" => {
+                if self.db.cancel_job(&id).await? {
+                    self.stop_if_active(&id).await?;
                 }
-                .to_string();
+            }
+            "skip" => {
+                if j.terminal() {
+                    return Ok(());
+                }
+                self.stop_if_active(&id).await?;
+                let status = "skipped".to_string();
                 self.db
                     .edit_job(&id, move |j| {
                         j.status = status;
@@ -320,6 +351,9 @@ pub fn automatic_block_reason(settings: &Settings, rt: &Runtime) -> Option<Strin
     if rt.presence.locked {
         return Some("电脑已锁屏或休眠".into());
     }
+    if rt.presence.output_muted || settings.speech.volume <= 0.0 {
+        return Some("系统或播报音量已静音，等待恢复声音".into());
+    }
     if rt.muted || settings.muted {
         return Some("已静音，消息继续积累".into());
     }
@@ -358,6 +392,9 @@ pub fn gate(settings: &Settings, rt: &Runtime, job: &Job, _legacy_private: bool)
     }
     if rt.presence.locked {
         return Some("电脑已锁屏或休眠".into());
+    }
+    if rt.presence.output_muted || settings.speech.volume <= 0.0 {
+        return Some("系统或播报音量已静音，等待恢复声音".into());
     }
     if rt.muted || settings.muted {
         return Some("已静音，消息继续积累".into());

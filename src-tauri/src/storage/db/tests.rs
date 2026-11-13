@@ -325,3 +325,53 @@ async fn unfinished_audio_is_not_replayed_after_restart() {
     db.recover().await.unwrap();
     assert_eq!(db.job(&j.id).await.unwrap().status, "interrupted");
 }
+
+#[tokio::test]
+async fn reminders_keep_schedule_and_unhandled_state_across_restart_and_history_cleanup() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("reminders");
+    let db = Database::open(&path).unwrap();
+    db.save_source(&src(), None).await.unwrap();
+    let at = now_ms() + 3_600_000;
+    let (job, _) = db
+        .ingest(
+            src(),
+            Incoming {
+                text: "Reminder fixture".into(),
+                reminder_at: Some(at),
+                ttl_seconds: None,
+                ..Default::default()
+            },
+            "reminder".into(),
+            Some("reminder-fixture".into()),
+            0,
+        )
+        .await
+        .unwrap();
+    assert_eq!(job.ready_at, at);
+    assert_eq!(job.text, "Reminder fixture");
+    assert!(job.expires_at.is_none());
+    db.edit_job(&job.id, |job| {
+        job.status = "completed".into();
+        job.created_at = 1;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let id = job.id.clone();
+    db.call(move |c| {
+        c.execute("UPDATE jobs SET created_at=1 WHERE id=?1", [id])
+            .map(|_| ())
+            .map_err(error)
+    })
+    .await
+    .unwrap();
+    db.prune(1).await.unwrap();
+    assert!(!db.job(&job.id).await.unwrap().handled);
+    db.clear_history().await.unwrap();
+    assert_eq!(db.reminders().await.unwrap().len(), 1);
+    let reopened = Database::open(&path).unwrap();
+    assert_eq!(reopened.job(&job.id).await.unwrap().ready_at, at);
+    reopened.mark_handled(&job.id, true).await.unwrap();
+    assert!(reopened.job(&job.id).await.unwrap().handled);
+}

@@ -103,6 +103,7 @@ windows = { version = "0.61", features = [
 base64 = "0.22"
 
 [dev-dependencies]
+toml = "1.1.6"
 tempfile = "3"
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
@@ -119,3 +120,7 @@ path = "src/bin/oris-service.rs"
 [[bin]]
 name = "oris"
 path = "src/bin/oris.rs"
+
+# Preserve the IMAP 2.x API while fixing deprecated expression-macro semicolons.
+[patch.crates-io]
+imap-proto = { path = "patches/imap-proto" }

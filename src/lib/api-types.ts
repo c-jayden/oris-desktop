@@ -2,6 +2,7 @@
 export type SourceKind = "webhook" | "mail" | "notification" | "sms"
 
 export type JobAction =
+  | "snooze"
   | "play"
   | "play_original"
   | "pause"
@@ -312,6 +313,7 @@ export interface AutomationRun {
 }
 
 export interface Presence {
+  output_muted?: boolean
   state: string
   identity_valid: boolean
   identity_expires_at: number | null

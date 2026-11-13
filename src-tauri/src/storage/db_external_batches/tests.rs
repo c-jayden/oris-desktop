@@ -396,3 +396,293 @@ async fn successful_ai_batch_produces_one_summary_and_retains_all_originals() {
     assert_eq!(fallback.summary_mode.as_deref(), Some("pending"));
     assert!(fallback.error.unwrap().contains("等待重新整理"));
 }
+
+#[tokio::test]
+async fn cancellation_covers_buffered_claimed_and_materialized_batches() {
+    for phase in ["buffered", "claimed", "materialized"] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("db")).unwrap();
+        let s = source("cancel", true, true);
+        db.save_source(&s, None).await.unwrap();
+        let (held, _) = add(&db, &s, "request", "Retained original").await;
+        assert_eq!(db.job(&held.id).await.unwrap().status, "buffered");
+        let claim = if phase != "buffered" {
+            db.claim_external_batch(now_ms() + 6000).await.unwrap()
+        } else {
+            None
+        };
+        let late = if phase == "materialized" {
+            db.finish_external_batch(claim.unwrap(), None)
+                .await
+                .unwrap();
+            None
+        } else {
+            claim
+        };
+        assert!(db.cancel_job(&held.id).await.unwrap());
+        assert!(!db.cancel_job(&held.id).await.unwrap());
+        if let Some(claim) = late {
+            assert!(db
+                .finish_external_batch(claim, None)
+                .await
+                .unwrap()
+                .is_none());
+        }
+        assert_eq!(db.job(&held.id).await.unwrap().status, "cancelled");
+        assert!(db
+            .claim_external_batch(now_ms() + 120_000)
+            .await
+            .unwrap()
+            .is_none());
+        let (retry, new) = add(&db, &s, "request", "Retained original").await;
+        assert!(!new);
+        assert_eq!(retry.id, held.id);
+        assert_eq!(retry.status, "cancelled");
+        assert_eq!(
+            db.call(|c| c
+                .query_row("SELECT COUNT(*) FROM events", [], |r| r.get::<_, i64>(0))
+                .map_err(error))
+                .await
+                .unwrap(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn batch_uses_earliest_ttl_and_late_results_cannot_extend_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("db")).unwrap();
+    let s = source("ttl", true, true);
+    db.save_source(&s, None).await.unwrap();
+    let (held, _) = db
+        .ingest(
+            s.clone(),
+            Incoming {
+                body: "First".into(),
+                ttl_seconds: Some(30),
+                ..Default::default()
+            },
+            "event".into(),
+            Some("first".into()),
+            5,
+        )
+        .await
+        .unwrap();
+    let earliest = held.expires_at.unwrap();
+    // A repeated body with no expiry must not extend an earlier request's lifetime.
+    db.ingest(
+        s.clone(),
+        Incoming {
+            body: "First".into(),
+            ttl_seconds: None,
+            ..Default::default()
+        },
+        "event".into(),
+        Some("repeat".into()),
+        5,
+    )
+    .await
+    .unwrap();
+    db.ingest(
+        s.clone(),
+        Incoming {
+            body: "Second".into(),
+            ttl_seconds: Some(300),
+            ..Default::default()
+        },
+        "event".into(),
+        Some("second".into()),
+        5,
+    )
+    .await
+    .unwrap();
+    let claim = db
+        .claim_external_batch(now_ms() + 6000)
+        .await
+        .unwrap()
+        .unwrap();
+    let job = db
+        .finish_external_batch(claim, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.expires_at, Some(earliest));
+    assert_eq!(job.event_ids.len(), 2);
+    let (next, _) = add(&db, &s, "late", "Late original").await;
+    let claim = db
+        .claim_external_batch(now_ms() + 6000)
+        .await
+        .unwrap()
+        .unwrap();
+    let id = next.id.clone();
+    db.call(move |c| {
+        c.execute(
+            "UPDATE external_batch_members SET expires_at=?2 WHERE batch_id=?1",
+            params![id, now_ms() - 1],
+        )
+        .map(|_| ())
+        .map_err(error)
+    })
+    .await
+    .unwrap();
+    assert!(db
+        .finish_external_batch(claim, None)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(db.job(&next.id).await.unwrap().status, "expired");
+}
+
+#[tokio::test]
+async fn expired_collecting_batch_does_not_absorb_new_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("db")).unwrap();
+    let s = source("expired", true, true);
+    db.save_source(&s, None).await.unwrap();
+    let (expired, _) = db
+        .ingest(
+            s.clone(),
+            Incoming {
+                body: "Old".into(),
+                ttl_seconds: Some(0),
+                ..Default::default()
+            },
+            "event".into(),
+            None,
+            5,
+        )
+        .await
+        .unwrap();
+    let (fresh, _) = add(&db, &s, "fresh", "Fresh").await;
+    assert_ne!(expired.id, fresh.id);
+    assert_eq!(db.job(&expired.id).await.unwrap().status, "expired");
+}
+
+#[tokio::test]
+async fn explicit_debounce_off_bypasses_legacy_conversation_merging() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("db")).unwrap();
+    let mut s = source("off", false, true);
+    db.save_source(&s, None).await.unwrap();
+    let input = Incoming {
+        body: "Message".into(),
+        conversation_id: "same".into(),
+        ..Default::default()
+    };
+    let a = db
+        .ingest(s.clone(), input.clone(), "event".into(), None, 5)
+        .await
+        .unwrap()
+        .0;
+    let b = db
+        .ingest(s.clone(), input.clone(), "event".into(), None, 5)
+        .await
+        .unwrap()
+        .0;
+    assert_ne!(a.id, b.id);
+    assert_eq!(a.ready_at, a.created_at);
+    s.config.as_object_mut().unwrap().remove("debounce_enabled");
+    db.save_source(&s, None).await.unwrap();
+    let a = db
+        .ingest(s.clone(), input.clone(), "event".into(), None, 5)
+        .await
+        .unwrap()
+        .0;
+    let b = db
+        .ingest(s, input, "event".into(), None, 5)
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(a.id, b.id); // Existing sources with no explicit flag retain their legacy behavior.
+}
+
+#[tokio::test]
+async fn cancelling_completed_job_keeps_recorded_playback_facts() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("db")).unwrap();
+    let s = source("speech", false, false);
+    db.save_source(&s, None).await.unwrap();
+    let job = db
+        .ingest(
+            s,
+            Incoming {
+                text: "Exact speech".into(),
+                ..Default::default()
+            },
+            "speak".into(),
+            None,
+            0,
+        )
+        .await
+        .unwrap()
+        .0;
+    db.ensure_playback_run(&job.id).await.unwrap();
+    db.complete_job(&job.id).await.unwrap();
+    let before = db.job(&job.id).await.unwrap();
+    assert_eq!(before.playback_history.successes, 1);
+    assert!(!db.cancel_job(&job.id).await.unwrap());
+    let after = db.job(&job.id).await.unwrap();
+    assert_eq!(after.status, "completed");
+    assert_eq!(
+        serde_json::to_value(after.playback_history).unwrap(),
+        serde_json::to_value(before.playback_history).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn legacy_materialized_batches_recover_member_ttl_before_summary_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("db")).unwrap();
+    let s = source("legacy-ttl", true, true);
+    db.save_source(&s, None).await.unwrap();
+    add(&db, &s, "legacy", "Original").await;
+    let batch = db
+        .claim_external_batch(now_ms() + 6000)
+        .await
+        .unwrap()
+        .unwrap();
+    let job = db
+        .finish_external_batch(batch, None)
+        .await
+        .unwrap()
+        .unwrap();
+    db.edit_job(&job.id, |j| {
+        j.expires_at = None;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let attempt = db
+        .claim_summary(&job.id, job.event_ids.clone(), now_ms() + 1)
+        .await
+        .unwrap()
+        .unwrap();
+    let id = job.id.clone();
+    let expiry = now_ms() - 1;
+    db.call(move |c| {
+        c.execute(
+            "UPDATE external_batch_members SET expires_at=?2 WHERE batch_id=?1",
+            params![id, expiry],
+        )
+        .map(|_| ())
+        .map_err(error)
+    })
+    .await
+    .unwrap();
+    assert_eq!(db.job(&job.id).await.unwrap().expires_at, Some(expiry));
+    assert!(!db
+        .save_summary_attempt(
+            &attempt,
+            SummaryResult {
+                content: None,
+                mail_presentations: vec![],
+                output_language: "zh".into(),
+                text: "Late result".into(),
+                covered_event_ids: job.event_ids.clone()
+            }
+        )
+        .await
+        .unwrap());
+    assert_eq!(db.job(&job.id).await.unwrap().status, "expired");
+}

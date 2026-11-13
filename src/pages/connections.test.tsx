@@ -181,7 +181,11 @@ it.each(["notification", "mail", "webhook"])(
       </WorkspaceProvider>
     )
     expect(screen.getAllByRole("button", { name: /添加/ })).toHaveLength(1)
-    expect(screen.queryByRole("button", { name: "添加来源" })).toBeNull()
+    expect(
+      screen.getByRole("button", {
+        name: section === "webhook" ? "添加来源" : "添加",
+      })
+    ).toBeVisible()
   }
 )
 
@@ -620,4 +624,26 @@ it("retains notification form values on save failure", async () => {
   )
   expect(screen.getByLabelText("等待后续消息（秒）")).toHaveValue(45)
   save.mockRestore()
+})
+
+it("uses one add-source entry with AI and batching off", () => {
+  const previous = previewSnapshot.diagnostics.api_running
+  previewSnapshot.diagnostics.api_running = true
+  try {
+    render(
+      <WorkspaceProvider>
+        <ConnectionsPage initialSection="webhook" />
+      </WorkspaceProvider>
+    )
+    fireEvent.click(screen.getByRole("button", { name: "添加来源" }))
+    expect(screen.getByLabelText("来源名称")).toHaveValue("")
+    expect(
+      screen.getByRole("switch", { name: "使用 AI 整理消息" })
+    ).toHaveAttribute("aria-checked", "false")
+    expect(
+      screen.getByRole("switch", { name: "合并短时间内的消息" })
+    ).toHaveAttribute("aria-checked", "false")
+  } finally {
+    previewSnapshot.diagnostics.api_running = previous
+  }
 })

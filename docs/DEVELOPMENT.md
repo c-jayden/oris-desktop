@@ -56,6 +56,29 @@ See [isolated runtime checks](service-refactor/DEVELOPMENT.md) for fixture comma
 [installation](service-refactor/MAC_CUTOVER.md) for later reviewed publication, and
 [TODO.md](service-refactor/TODO.md) for unaccepted native/platform scenarios.
 
+## Editor diagnostics
+
+The current Mac Service/GUI build uses `isolated-release`; `desktop` alone leaves
+its Service entry point disabled and makes reachable backend code appear unused.
+The tracked Zed and VS Code workspace settings enable that feature for both
+rust-analyzer analysis and Clippy checks. They retain diagnostics and use the
+same single-worker/no-debug-symbol Cargo policy as the command-line checks.
+Reload the Rust language server if an editor retains diagnostics from the old graph.
+`app/tasks.rs` owns background-task cancellation/draining and is not dead code.
+
+Use the feature-qualified commands above when checking the application. The
+legacy non-isolated client graph is not the installed Service configuration;
+changing Cargo's default features would also change its data-directory behavior.
+The default-feature test graph still has its own TOML dev dependency for config
+serialization tests.
+
+The small `src-tauri/patches/imap-proto` dependency patch removes deprecated macro
+expression semicolons without upgrading the IMAP API or disabling a warning.
+See its README and retained upstream licenses.
+
+References: [Zed Rust configuration](https://zed.dev/docs/languages/rust),
+[Cargo dependency overrides](https://doc.rust-lang.org/cargo/reference/overriding-dependencies.html).
+
 ## Documentation entry points
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): current executable and data ownership.

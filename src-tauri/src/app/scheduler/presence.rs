@@ -134,6 +134,7 @@ pub(super) async fn presence_loop(core: Arc<Core>) {
         rt.camera.preview_active = rt.camera.manual_preview_pending
             || snapshot["camera_preview_active"].as_bool().unwrap_or(false);
         rt.presence.camera_busy = snapshot["camera_busy"].as_bool().unwrap_or(false);
+        rt.presence.output_muted = snapshot["output_muted"].as_bool().unwrap_or(false);
         rt.presence.microphone_busy = snapshot["microphone_busy"].as_bool().unwrap_or(false);
         rt.presence.microphone_status = snapshot["microphone_status"]
             .as_str()

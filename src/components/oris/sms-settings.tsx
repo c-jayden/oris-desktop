@@ -179,7 +179,17 @@ export function SmsSettings({ onConfigureAI }: { onConfigureAI?: () => void }) {
               {t("累计")}
               {Number((access.counts as Record<string, unknown>).failed)}{" "}
               {t(
-                "条识别失败，已跳过且不会自动重试。若数量继续增加，请检查 AI 配置与连接。"
+                "条历史识别失败，保留计数且不补播旧短信。若新短信继续失败，请查看下方原因或检查 AI 配置。"
+              )}
+              {typeof (access.counts as Record<string, unknown>)
+                .last_failure === "string" && (
+                <span className="mt-2 block">
+                  {t(
+                    String(
+                      (access.counts as Record<string, unknown>).last_failure
+                    )
+                  )}
+                </span>
               )}
             </AlertDescription>
           </Alert>

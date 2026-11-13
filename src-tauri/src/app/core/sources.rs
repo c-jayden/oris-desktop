@@ -170,6 +170,8 @@ impl Core {
                 ..Default::default()
             })
             .map_err(|e| e.to_string())?
+        } else if kind == "webhook" {
+            json!({"debounce_enabled": false})
         } else {
             json!({})
         };
@@ -344,6 +346,25 @@ impl Core {
         source = self.db.save_source(&source, None).await?;
         self.changed();
         Ok(source)
+    }
+    pub async fn source_token(&self, id: &str) -> Result<Value, String> {
+        let source = self.db.source(id).await?;
+        if source.kind != "webhook" {
+            return Err("此来源不使用访问令牌".into());
+        }
+        let token = source.config["token_env"]
+            .as_str()
+            .and_then(secrets::environment_secret)
+            .ok_or("旧令牌未保留明文，请从原调用工具取回；现有连接不受影响")?;
+        if self
+            .db
+            .authenticate(&token)
+            .await?
+            .is_none_or(|saved| saved.id != id)
+        {
+            return Err("已保存令牌与来源不一致，请检查来源配置".into());
+        }
+        Ok(json!({"token": token}))
     }
     // Replace a source token. The previous token will no longer work.
     pub async fn rotate_token(&self, id: &str) -> Result<Value, String> {

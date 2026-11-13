@@ -25,8 +25,11 @@ pub const METHODS: &[&str] = &[
     "create_source",
     "save_source",
     "rotate_source_token",
+    "get_source_token",
     "delete_source",
     "submit_speech",
+    "create_reminder",
+    "get_reminders",
     "job_action",
     "player_action",
     "presence_action",
@@ -240,6 +243,17 @@ pub async fn invoke(core: &Arc<Core>, method: &str, params: Value) -> Result<Val
             serde_json::to_value(actions::save_source(actions::App::new(core), p.source).await?)
                 .map_err(|_| "Response serialization failed".into())
         }
+        "get_source_token" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Params {
+                id: String,
+            }
+            let p: Params =
+                serde_json::from_value(params).map_err(|_| "Invalid action parameters")?;
+            serde_json::to_value(actions::get_source_token(actions::App::new(core), p.id).await?)
+                .map_err(|_| "Response serialization failed".into())
+        }
         "rotate_source_token" => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
@@ -261,6 +275,24 @@ pub async fn invoke(core: &Arc<Core>, method: &str, params: Value) -> Result<Val
                 serde_json::from_value(params).map_err(|_| "Invalid action parameters")?;
             serde_json::to_value(actions::delete_source(actions::App::new(core), p.id).await?)
                 .map_err(|_| "Response serialization failed".into())
+        }
+        "get_reminders" => {
+            serde_json::to_value(actions::get_reminders(actions::App::new(core)).await?)
+                .map_err(|_| "Response serialization failed".into())
+        }
+        "create_reminder" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Params {
+                text: String,
+                at: i64,
+            }
+            let p: Params =
+                serde_json::from_value(params).map_err(|_| "Invalid action parameters")?;
+            serde_json::to_value(
+                actions::create_reminder(actions::App::new(core), p.text, p.at).await?,
+            )
+            .map_err(|_| "Response serialization failed".into())
         }
         "submit_speech" => {
             #[derive(Deserialize)]

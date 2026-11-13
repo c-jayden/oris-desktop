@@ -136,6 +136,12 @@ pub async fn save_source(core: App<'_>, source: Source) -> Result<Value, String>
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn get_source_token(core: App<'_>, id: String) -> Result<Value, String> {
+    core.call("get_source_token", serde_json::json!({"id":id}))
+        .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn rotate_source_token(
     core: App<'_>,
     id: String,
@@ -157,6 +163,16 @@ pub async fn delete_source(
 ) -> Result<Value, String> {
     core.call_revision("delete_source", serde_json::json!({"id":id}), revision)
         .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn create_reminder(core: App<'_>, text: String, at: i64) -> Result<Value, String> {
+    core.call("create_reminder", serde_json::json!({"text":text,"at":at}))
+        .await
+}
+#[tauri::command]
+pub async fn get_reminders(core: App<'_>) -> Result<Value, String> {
+    core.call("get_reminders", serde_json::json!({})).await
 }
 
 #[tauri::command(rename_all = "snake_case")]

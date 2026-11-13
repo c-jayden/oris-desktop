@@ -17,6 +17,7 @@ import { useWorkspace } from "@/lib/workspace"
 import { AutomationsPage } from "@/pages/automations"
 import { ConnectionsPage } from "@/pages/connections"
 import { InboxPage } from "@/pages/inbox"
+import { RemindersPage } from "@/pages/reminders"
 import { SettingsPage } from "@/pages/settings"
 import { CircleAlert } from "lucide-react"
 
@@ -109,6 +110,8 @@ export function WorkspaceContent({
           initialSection={route.section}
           onBlockingChange={setSourceDialogOpen}
         />
+      ) : route.page === "reminders" ? (
+        <RemindersPage />
       ) : route.page === "automations" ? (
         <AutomationsPage />
       ) : (

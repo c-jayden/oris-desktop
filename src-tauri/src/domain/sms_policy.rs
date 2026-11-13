@@ -39,8 +39,8 @@ pub fn semantic_excluded(
     if topics.is_empty() {
         return Ok(false);
     }
-    let value: serde_json::Value =
-        serde_json::from_str(content).map_err(|_| "短信主题判断格式无效")?;
+    let value: serde_json::Value = serde_json::from_str(super::content::model_json_text(content))
+        .map_err(|_| "短信主题判断格式无效")?;
     let decision = value.get("exclusion").ok_or("短信缺少主题排除判断")?;
     let excluded = decision["exclude"]
         .as_bool()
@@ -119,7 +119,14 @@ pub fn evidence(message: &Message) -> MailMessage {
     }
 }
 pub fn parse(content: &str, message: &Message) -> Result<Analysis, String> {
-    let result = parse_analysis(content, &evidence(message))?;
+    // Exclusion belongs to SMS routing, not the strict shared mail analysis schema.
+    let mut value: serde_json::Value =
+        serde_json::from_str(super::content::model_json_text(content))
+            .map_err(|_| "短信分类格式无效")?;
+    if let Some(object) = value.as_object_mut() {
+        object.remove("exclusion");
+    }
+    let result = parse_analysis(&value.to_string(), &evidence(message))?;
     if !message.body.contains(&result.evidence)
         || result
             .purpose
@@ -216,6 +223,21 @@ mod tests {
         assert!(semantic_excluded("{}", &promo, &topics).is_err());
         let unrelated = message("【测试服务】包裹已送到取件点。");
         assert!(!semantic_excluded(&allowed, &unrelated, &topics).unwrap());
+    }
+    #[test]
+    fn sms_exclusion_envelope_does_not_break_strict_analysis() {
+        let m = message("【测试服务】验证码 482916，5分钟内有效。");
+        let raw = json!({"category":"low","summary":"登录验证码","reason":"验证码","evidence":"验证码","deadline":null,"purpose":{"kind":"verification_code","evidence":"验证码","substantive_notice":false},"verification":{"code":"482916","evidence":"验证码 482916","valid_for_seconds":300,"expiry_evidence":"5分钟内有效"},"exclusion":{"exclude":false,"topic":null,"evidence":null}});
+        let fenced = format!("```json\n{raw}\n```");
+        assert!(!semantic_excluded(&fenced, &m, &["推广".into()]).unwrap());
+        let analysis = parse(&fenced, &m).unwrap();
+        assert!(matches!(
+            decide(&m, &analysis, m.received_at),
+            Decision::Code(_)
+        ));
+        let mut invalid = raw;
+        invalid["unexpected"] = json!(true);
+        assert!(parse(&invalid.to_string(), &m).is_err());
     }
     #[test]
     fn exclusions_override_codes_and_important_notices_and_are_empty_by_default() {

@@ -30,6 +30,28 @@ fn policy(source: &Source) -> String {
     ))
     .unwrap_or_default()
 }
+fn expires_at(c: &Connection, id: &str) -> Result<Option<i64>, String> {
+    c.query_row(
+        "SELECT MIN(expires_at) FROM external_batch_members WHERE batch_id=?1",
+        [id],
+        |row| row.get(0),
+    )
+    .map_err(error)
+}
+
+// Older materialized batches omitted the deadline. Enforce retained member TTLs
+// on reads and commits without rewriting history during offline installation.
+pub(super) fn apply_expiry(c: &Connection, job: &mut Job) -> Result<(), String> {
+    if job.kind == "webhook_batch" && job.replay_of.is_none() {
+        let member_expiry = expires_at(c, &job.id)?;
+        job.expires_at = match (job.expires_at, member_expiry) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+    }
+    Ok(())
+}
+
 fn virtual_job(c: &Connection, id: &str) -> Result<Job, String> {
     let (source, first, due, state): (String, i64, i64, String) = c
         .query_row(
@@ -76,7 +98,7 @@ fn virtual_job(c: &Connection, id: &str) -> Result<Job, String> {
         updated_at: first,
         ready_at: due,
         merge_until: due,
-        expires_at: None,
+        expires_at: expires_at(c, id)?,
         handled: false,
     })
 }
@@ -117,7 +139,9 @@ pub(super) fn stage(
         if let Some((id, first, old, count, due)) = candidate {
             let (members,chars):(i64,i64)=c.query_row("SELECT COUNT(*),COALESCE(SUM(length(json_extract(e.data,'$.body'))+length(json_extract(e.data,'$.title'))),0) FROM external_batch_members m JOIN events e ON e.id=m.event_id WHERE m.batch_id=?1",[&id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(error)?;
             let duplicate:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM external_batch_members WHERE batch_id=?1 AND content_hash=?2)",params![id,content],|r|r.get(0)).map_err(error)?;
-            let full = count >= MAX_REQUESTS
+            let expired = expires_at(c, &id)?.is_some_and(|at| at <= now);
+            let full = expired
+                || count >= MAX_REQUESTS
                 || due <= now
                 || first + max_wait <= now
                 || policy(&decode::<Source>(old)?) != policy(source)
@@ -128,8 +152,8 @@ pub(super) fn stage(
                             > MAX_TEXT));
             if full {
                 c.execute(
-                    "UPDATE external_batches SET state='ready',due_at=?2 WHERE id=?1",
-                    params![id, now],
+                    "UPDATE external_batches SET state=?3,due_at=?2 WHERE id=?1",
+                    params![id, now, if expired { "expired" } else { "ready" }],
                 )
                 .map_err(error)?;
             } else {
@@ -142,7 +166,7 @@ pub(super) fn stage(
     c.execute("INSERT INTO external_batches(id,source_id,state,first_at,last_at,due_at,source_json,priority,request_count) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1) ON CONFLICT(id) DO UPDATE SET last_at=excluded.last_at,due_at=excluded.due_at,request_count=request_count+1,priority=CASE WHEN excluded.priority='urgent' THEN 'urgent' ELSE priority END",params![id,source.id,if filtered{"filtered"}else{"collecting"},first,now,due,encode(source)?,event.priority]).map_err(error)?;
     let duplicate:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM external_batch_members WHERE batch_id=?1 AND content_hash=?2)",params![id,content],|r|r.get(0)).map_err(error)?;
     if duplicate {
-        c.execute("UPDATE external_batch_members SET repetitions=repetitions+1,expires_at=CASE WHEN expires_at IS NULL OR ?3 IS NULL THEN NULL ELSE MAX(expires_at,?3) END WHERE batch_id=?1 AND content_hash=?2",params![id,content,expires]).map_err(error)?;
+        c.execute("UPDATE external_batch_members SET repetitions=repetitions+1,expires_at=CASE WHEN expires_at IS NULL THEN ?3 WHEN ?3 IS NULL THEN expires_at ELSE MIN(expires_at,?3) END WHERE batch_id=?1 AND content_hash=?2",params![id,content,expires]).map_err(error)?;
     } else {
         c.execute(
             "INSERT INTO events(id,source_id,created_at,data) VALUES(?1,?2,?3,?4)",
@@ -191,6 +215,56 @@ fn contents(c: &Connection, id: &str, now: i64) -> Result<(Vec<EventRecord>, Str
     Ok((events, original))
 }
 impl Database {
+    pub async fn cancel_job(&self, id: &str) -> Result<bool, String> {
+        let id = id.to_owned();
+        self.call(move |c| {
+            let tx = c.transaction().map_err(error)?;
+            let raw: Option<String> = tx
+                .query_row("SELECT data FROM jobs WHERE id=?1", [&id], |r| r.get(0))
+                .optional()
+                .map_err(error)?;
+            if let Some(raw) = raw {
+                let mut job: Job = decode(raw)?;
+                if job.terminal() {
+                    return Ok(false);
+                }
+                job.status = "cancelled".into();
+                job.wait_reason = None;
+                job.summary_retry.attempt_id = None;
+                job.summary_retry.started_at = None;
+                job.updated_at = now_ms();
+                write_job(&tx, &job)?;
+                briefings::after_job_edit(&tx, &job)?;
+                tx.execute(
+                    "UPDATE external_batches SET state='cancelled',claim=NULL WHERE id=?1",
+                    [&id],
+                )
+                .map_err(error)?;
+            } else {
+                let state: String = tx
+                    .query_row(
+                        "SELECT state FROM external_batches WHERE id=?1",
+                        [&id],
+                        |r| r.get(0),
+                    )
+                    .map_err(error)?;
+                if !matches!(
+                    state.as_str(),
+                    "collecting" | "ready" | "recovering" | "processing"
+                ) {
+                    return Ok(false);
+                }
+                tx.execute(
+                    "UPDATE external_batches SET state='cancelled',claim=NULL WHERE id=?1",
+                    [&id],
+                )
+                .map_err(error)?;
+            }
+            tx.commit().map_err(error)?;
+            Ok(true)
+        })
+        .await
+    }
     pub async fn recover_external_batches(&self) -> Result<(), String> {
         self.call(|c|c.execute("UPDATE external_batches SET state='recovering',claim=NULL,due_at=?1 WHERE state='processing'",[now_ms()]).map(|_|()).map_err(error)).await
     }
@@ -203,6 +277,7 @@ impl Database {
             let raw:Option<String>=tx.query_row("SELECT data FROM sources WHERE id=?1",[source_id],|r|r.get(0)).optional().map_err(error)?;
             let Some(raw)=raw else{tx.execute("UPDATE external_batches SET state='cancelled' WHERE id=?1",[id]).map_err(error)?;continue};
             let source:Source=decode(raw)?;
+            if expires_at(&tx,&id)?.is_some_and(|at|at<=now){tx.execute("UPDATE external_batches SET state='expired',claim=NULL WHERE id=?1",[id]).map_err(error)?;continue;}
             if state=="collecting"&&due>now&&policy(&source)==policy(&decode::<Source>(old)?){continue;}
             let (events,_)=contents(&tx,&id,now)?;
             if events.is_empty(){tx.execute("UPDATE external_batches SET state='expired' WHERE id=?1",[id]).map_err(error)?;continue;}
@@ -252,8 +327,9 @@ impl Database {
             };
             let source: Source = decode(raw)?;
             let now = now_ms();
+            let expires = expires_at(&tx, &batch.id)?;
             let (events, original) = contents(&tx, &batch.id, now)?;
-            if events.is_empty() {
+            if expires.is_some_and(|at| at <= now) || events.is_empty() {
                 tx.execute(
                     "UPDATE external_batches SET state='expired',claim=NULL WHERE id=?1",
                     [batch.id],
@@ -344,7 +420,7 @@ impl Database {
                 updated_at: now,
                 ready_at: now,
                 merge_until: now,
-                expires_at: None,
+                expires_at: expires,
                 handled: false,
             };
             write_job(&tx, &job)?;

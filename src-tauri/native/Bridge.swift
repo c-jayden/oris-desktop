@@ -400,6 +400,33 @@ public func orisNativeInitialize() {
   }
 }
 
+// Read output state without changing the user's mute or volume preferences.
+private func systemOutputMuted() -> Bool {
+  guard
+    let device = audioUInt32(
+      AudioObjectID(kAudioObjectSystemObject),
+      selector: kAudioHardwarePropertyDefaultOutputDevice
+    ).value,
+    device != kAudioObjectUnknown
+  else { return true }
+  if audioUInt32(
+    device, selector: kAudioDevicePropertyMute,
+    scope: kAudioDevicePropertyScopeOutput
+  ).value == 1 {
+    return true
+  }
+  var address = AudioObjectPropertyAddress(
+    mSelector: kAudioDevicePropertyVolumeScalar,
+    mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+  var volume: Float32 = 1
+  var size = UInt32(MemoryLayout<Float32>.size)
+  if AudioObjectGetPropertyData(device, &address, 0, nil, &size, &volume) == noErr {
+    return volume <= 0
+  }
+  // Fixed-volume digital outputs may expose neither scalar volume nor mute.
+  return false
+}
+
 @_cdecl("oris_native_snapshot")
 public func orisNativeSnapshot() -> UnsafeMutablePointer<CChar>? {
   let inputTypes: [CGEventType] = [
@@ -422,6 +449,7 @@ public func orisNativeSnapshot() -> UnsafeMutablePointer<CChar>? {
     withState {
       [
         "client_active": clientActive,
+        "output_muted": systemOutputMuted(),
         "locked": locked || sleeping || displaySleeping || sessionLocked(),
         "idle_seconds": idle,
         "input_source_pid": inputPID, "input_is_synthetic": synthetic,

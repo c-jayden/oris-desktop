@@ -28,6 +28,7 @@ src-tauri/resources/oris-native-*/
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
+!.vscode/settings.json
 .idea
 .DS_Store
 *.suo
@@ -43,3 +44,6 @@ codex-hook.json
 
 # Local formatter cache
 .ruff_cache/
+
+# Standalone tests of the library patch use the main shared target cache.
+src-tauri/patches/imap-proto/Cargo.lock

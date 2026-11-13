@@ -352,6 +352,16 @@ impl Database {
             {
                 return Ok(false);
             }
+            external_batches::apply_expiry(&tx, &mut job)?;
+            if job.expires_at.is_some_and(|at| at <= now_ms()) {
+                job.status = "expired".into();
+                job.summary_retry.attempt_id = None;
+                job.summary_retry.started_at = None;
+                job.wait_reason = None;
+                write_job(&tx, &job)?;
+                tx.commit().map_err(error)?;
+                return Ok(false);
+            }
             if job.kind == "briefing" {
                 let visible_events = mail_visibility::visible_event_ids(&tx, &job)?;
                 let expected: HashSet<_> = visible_events.iter().collect();

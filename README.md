@@ -154,6 +154,21 @@ YuNet/SFace owner comparison runs locally. Preview and enrollment use the select
 camera, do not store raw images, and stop when their session ends. A regular camera
 is not Face ID, Windows Hello or a liveness guarantee.
 
+### Reminders and audible playback
+
+The Reminders page creates a one-time reminder from text and a local date/time.
+Reminders use the Service's existing durable queue and survive restarts. They
+wait for presence and audible output, including after sleep or shutdown; they
+do not wake a sleeping or powered-off computer. **In 10 minutes** changes only
+that reminder. **Done** records completion separately from speech completion.
+Existing externally scheduled plans are not imported or modified. Voice replies
+and recurring local schedules are not part of this interface.
+
+On macOS, the default output's mute/zero-volume state blocks automatic and manual
+speech, as does zero ORIS speech volume. Muting during playback requeues the
+unfinished segment. ORIS never changes system volume. Restoring sound still
+respects presence, lock, meeting and quiet-hour rules.
+
 ### Fixed scripts
 
 Optional rules select a fixed executable and arguments for `message.received`,
@@ -161,31 +176,87 @@ Optional rules select a fixed executable and arguments for `message.received`,
 JSON on stdin, never an executable command. Runs have time/output limits and
 visible results. These hooks are not a durable assistant execution engine.
 
-## Local API
+## Local HTTP API
 
-Default: `http://127.0.0.1:17653`; optional LAN binding is configurable.
-Every route requires a source Bearer token. Browser-origin requests are rejected.
-Tokens are source-scoped and stored as hashes. Reception continues while muted,
-away or history-locked.
+Default address: `http://127.0.0.1:17653`. Use the actual address shown in
+**Connections → External requests**, since an installation can use another port.
+The HTTP API is the external integration boundary. GUI/CLI owner commands keep
+their existing private local transport; they are not forwarded through HTTP.
 
-```bash
-curl http://127.0.0.1:17653/v1/speak \
-  -H "Authorization: Bearer YOUR_SOURCE_TOKEN" \
+### Occasional speech
+
+Use **Add source** to create a reusable integration. **Token & examples** reads
+the existing credential without rotating it and can copy a complete speech
+example. New external sources start with AI and batching disabled. Enable the
+local listener in Connection settings if it is off. Credentials remain private;
+legacy hash-only credentials cannot be reconstructed from their hash.
+
+Every route requires a source Bearer token, including health checks.
+Browser-origin requests are rejected. Authentication uses token hashes; the
+source credential is retained separately in the private local configuration.
+No anonymous endpoint is provided. Reception continues while muted, away or
+history-locked, but playback still obeys presence, quiet hours and system locks.
+
+```sh
+# Set ORIS_HTTP_TOKEN privately; never paste it into a report or repository.
+ORIS_HTTP_BASE="http://127.0.0.1:17653"
+# Generate once for a NEW logical message. Keep it unchanged when retrying curl.
+REQUEST_ID="$(uuidgen)"
+curl --fail-with-body "$ORIS_HTTP_BASE/v1/speak" \
+  -H "Authorization: Bearer $ORIS_HTTP_TOKEN" \
+  -H "Idempotency-Key: $REQUEST_ID" \
   -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: first-example' \
-  -d '{"text":"The deployment is ready.","ttl_seconds":3600}'
-
-curl http://127.0.0.1:17653/v1/events \
-  -H "Authorization: Bearer YOUR_SOURCE_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"event_id":"build-123","title":"Deployment update","body":"The preview is ready.","conversation_id":"project-a"}'
+  --data '{"text":"Code cleanup is complete.","ttl_seconds":3600}'
 ```
 
-Both return `202 {"job_id":"...","status":"..."}` after persistence, not after
-speech. Query `GET /v1/jobs/{id}` or cancel through
-`POST /v1/jobs/{id}/cancel` with the same source token. Same idempotency key/body
-returns the original job; changed content conflicts. Text is limited to 10,000
-characters, requests to 256 KB. Default expiry is 24 hours, capped at seven days.
+`/v1/speak` preserves the exact text and bypasses event AI/batching. A `202`
+response with `job_id` confirms persistence, not audio completion. Query the ID
+with the same source token:
+
+```sh
+curl --fail-with-body "$ORIS_HTTP_BASE/v1/jobs/$JOB_ID" \
+  -H "Authorization: Bearer $ORIS_HTTP_TOKEN"
+curl --fail-with-body -X POST "$ORIS_HTTP_BASE/v1/jobs/$JOB_ID/cancel" \
+  -H "Authorization: Bearer $ORIS_HTTP_TOKEN"
+```
+
+The response retains `job_id`, `status`, `wait_reason`, `error`, `handled`,
+`created_at` and `updated_at`, and includes `expires_at`, `playback_completed`,
+`completed_at` and `playback_history`. Times are Unix milliseconds.
+`playback_completed: true` and `completed_at` report a saved successful playback;
+an earlier unknown history is explicitly marked in `playback_history`.
+Cancellation covers buffered, preparing and queued work and prevents late AI
+results from reviving it. It cannot undo scripts or other effects that already ran.
+It cancels the whole returned batch ID when requests
+were combined. A completed/expired/skipped job remains terminal; cancellation
+returns its actual status and `cancelled: false` instead of rewriting history.
+Records can become unavailable after configured history retention.
+
+### Long-term integrations
+
+Create a dedicated source when a tool needs its own credentials, filters or AI
+policy. Post structured content to `/v1/events` with a stable `event_id` derived
+from the caller's event, and optionally a `conversation_id`. It is queued for
+source-controlled organization; disabling AI retains it without automatically
+reading the raw body. Newly created sources default to batching off. Explicitly
+disabling batching also disables legacy conversation merging. Older sources
+with no saved batching flag retain their legacy global merge-window behavior.
+
+Use either `Idempotency-Key` or `event_id` consistently. The header takes
+precedence if both are supplied. Retrying the same source, ID and payload returns
+the original job; changing content with the same ID returns `409`. Use a new ID
+for a new event, not a fixed example ID for every request. An uncertain HTTP
+outcome is a retry of the same intent, not a reason to generate another ID.
+
+Text is limited to 10,000 characters and requests to 256 KB. TTL defaults to
+24 hours and finite values are capped at seven days; explicit `null` retains
+the existing no-expiry behavior. Combined requests use the earliest finite
+member expiry, including repeated content. The whole batch expires at that
+point, before preparation or playback; originals remain subject to history
+retention. A newly arriving request does not revive an expired batch.
+
+See [Codex hook variants](docs/CODEX_HOOK.md) for the distinction between exact
+completion notices and integrations that forward content for AI organization.
 
 ## Later validation and distribution
 
@@ -194,9 +265,10 @@ pnpm install --frozen-lockfile
 pnpm lint
 pnpm typecheck
 pnpm test
-cargo test --manifest-path src-tauri/Cargo.toml
-pnpm tauri dev
-pnpm tauri build
+python3 scripts/cargo-low-disk.py test --no-default-features --features isolated-release --lib
+# Use a disposable Service dataset for GUI development.
+ORIS_SERVICE_DATA_DIR=/absolute/fixture pnpm tauri dev --features isolated-release
+pnpm tauri build --features isolated-release
 ```
 
 Run the relevant platform preparation first. These are future validation steps,

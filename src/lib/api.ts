@@ -212,6 +212,8 @@ export const api = {
       kind,
     }),
   saveSource: (source: Source) => command<Source>("save_source", { source }),
+  sourceToken: (id: string) =>
+    command<{ token: string }>("get_source_token", { id }),
   rotateToken: (id: string, revision?: number) =>
     command<{ token: string }>("rotate_source_token", { id, revision }),
   deleteSource: (id: string, revision?: number) =>
@@ -219,6 +221,9 @@ export const api = {
   recheckSms: () => command<void>("recheck_sms"),
   notificationApps: () => command<NotificationApp[]>("get_notification_apps"),
   sample: (text: string) => command<Job>("submit_sample", { text }),
+  reminders: () => command<Job[]>("get_reminders"),
+  createReminder: (text: string, at: number) =>
+    command<Job>("create_reminder", { text, at }),
   speak: (text: string) => command<Job>("submit_speech", { text }),
   job: (id: string, action: JobAction) =>
     command<void>("job_action", { id, action }),

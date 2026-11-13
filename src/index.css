@@ -47,6 +47,9 @@
 
 /* Default light-theme colors used by all components. */
 :root {
+  /* Portaled hints must remain above feedback, including toast controls. */
+  --layer-feedback: 100;
+  --layer-tooltip: 110;
   color-scheme: light;
   --background: #ffffff;
   --foreground: #25232b;
@@ -339,7 +342,7 @@
   position: fixed;
   right: 20px;
   bottom: 90px;
-  z-index: 100;
+  z-index: var(--layer-feedback);
   width: min(380px, calc(100vw - 40px));
   display: flex;
   flex-direction: column;
@@ -3064,4 +3067,20 @@ html[lang="en"] .brand-subtitle {
 }
 .inbox-tools > .reading-segment {
   margin-inline: 4px 10px;
+}
+
+/* One reusable HTTP entry point, followed by independently configured sources. */
+.http-quickstart {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-block: 16px;
+  padding-block: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.http-quickstart > div:first-child {
+  flex: 1 1 320px;
+  min-width: 0;
 }

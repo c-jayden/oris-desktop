@@ -1,6 +1,10 @@
 //! Persisted message queries, ingestion and job actions.
 use super::*;
 impl Database {
+    pub async fn reminders(&self) -> Result<Vec<Job>, String> {
+        self.call(|c| list_json(c, "SELECT data FROM jobs WHERE json_extract(data,'$.kind')='reminder' AND COALESCE(json_extract(data,'$.deleted'),0)=0 ORDER BY json_extract(data,'$.handled'),json_extract(data,'$.ready_at') DESC LIMIT 500")).await
+    }
+
     // The visible list projects grouped or filtered records; stored originals remain separate.
     pub async fn jobs(&self) -> Result<Vec<Job>, String> {
         self.call(|c| {
@@ -226,7 +230,7 @@ impl Database {
                 }
             }
             let now = now_ms();
-            let merge_seconds = if source.kind=="notification" {crate::domain::notification_policy::debounce_seconds(&source)} else {merge_seconds};
+            let merge_seconds = if source.kind=="notification" {crate::domain::notification_policy::debounce_seconds(&source)} else if source.kind=="webhook" && source.config.get("debounce_enabled").and_then(serde_json::Value::as_bool)==Some(false) {0} else {merge_seconds};
             let body = if kind == "speak" { input.text.clone() }
                 else if !input.body.trim().is_empty() { input.body.clone() }
                 else if !input.text.trim().is_empty() { input.text.clone() }
@@ -263,13 +267,17 @@ impl Database {
                 }
             }
             // A new batch gets a fixed deadline. New messages must not keep delaying it forever.
-            let ready = now + if !filtered && kind == "event" && priority == "normal" { (merge_seconds*1000) as i64 } else { 0 };
+            let ready = input.reminder_at.unwrap_or(now + if !filtered && kind == "event" && priority == "normal" { (merge_seconds*1000) as i64 } else { 0 });
             let creates_job=merged.is_none();
             let job_title = if source.kind=="notification" {crate::domain::notification_policy::event_sender(&source,&ev).unwrap_or_else(||title.clone())} else {title.clone()};
             let mut j = merged.unwrap_or_else(|| Job { replay_of:None,playback_run_id:String::new(),playback_history:Default::default(), content:Default::default(), speech:Default::default(), summary_retry: Default::default(), mail_presentations: Vec::new(), output_language: input.notice_language.clone(),
                 summary_event_ids: Vec::new(), summary_mode: None, archived: false, deleted: false,
                 id:uuid::Uuid::new_v4().to_string(), source_id:source.id.clone(), source_name:source.name.clone(), kind:if input.mail_notice.is_some(){"mail_notice".into()}else{kind.clone()}, title:job_title, text:String::new(), original_text:String::new(), event_ids:vec![], status:"queued".into(), wait_reason:None, error:None, priority:priority.clone(), sensitivity:sensitivity.clone(), created_at:now, updated_at:now, ready_at:ready, merge_until:ready, expires_at:input.ttl_seconds.map(|s| now+(s.min(604800)*1000) as i64), handled:false,
             });
+            if !creates_job && source.kind=="webhook" {
+                let incoming_expiry=input.ttl_seconds.map(|s|now+(s.min(604800)*1000) as i64);
+                j.expires_at=match (j.expires_at,incoming_expiry) { (Some(a),Some(b))=>Some(a.min(b)),(a,b)=>a.or(b) };
+            }
             if source.kind=="notification" && !creates_job { j.ready_at=ready; j.merge_until=ready; }
             if !j.original_text.is_empty() { j.original_text.push_str("\n\n"); }
             j.original_text.push_str(&body);

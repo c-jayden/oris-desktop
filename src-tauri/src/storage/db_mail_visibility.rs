@@ -204,6 +204,7 @@ pub(super) fn visible_event_ids(c: &Connection, job: &Job) -> Result<Vec<String>
 }
 // Projection only: original evidence and old stored text are never rewritten.
 pub(super) fn project(c: &Connection, mut job: Job) -> Result<Option<Job>, String> {
+    external_batches::apply_expiry(c, &mut job)?;
     if job.kind == "speak" {
         return Ok(Some(job));
     }

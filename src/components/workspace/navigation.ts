@@ -1,6 +1,6 @@
 import { t } from "@/lib/i18n"
 // Define page and settings-section metadata used by the workspace navigation.
-import { History, Inbox, Plug, Settings, Workflow } from "lucide-react"
+import { Bell, History, Inbox, Plug, Settings, Workflow } from "lucide-react"
 
 export const pages = [
   {
@@ -12,6 +12,16 @@ export const pages = [
       return t("让 ORIS 把新消息和离开期间的事情说给你听。")
     },
     icon: Inbox,
+  },
+  {
+    id: "reminders",
+    get title() {
+      return t("提醒")
+    },
+    get description() {
+      return t("记下一件事，在合适的时候提醒你。")
+    },
+    icon: Bell,
   },
   {
     id: "history",

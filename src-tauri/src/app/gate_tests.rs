@@ -166,3 +166,16 @@ fn language_gate_covers_late_audio_and_derived_replay_even_with_manual_grant() {
         .unwrap()
         .contains("过长"));
 }
+
+#[test]
+fn system_mute_and_zero_speech_volume_block_even_manual_playback() {
+    let (mut settings, mut runtime) = present();
+    runtime.manual_grant = Some("one".into());
+    runtime.presence.output_muted = true;
+    assert!(gate(&settings, &runtime, &job(false), false).is_some());
+    runtime.presence.output_muted = false;
+    settings.speech.volume = 0.0;
+    assert!(gate(&settings, &runtime, &job(false), false).is_some());
+    settings.speech.volume = 0.5;
+    assert!(gate(&settings, &runtime, &job(false), false).is_none());
+}

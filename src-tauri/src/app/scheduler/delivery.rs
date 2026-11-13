@@ -41,6 +41,9 @@ pub(super) async fn delivery_loop(core: Arc<Core>) {
 
 async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
     let settings = core.settings.read().await.clone();
+    core.runtime.lock().await.presence.output_muted = native::snapshot()["output_muted"]
+        .as_bool()
+        .unwrap_or(false);
     {
         let mut rt = core.runtime.lock().await;
         if rt.refresh.running
@@ -60,7 +63,12 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
             rt.refresh.running = false;
         }
         let available = crate::app::core::automatic_block_reason(&settings, &rt).is_none()
-            || (rt.manual_batch && !rt.muted && !rt.presence.locked && !rt.user_paused);
+            || (rt.manual_batch
+                && !rt.muted
+                && !rt.presence.locked
+                && !rt.presence.output_muted
+                && settings.speech.volume > 0.0
+                && !rt.user_paused);
         let start_backlog = !available && rt.delivery_available != Some(false);
         rt.delivery_available = Some(available);
         if start_backlog {
@@ -490,6 +498,11 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
             .is_ok_and(|source| source_allows_speech(&source, &latest.kind));
         let reason = if latest.text != job.text || latest.output_language != job.output_language {
             Some("播报内容已更新，等待重新准备".into())
+        } else if native::snapshot()["output_muted"]
+            .as_bool()
+            .unwrap_or(false)
+        {
+            Some("系统或播报音量已静音，等待恢复声音".into())
         } else if native::snapshot()["locked"].as_bool().unwrap_or(true) {
             Some("电脑已锁屏或休眠".into())
         } else {

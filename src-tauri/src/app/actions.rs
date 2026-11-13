@@ -133,6 +133,10 @@ pub async fn save_source(core: App<'_>, source: Source) -> Result<Source, String
     core.require_history_unlocked().await?;
     core.save_source(source).await
 }
+pub async fn get_source_token(core: App<'_>, id: String) -> Result<Value, String> {
+    core.require_history_unlocked().await?;
+    core.source_token(&id).await
+}
 pub async fn rotate_source_token(core: App<'_>, id: String) -> Result<Value, String> {
     core.require_history_unlocked().await?;
     core.rotate_token(&id).await
@@ -166,6 +170,37 @@ pub async fn delete_source(core: App<'_>, id: String) -> Result<(), String> {
     core.changed();
     Ok(())
 }
+pub async fn create_reminder(core: App<'_>, text: String, at: i64) -> Result<Job, String> {
+    core.require_history_unlocked().await?;
+    let text = text.trim().to_owned();
+    if text.is_empty() || text.chars().count() > 1000 {
+        return Err("请输入 1 到 1000 字的提醒内容".into());
+    }
+    if at <= now_ms() || at > now_ms() + 366 * 86_400_000_i64 {
+        return Err("请选择未来一年内的提醒时间".into());
+    }
+    let source = core.db.source("local-ui").await?;
+    core.inner()
+        .ingest(
+            source,
+            Incoming {
+                title: text.chars().take(80).collect(),
+                text,
+                reminder_at: Some(at),
+                ttl_seconds: None,
+                ..Default::default()
+            },
+            "reminder",
+            None,
+        )
+        .await
+}
+
+pub async fn get_reminders(core: App<'_>) -> Result<Vec<Job>, String> {
+    core.require_history_unlocked().await?;
+    core.db.reminders().await
+}
+
 pub async fn submit_speech(core: App<'_>, text: String) -> Result<Job, String> {
     core.inner().submit_speech(text).await
 }

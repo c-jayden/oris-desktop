@@ -87,13 +87,13 @@ it("returns after the user closes the newly created token dialog, not before", a
     </WorkspaceProvider>
   )
   fireEvent.click(screen.getByRole("button", { name: "引导首页" }))
-  fireEvent.click(screen.getByRole("button", { name: "添加" }))
+  fireEvent.click(screen.getByRole("button", { name: "添加来源" }))
   fireEvent.change(screen.getByLabelText("来源名称"), {
     target: { value: "Test app" },
   })
   fireEvent.click(screen.getByRole("button", { name: "保存来源" }))
   expect(
-    await screen.findByRole("dialog", { name: "保存这个访问令牌" })
+    await screen.findByRole("dialog", { name: "访问令牌" })
   ).toBeInTheDocument()
   expect(screen.queryByRole("button", { name: "引导首页" })).toBeNull()
   fireEvent.click(screen.getByRole("button", { name: "已保存" }))

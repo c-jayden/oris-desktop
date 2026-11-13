@@ -1,7 +1,7 @@
 // Local HTTP API for other apps. Each source has its own token and jobs.
 use crate::{
     app::core::Core,
-    domain::model::{Incoming, Source},
+    domain::model::{Incoming, Job, Source},
 };
 use axum::{
     extract::{ConnectInfo, DefaultBodyLimit, Extension, Path, Request, State},
@@ -189,12 +189,18 @@ async fn speak(
 ) -> Response {
     ingest(state, source, headers, input, "speak").await
 }
+fn job_status(job: &Job) -> Value {
+    json!({"job_id":job.id,"status":job.status,"wait_reason":job.wait_reason,"error":job.error,"handled":job.handled,"created_at":job.created_at,"updated_at":job.updated_at,"expires_at":job.expires_at,"playback_completed":job.playback_history.successes>0,"completed_at":job.playback_history.last_success,"playback_history":job.playback_history})
+}
 async fn job(
     State(state): State<ApiState>,
     Extension(source): Extension<Source>,
     Path(id): Path<String>,
 ) -> Response {
-    match state.core.db.job(&id).await{Ok(j)if j.source_id==source.id=>Json(json!({"job_id":j.id,"status":j.status,"wait_reason":j.wait_reason,"error":j.error,"handled":j.handled,"created_at":j.created_at,"updated_at":j.updated_at})).into_response(),_=>failure(StatusCode::NOT_FOUND,"Job not found")}
+    match state.core.db.job(&id).await {
+        Ok(j) if j.source_id == source.id => Json(job_status(&j)).into_response(),
+        _ => failure(StatusCode::NOT_FOUND, "Job not found"),
+    }
 }
 async fn cancel(
     State(state): State<ApiState>,
@@ -203,8 +209,19 @@ async fn cancel(
 ) -> Response {
     match state.core.db.job(&id).await {
         Ok(j) if j.source_id == source.id => {
-            match state.core.job_action(id, "cancel".into(), false).await {
-                Ok(()) => Json(json!({"status":"cancelled"})).into_response(),
+            match state
+                .core
+                .job_action(id.clone(), "cancel".into(), false)
+                .await
+            {
+                Ok(()) => match state.core.db.job(&id).await {
+                    Ok(current) if current.source_id == source.id => {
+                        let mut status = job_status(&current);
+                        status["cancelled"] = json!(current.status == "cancelled");
+                        Json(status).into_response()
+                    }
+                    _ => failure(StatusCode::NOT_FOUND, "Job not found"),
+                },
                 Err(e) => failure(StatusCode::CONFLICT, e),
             }
         }

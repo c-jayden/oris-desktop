@@ -1,71 +1,71 @@
 # Codex to ORIS
 
-A global Codex Stop hook forwards allowlisted session IDs to the local ORIS
-`/v1/events` endpoint. It sends the last assistant message, not the full
-transcript. Requests use an isolated `codex-hook` source, no per-event cloud
-summary by default, and a session/turn-derived idempotency key.
+HTTP is the external integration boundary. Occasional completion speech needs
+only a reusable source token and `/v1/speak`; it does not require installing a
+hook or creating a one-use source. See the [HTTP quick start](../README.md#local-http-api).
+The GUI and CLI continue to use their private owner connection internally.
 
-The hook is an event integration: absence or mute can place its events into a
-later recovery briefing. Such a briefing uses the configured summary service.
-Clients that need the assistant's exact wording should use `/v1/speak` instead.
-A legacy sensitivity value in an existing hook payload is accepted for
-compatibility and normalized; it does not introduce a separate playback class.
+## Metadata-only completion template
 
-## Existing macOS installer
+`scripts/hooks/oris_completion.py` sends a fixed completion notice through
+`/v1/speak`. It does not send `last_assistant_message`, transcript content or file
+contents. Stop means a turn ended, not that a task succeeded.
 
-The current installer uses a macOS application-support path. It has not been
-adapted or accepted as a Windows hook installer.
+The template hashes session/turn identifiers, deduplicates them in SQLite, and
+combines repeated turns in the same session after 10 quiet seconds, with a
+60-second maximum wait. Its fixed notice bypasses ORIS event batching and AI,
+so it does not apply two debounce stages. Claims are persisted before sending;
+a failed send is recorded as failed, not automatically retried as an offline
+outbox. `202` means accepted only, never proven playback.
 
-```sh
-python3 scripts/hooks/install.py --session YOUR_CODEX_SESSION_ID
-```
+This is a local template, not a generic installer. Its endpoint and
+`TOKEN_VARIABLE` must match the listener and dedicated source on the target
+machine. Preferences use `~/.codex/hooks/oris-notification-preferences.json`;
+queue state uses `~/.codex/hooks/oris-notifications/state.sqlite`. Keep those
+private runtime files and credentials outside Git. Installing or trusting a
+Codex hook remains an explicit user action; this application does not change
+that trust state.
 
-Use `--endpoint http://127.0.0.1:PORT` if ORIS uses another local port.
-Only loopback HTTP addresses are accepted. The installer preserves unrelated
-hooks and backs up an existing hook file. It replaces this integration's
-session selection with the requested session.
+## Legacy content-forwarding adapter
 
-Local files on macOS:
+`scripts/hooks/codex_to_oris.py` is a different integration. It sends the last
+assistant message from the Stop payload, up to its existing 6,000-character
+limit, to `/v1/events`; it does not read the transcript file. It allowlists
+session IDs and derives a stable event ID from the session and turn. It ignores
+recursive Stop events and missing turn/final-message fields. Its legacy
+`sensitivity` field is compatibility data, not sender-only privacy protection.
 
-- `~/.codex/hooks.json`: command registration.
-- `~/Library/Application Support/com.jaydenh.oris/codex-hook.json`: session
-  allowlist, endpoint and source token, written with mode 0600.
+The content adapter follows the source's AI and event-merge policies. With AI
+disabled, events remain available but their raw bodies are not automatically
+spoken. An exact completion notice should use `/v1/speak` instead of enabling AI
+merely to make that notice audible.
 
-The updated ORIS app synchronizes its dedicated source when run. In Codex Hooks
-settings, review and trust the hook definition. The installer does not change
-trust state. Keep the source token out of chats and Git. Other Codex sessions
-return without a request; edit `session_ids` in the local config only when
-multiple sessions are intentionally allowed.
+`scripts/hooks/install.py` configures this legacy content adapter, not the
+metadata-only template. It writes a macOS application-support config and updates
+only its own entries in `~/.codex/hooks.json`, backing up that hook file. The
+current isolated Service reads `ORIS_CODEX_HOOK_TOKEN` from its explicit private
+environment store; the legacy installer file alone does not configure it.
+Do not present that installer as a complete setup for the current Service.
+Windows hook installation has not been accepted on a real device.
 
-## Semantics and failure behavior
+## Request identity and verification
 
-- Stop means a turn ended; it does not prove that a business task succeeded.
-  The event title is "Codex · 本轮处理结束".
-- Already-continued Stop events and events without a turn ID/final message are
-  ignored. Other hooks that continue a turn can affect when Stop fires.
-- A 202 response means ORIS persisted the event, not that speech finished.
-- ORIS must be running with its local API and this source enabled. Delivery
-  failures show a concise warning and do not block or restart Codex. This
-  integration has no offline retry outbox.
-- Activity, mute, quiet schedule and lock/sleep state determine when speech can
-  start. Optional camera assistance and history locking are independent
-  features; neither is an installation prerequisite.
-- Installation alone is not operational acceptance: Codex must trust the hook
-  and the updated ORIS app must be running.
+Preserve the same event ID and identical payload when retrying a transport
+failure. A new logical event needs a new ID. Reusing a cancelled request's ID
+returns its existing cancelled job instead of creating new speech. Do not add
+an `Idempotency-Key` that changes on every retry while retaining a stable event
+ID; the header has precedence.
 
-## Validation boundary
+Use `GET /v1/jobs/{id}` with the same source token to inspect waiting reasons and
+saved playback facts. `playback_completed` and `completed_at` distinguish actual
+recorded completion from acceptance. Presence, mute, quiet hours, microphone
+protection and system locks can delay delivery; a hook must not override them.
 
-The historical hook tests use synthetic messages, fake tokens and a temporary
-loopback server, without sending real conversations. Four isolated tests were
-recorded as passing in the previous macOS handoff.
-
-For a later authorized validation pass:
+The isolated tests use synthetic payloads and temporary state:
 
 ```sh
 python3 -m unittest discover -s scripts/hooks -p 'test_*.py'
 ```
 
-No tests, hook installation, real conversation forwarding or application launch
-was performed during the September 26 source-only review.
-
-Reference: [Codex Hooks documentation](https://learn.chatgpt.com/docs/hooks).
+These tests do not install hooks, forward real conversations or prove physical
+audio playback. Never describe a generic Stop notice as proof of task success.

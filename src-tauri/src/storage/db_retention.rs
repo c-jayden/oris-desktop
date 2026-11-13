@@ -5,7 +5,7 @@ impl Database {
         self.call(|c| {
             let tx = c.transaction().map_err(error)?;
             receipts::retire_all(&tx)?;
-            tx.execute_batch("DELETE FROM mail_language_cache;DELETE FROM external_batches;DELETE FROM mail_visibility;DELETE FROM mail_review_scope_delivery;DELETE FROM mail_review_members;DELETE FROM mail_reviews;UPDATE mail_ledger SET message_json=NULL,header_json=NULL,body_state='expired',body_error=NULL,analysis_json=NULL,error=NULL,claimed_run=NULL,reminded_at=NULL,analysis_state=CASE WHEN analysis_state='done' THEN 'expired' ELSE 'pending' END;DELETE FROM briefing_members;DELETE FROM events;DELETE FROM jobs;UPDATE control_operations SET state='cancelled' WHERE principal='automation' AND state='accepted';UPDATE automation_dispatches SET rule_json=NULL,payload_json=NULL;DELETE FROM automation_runs;DELETE FROM meta WHERE key IN ('backlog_pending','backlog_episode');").map_err(error)?;
+            tx.execute_batch("DELETE FROM mail_language_cache;DELETE FROM external_batches;DELETE FROM mail_visibility;DELETE FROM mail_review_scope_delivery;DELETE FROM mail_review_members;DELETE FROM mail_reviews;UPDATE mail_ledger SET message_json=NULL,header_json=NULL,body_state='expired',body_error=NULL,analysis_json=NULL,error=NULL,claimed_run=NULL,reminded_at=NULL,analysis_state=CASE WHEN analysis_state='done' THEN 'expired' ELSE 'pending' END;DELETE FROM briefing_members;DELETE FROM events WHERE NOT EXISTS(SELECT 1 FROM jobs j,json_each(j.data,'$.event_ids') ids WHERE ids.value=events.id AND json_extract(j.data,'$.kind')='reminder');DELETE FROM jobs WHERE json_extract(data,'$.kind')!='reminder';UPDATE control_operations SET state='cancelled' WHERE principal='automation' AND state='accepted';UPDATE automation_dispatches SET rule_json=NULL,payload_json=NULL;DELETE FROM automation_runs;DELETE FROM meta WHERE key IN ('backlog_pending','backlog_episode');").map_err(error)?;
             tx.commit().map_err(error)
         }).await
     }
@@ -24,7 +24,7 @@ impl Database {
                 .map_err(error)?;
             tx.execute("DELETE FROM briefing_members WHERE briefing_job_id IN (SELECT id FROM jobs WHERE created_at<?1 AND COALESCE(json_extract(data,'$.archived'),0)=0 AND COALESCE(json_extract(data,'$.deleted'),0)=0 AND status IN ('completed','cancelled','skipped','expired'))", [cutoff]).map_err(error)?;
             tx.execute(
-                "DELETE FROM jobs WHERE created_at<?1 AND COALESCE(json_extract(data,'$.archived'),0)=0 AND COALESCE(json_extract(data,'$.deleted'),0)=0 AND status IN ('completed','cancelled','skipped','expired') AND NOT EXISTS (SELECT 1 FROM briefing_members bm WHERE bm.original_job_id=jobs.id OR bm.briefing_job_id=jobs.id)",
+                "DELETE FROM jobs WHERE NOT (json_extract(data,'$.kind')='reminder' AND COALESCE(json_extract(data,'$.handled'),0)=0 AND status!='cancelled') AND created_at<?1 AND COALESCE(json_extract(data,'$.archived'),0)=0 AND COALESCE(json_extract(data,'$.deleted'),0)=0 AND status IN ('completed','cancelled','skipped','expired') AND NOT EXISTS (SELECT 1 FROM briefing_members bm WHERE bm.original_job_id=jobs.id OR bm.briefing_job_id=jobs.id)",
                 [cutoff],
             )
             .map_err(error)?;

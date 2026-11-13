@@ -331,3 +331,24 @@ fn throttling_respects_bounded_server_backoff() {
     assert_eq!(retry_delay_ms(1, &failure), Some(300_000));
     assert_eq!(retry_delay_ms(3, &failure), None);
 }
+
+#[tokio::test]
+async fn summary_finishing_after_ttl_does_not_enter_playback_queue() {
+    let (_dir, db, job) = fixture().await;
+    let attempt = db
+        .claim_summary(&job.id, job.event_ids.clone(), now_ms() + 1)
+        .await
+        .unwrap()
+        .unwrap();
+    db.edit_job(&job.id, |j| {
+        j.expires_at = Some(now_ms() - 1);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(!db
+        .save_summary_attempt(&attempt, summary(&attempt))
+        .await
+        .unwrap());
+    assert_eq!(db.job(&job.id).await.unwrap().status, "expired");
+}

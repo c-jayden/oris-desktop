@@ -572,6 +572,33 @@
         "src-tauri/src/app/commands.rs",
         "src-tauri/src/app/actions.rs"
       ]
+    },
+    "get_source_token": {
+      "entry": "service",
+      "boundary": "Authenticated local control; history unlock required.",
+      "effect": "Read the existing source-scoped token after history unlock; verify its current authentication binding; never rotate or persist plaintext in operation history.",
+      "evidence": [
+        "src-tauri/src/app/actions.rs",
+        "src-tauri/src/control/dispatch.rs"
+      ]
+    },
+    "get_reminders": {
+      "entry": "service",
+      "boundary": "Authenticated local control; history unlock required.",
+      "effect": "Read up to 500 local reminder jobs after history unlock.",
+      "evidence": [
+        "src-tauri/src/app/actions.rs",
+        "src-tauri/src/control/dispatch.rs"
+      ]
+    },
+    "create_reminder": {
+      "entry": "service",
+      "boundary": "Authenticated local control; history unlock required.",
+      "effect": "Atomically persist one scheduled reminder in the existing durable queue; no immediate playback or schedule changes.",
+      "evidence": [
+        "src-tauri/src/app/actions.rs",
+        "src-tauri/src/control/dispatch.rs"
+      ]
     }
   }
 }

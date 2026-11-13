@@ -359,6 +359,8 @@ pub struct Presence {
     pub idle_seconds: f64,
     pub camera_permission: String,
     pub camera_busy: bool,
+    #[serde(default)]
+    pub output_muted: bool,
     pub microphone_busy: bool,
     pub microphone_status: String,
     pub accessibility: bool,
@@ -381,6 +383,7 @@ impl Default for Presence {
             idle_seconds: 0.0,
             camera_permission: "unknown".into(),
             camera_busy: false,
+            output_muted: false,
             microphone_busy: false,
             microphone_status: "unknown".into(),
             accessibility: false,
@@ -413,6 +416,8 @@ impl Default for Playback {
 // Input from an external caller. Validate it and apply source rules before saving.
 pub struct Incoming {
     #[serde(skip)]
+    pub reminder_at: Option<i64>,
+    #[serde(skip)]
     pub notification_time: Option<i64>,
     #[serde(skip)]
     pub mail_date: Option<String>,
@@ -434,6 +439,7 @@ pub struct Incoming {
 impl Default for Incoming {
     fn default() -> Self {
         Self {
+            reminder_at: None,
             notification_time: None,
             mail_date: None,
             text: String::new(),

@@ -384,7 +384,7 @@ async fn useful_service_notice_enters_shared_queue_but_failures_do_not() {
         })
         .await
         .unwrap(),
-        Prepared::Failed
+        Prepared::Failed(_)
     ));
     assert_eq!(db.jobs().await.unwrap().len(), 1);
 }
@@ -457,7 +457,7 @@ async fn semantic_exclusion_precedes_codes_and_allowed_mentions_survive_queue_fi
         })
         .await
         .unwrap(),
-        Prepared::Failed
+        Prepared::Failed(_)
     ));
     assert_eq!(db.jobs().await.unwrap().len(), 1);
 }

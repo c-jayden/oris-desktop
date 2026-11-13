@@ -23,7 +23,7 @@ pub enum Prepared {
     Duplicate,
     Excluded,
     Skipped,
-    Failed,
+    Failed(String),
     Classified(crate::domain::mail_review::Analysis),
 }
 pub async fn prepare<F, Fut>(
@@ -56,10 +56,10 @@ where
             db.sms_finish(&message.guid, "excluded").await?;
             Ok(Prepared::Excluded)
         }
-        Err(_) => {
+        Err(reason) => {
             db.sms_finish(&message.guid, "classification_failed")
                 .await?;
-            Ok(Prepared::Failed)
+            Ok(Prepared::Failed(reason))
         }
     }
 }
@@ -175,8 +175,23 @@ async fn tick(core: &Arc<Core>, source: &Source) -> Result<(), String> {
                 ),
             )
             .await
-            .map_err(|_| "timeout".to_string())?
-            .map_err(|_| "classification failed".to_string())
+            .map_err(|_| "短信分类超时".to_string())?
+            .map_err(|error| {
+                if error.content {
+                    "短信分类结果格式或原文依据无效".to_string()
+                } else {
+                    match error.failure.kind {
+                        crate::domain::summary_retry::FailureKind::Authentication => {
+                            "短信分类服务认证失败"
+                        }
+                        crate::domain::summary_retry::FailureKind::RateLimited => {
+                            "短信分类服务额度不足或请求过频"
+                        }
+                        _ => "短信分类服务暂不可用，请检查配置与连接",
+                    }
+                    .to_string()
+                }
+            })
         })
         .await?
         {
@@ -189,8 +204,13 @@ async fn tick(core: &Arc<Core>, source: &Source) -> Result<(), String> {
                 counts.skipped += 1;
                 continue;
             }
-            Prepared::Failed => {
+            Prepared::Failed(reason) => {
                 counts.failed += 1;
+                log::warn!(
+                    "SMS_CLASSIFICATION_FAILED category={}",
+                    crate::app::diagnostics::category(&reason)
+                );
+                counts.last_failure = Some(reason);
                 continue;
             }
             Prepared::Classified(analysis) => analysis,

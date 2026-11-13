@@ -8,6 +8,8 @@ pub struct SmsCounts {
     pub classified: u64,
     pub unsupported: u64,
     pub failed: u64,
+    #[serde(default)]
+    pub last_failure: Option<String>,
     pub skipped: u64,
 }
 pub(super) fn initialize(c: &Connection) -> Result<(), String> {

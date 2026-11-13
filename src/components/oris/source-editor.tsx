@@ -99,7 +99,7 @@ export function SourceEditor({
     source?.config.sender_only === true
   )
   const [summary, setSummary] = useState(
-    source?.summary_enabled ?? kind !== "notification"
+    source?.summary_enabled ?? (kind !== "notification" && kind !== "webhook")
   )
   const [debounce, setDebounce] = useState(
     source?.config.debounce_enabled === true ||

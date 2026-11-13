@@ -13,6 +13,7 @@ import {
   CalendarClock,
   Check,
   Clock3,
+  CircleHelp,
   Pause,
   Play,
   Plus,
@@ -20,6 +21,13 @@ import {
   Trash2,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  PopoverTitle,
+  PopoverDescription,
+} from "@/components/ui/popover"
 
 import { ReminderEditor } from "@/components/oris/reminder-editor"
 import { api, desktopAvailable, type Job } from "@/lib/api"
@@ -104,6 +112,27 @@ export function RemindersPage() {
           ))}
         </TabsList>
         <div className="reminder-create-actions">
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("提醒规则")}
+                title={t("提醒规则")}
+              >
+                <CircleHelp />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end">
+              <PopoverTitle>{t("提醒规则")}</PopoverTitle>
+              <PopoverDescription>
+                {t(
+                  "静音、离开或电脑休眠时保留待播提醒，恢复后继续。延后只影响当次，不改变重复计划。"
+                )}
+              </PopoverDescription>
+            </PopoverContent>
+          </Popover>
+
           <Button variant="outline" size="sm" onClick={() => setEditor("ai")}>
             <Sparkles data-icon="inline-start" />
             {t("一句话创建")}
@@ -284,14 +313,6 @@ export function RemindersPage() {
             ))}
           </div>
         )}
-        <div className="reminder-footnote">
-          <Clock3 />
-          <p>
-            {t(
-              "静音、离开或电脑休眠时保留待播提醒，恢复后继续。延后只影响当次，不改变重复计划。"
-            )}
-          </p>
-        </div>
       </TabsContent>
       {editor && (
         <ReminderEditor

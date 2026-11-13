@@ -3111,7 +3111,6 @@ html[lang="en"] .brand-subtitle {
   gap: 20px;
   flex-wrap: wrap;
   padding-bottom: 18px;
-  border-bottom: 1px solid var(--border);
 }
 .reminder-create-actions {
   display: flex;
@@ -3200,21 +3199,6 @@ html[lang="en"] .brand-subtitle {
 .reminder-row-buttons {
   display: flex;
   gap: 5px;
-}
-.reminder-footnote {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin-top: 22px;
-  font-size: 11px;
-  color: var(--muted-foreground);
-  line-height: 1.8;
-}
-.reminder-footnote svg {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-  margin-top: 2px;
 }
 .reminder-editor {
   width: min(520px, 100vw) !important;

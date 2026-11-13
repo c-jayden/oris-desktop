@@ -1984,5 +1984,6 @@
   "正在整理…": "Preparing…",
   "补充并重新生成": "Generate with these details",
   "生成提醒计划": "Generate reminder plans",
-  "一次提醒、每天多个时刻，或每隔一段时间重复。也可以用一句话描述，让 AI 帮你安排。": "Remind once, at multiple daily times or at a regular interval. Or describe your plans and let AI prepare them."
+  "一次提醒、每天多个时刻，或每隔一段时间重复。也可以用一句话描述，让 AI 帮你安排。": "Remind once, at multiple daily times or at a regular interval. Or describe your plans and let AI prepare them.",
+  "提醒规则": "Reminder behavior"
 }

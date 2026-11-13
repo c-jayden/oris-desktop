@@ -75,6 +75,7 @@ impl Database {
             let tx=c.transaction().map_err(error)?;
             revisions::deleted(&tx,"source",&id,expected)?;mail_drafts::remove_draft(&tx,&id)?;
             automation::cancel_pending(&tx,None,Some(&id))?;
+            reminders::cancel_source(&tx,&id)?;
             tx.execute("DELETE FROM sources WHERE id=?1",[&id]).map_err(error)?;
             let mut st=tx.prepare("SELECT data FROM jobs WHERE source_id=?1 AND status NOT IN ('completed','cancelled','skipped','expired')").map_err(error)?;
             let rows=st.query_map([&id],|r|r.get::<_,String>(0)).map_err(error)?.collect::<Result<Vec<_>,_>>().map_err(error)?;drop(st);

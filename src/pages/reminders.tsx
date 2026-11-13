@@ -1,36 +1,50 @@
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
+import {
+  Empty,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  EmptyDescription,
+} from "@/components/ui/empty"
+import { cn } from "@/lib/utils"
 import { useCallback, useEffect, useRef, useState } from "react"
-import { Bell, Check, Clock3, Plus, Trash2 } from "lucide-react"
+import {
+  Bell,
+  CalendarClock,
+  Check,
+  Clock3,
+  Pause,
+  Play,
+  Plus,
+  Sparkles,
+  Trash2,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+
+import { ReminderEditor } from "@/components/oris/reminder-editor"
 import { api, desktopAvailable, type Job } from "@/lib/api"
 import { t, appLocale } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
 import { useWorkspace } from "@/lib/workspace"
-
-function initialTime() {
-  const date = new Date(Date.now() + 30 * 60_000)
-  date.setSeconds(0, 0)
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
-    .toISOString()
-    .slice(0, 16)
-}
+import { scheduleLabel, type ReminderPlan } from "@/lib/reminders"
 
 export function RemindersPage() {
   useLanguage()
-  const { perform, pending, snapshot } = useWorkspace()
+  const { perform, pending } = useWorkspace()
   const mounted = useRef(false)
-  const [now, setNow] = useState(() => Date.now())
-  const [items, setItems] = useState<Job[]>([])
-  const [text, setText] = useState("")
-  const [at, setAt] = useState(initialTime)
+  const [plans, setPlans] = useState<ReminderPlan[]>([])
+  const [jobs, setJobs] = useState<Job[]>([])
   const [error, setError] = useState("")
-  const [showCompleted, setShowCompleted] = useState(false)
+  const [view, setView] = useState<"plans" | "pending" | "ended">("plans")
+  const [editor, setEditor] = useState<"manual" | "import" | null>(null)
   const load = useCallback(async () => {
     try {
-      const next = desktopAvailable() ? await api.reminders() : []
+      const [plans, jobs] = desktopAvailable()
+        ? await Promise.all([api.reminderPlans(), api.reminders()])
+        : [[], []]
       if (!mounted.current) return
-      setItems(next)
-      setNow(Date.now())
+      setPlans(plans)
+      setJobs(jobs)
       setError("")
     } catch (error) {
       if (mounted.current) setError(String(error))
@@ -46,119 +60,125 @@ export function RemindersPage() {
       clearInterval(timer)
     }
   }, [load])
+  const active = plans.filter(
+    (plan) => !plan.cancelled && plan.next_at !== null
+  )
+  const ended = plans.filter((plan) => plan.cancelled || plan.next_at === null)
+  const todo = jobs.filter(
+    (job) =>
+      !job.handled &&
+      !job.deleted &&
+      !["cancelled", "skipped", "expired"].includes(job.status)
+  )
+  const visible = view === "ended" ? ended : active
+  const empty = view === "pending" ? !todo.length : !visible.length
   const act = (job: Job, action: "handled" | "snooze" | "cancel") =>
     void perform(`reminder:${job.id}`, async () => {
       await api.job(job.id, action)
       await load()
     })
-  const visible = items
-    .filter(
-      (job) => showCompleted === (job.handled || job.status === "cancelled")
-    )
-    .sort((a, b) => a.ready_at - b.ready_at)
+  const planAct = (plan: ReminderPlan, action: "pause" | "resume" | "cancel") =>
+    void perform(`plan:${plan.id}`, async () => {
+      await api.reminderPlanAction(plan.id, action)
+      await load()
+    })
   return (
-    <div className="content-page">
-      <form
-        className="flex flex-wrap items-end gap-3 border-b pb-6"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void perform("reminder-create", async () => {
-            await api.createReminder(text, new Date(at).getTime())
-            setText("")
-            setAt(initialTime())
-            await load()
-          })
-        }}
-      >
-        <label className="flex min-w-64 flex-1 flex-col gap-2 text-sm">
-          {t("提醒内容")}
-          <Input
-            value={text}
-            maxLength={1000}
-            required
-            placeholder={t("有什么事需要提醒你？")}
-            onChange={(event) => setText(event.target.value)}
-          />
-        </label>
-        <label className="flex flex-col gap-2 text-sm">
-          {t("提醒时间")}
-          <Input
-            type="datetime-local"
-            value={at}
-            required
-            onChange={(event) => setAt(event.target.value)}
-          />
-        </label>
-        <Button disabled={pending.has("reminder-create") || !text.trim()}>
-          <Plus />
-          {t("添加提醒")}
-        </Button>
-        <p className="w-full text-sm text-muted-foreground">
-          {t(
-            "一次性提醒。到时间后等待你在场且声音可用再播报；电脑休眠或关机时无法提醒，恢复后继续等待。"
-          )}
-        </p>
-      </form>
-      {snapshot.presence.output_muted && (
-        <p className="mt-4 text-sm" role="status">
-          {t("系统或播报音量已静音，等待恢复声音")}
-        </p>
-      )}
-      {error && (
-        <p className="mt-4 text-destructive" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="my-5 flex gap-2">
-        <Button
-          variant={!showCompleted ? "secondary" : "ghost"}
-          onClick={() => setShowCompleted(false)}
-        >
-          {t("待完成")}
-        </Button>
-        <Button
-          variant={showCompleted ? "secondary" : "ghost"}
-          onClick={() => setShowCompleted(true)}
-        >
-          {t("已结束")}
-        </Button>
-      </div>
-      {!visible.length ? (
-        <div className="flex items-center gap-3 py-12 text-muted-foreground">
-          <Bell className="size-5" />
-          <p>
-            {showCompleted
-              ? t("还没有已结束的提醒")
-              : t("暂时没有待完成的提醒")}
-          </p>
+    <Tabs
+      className="content-page reminders-page"
+      value={view}
+      onValueChange={(value) => setView(value as typeof view)}
+    >
+      <div className="reminder-toolbar">
+        <TabsList variant="line" className="gap-5" aria-label={t("提醒视图")}>
+          {(
+            [
+              ["plans", t("提醒计划"), active.length],
+              ["pending", t("待处理"), todo.length],
+              ["ended", t("已结束"), ended.length],
+            ] as const
+          ).map(([id, label, count]) => (
+            <TabsTrigger key={id} value={id}>
+              {label}
+              {count > 0 && <span>{count}</span>}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <div className="reminder-create-actions">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setEditor("import")}
+          >
+            <Sparkles data-icon="inline-start" />
+            {t("导入 AI 计划")}
+          </Button>
+          <Button size="sm" onClick={() => setEditor("manual")}>
+            <Plus data-icon="inline-start" />
+            {t("新建提醒")}
+          </Button>
         </div>
-      ) : (
-        <div className="divide-y">
-          {visible.map((job) => (
-            <div
-              key={job.id}
-              className="flex flex-wrap items-center gap-4 py-5"
-            >
-              <div className="min-w-48 flex-1">
-                <p className="font-medium break-words">{job.text}</p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {new Date(job.ready_at).toLocaleString(appLocale())} ·{" "}
-                  {job.handled
-                    ? t("已完成")
-                    : job.status === "cancelled"
-                      ? t("已取消")
-                      : job.status === "completed"
-                        ? t("已播报，待完成")
-                        : job.ready_at > now
-                          ? t("等待提醒时间")
-                          : job.wait_reason || t("等待播报")}
+      </div>
+      <TabsContent value={view}>
+        {error && (
+          <p className="text-sm text-destructive" role="alert">
+            {error}
+          </p>
+        )}
+        {empty ? (
+          <Empty className="reminder-empty">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <CalendarClock />
+              </EmptyMedia>
+              <EmptyTitle>
+                <h2>
+                  {view === "pending"
+                    ? t("没有待处理的提醒")
+                    : view === "ended"
+                      ? t("还没有结束的计划")
+                      : t("让要记住的事，按时出现")}
+                </h2>
+              </EmptyTitle>
+              <EmptyDescription>
+                <p>
+                  {view === "plans"
+                    ? t(
+                        "一次提醒、每天多个时刻，或每隔一段时间重复。也可以把 AI 整理的计划一次导入。"
+                      )
+                    : view === "pending"
+                      ? t(
+                          "到时间的提醒会出现在这里。播报后，仍由你决定完成或稍后提醒。"
+                        )
+                      : t("取消或安排完全部次数的计划会保留在这里。")}
                 </p>
-              </div>
-              {!showCompleted && (
-                <div className="flex flex-wrap gap-2">
+              </EmptyDescription>
+            </EmptyHeader>
+            {view === "plans" && (
+              <Button variant="outline" onClick={() => setEditor("manual")}>
+                <Plus data-icon="inline-start" />
+                {t("创建第一项提醒")}
+              </Button>
+            )}
+          </Empty>
+        ) : view === "pending" ? (
+          <div className="reminder-list">
+            {todo.map((job) => (
+              <article key={job.id} className="reminder-row">
+                <div className="reminder-row-symbol">
+                  <Bell />
+                </div>
+                <div className="reminder-row-main">
+                  <h3>{job.title || job.text}</h3>
+                  <p>
+                    {job.status === "completed"
+                      ? t("已播报，待完成")
+                      : job.wait_reason || t("等待播报")}
+                  </p>
+                </div>
+                <div className="reminder-row-buttons">
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="ghost"
                     disabled={pending.has(`reminder:${job.id}`)}
                     onClick={() => act(job, "snooze")}
                   >
@@ -171,24 +191,119 @@ export function RemindersPage() {
                     disabled={pending.has(`reminder:${job.id}`)}
                     onClick={() => act(job, "handled")}
                   >
-                    <Check />
+                    <Check data-icon="inline-start" />
                     {t("已完成")}
                   </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label={t("取消提醒")}
-                    disabled={pending.has(`reminder:${job.id}`)}
-                    onClick={() => act(job, "cancel")}
-                  >
-                    <Trash2 />
-                  </Button>
                 </div>
-              )}
-            </div>
-          ))}
+              </article>
+            ))}
+          </div>
+        ) : (
+          <div className="reminder-list">
+            {visible.map((plan) => (
+              <article
+                key={plan.id}
+                className={cn("reminder-row", plan.paused && "is-paused")}
+              >
+                <div className="reminder-row-symbol">
+                  {plan.paused ? <Pause /> : <CalendarClock />}
+                </div>
+                <div className="reminder-row-main">
+                  <h3>
+                    {plan.title}
+                    {plan.paused && (
+                      <span className="reminder-paused-label">
+                        {t("已暂停")}
+                      </span>
+                    )}
+                  </h3>
+                  <p>
+                    {scheduleLabel(plan.schedule)}
+                    {plan.end?.count
+                      ? ` · ${t("已安排 {0} / {1} 次", [plan.emitted, plan.end.count])}`
+                      : plan.schedule.kind !== "once"
+                        ? ` · ${t("持续重复")}`
+                        : ""}
+                  </p>
+                  {plan.end?.until && (
+                    <p>
+                      {t("结束于 {0}", [
+                        new Date(plan.end.until).toLocaleDateString(
+                          appLocale()
+                        ),
+                      ])}
+                    </p>
+                  )}
+                </div>
+                <div className="reminder-next">
+                  <span>
+                    {plan.cancelled
+                      ? t("已取消")
+                      : plan.next_at === null
+                        ? t("已安排完")
+                        : plan.paused
+                          ? t("恢复后继续安排")
+                          : t("下次提醒")}
+                  </span>
+                  {plan.next_at !== null && !plan.cancelled && !plan.paused && (
+                    <time dateTime={new Date(plan.next_at).toISOString()}>
+                      {new Date(plan.next_at).toLocaleString(appLocale(), {
+                        month: "short",
+                        day: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </time>
+                  )}
+                </div>
+                {view !== "ended" && (
+                  <div className="reminder-row-buttons">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      disabled={pending.has(`plan:${plan.id}`)}
+                      aria-label={t(plan.paused ? "恢复 {0}" : "暂停 {0}", [
+                        plan.title,
+                      ])}
+                      title={t(plan.paused ? "恢复计划" : "暂停计划")}
+                      onClick={() =>
+                        planAct(plan, plan.paused ? "resume" : "pause")
+                      }
+                    >
+                      {plan.paused ? <Play /> : <Pause />}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      disabled={pending.has(`plan:${plan.id}`)}
+                      aria-label={t("取消 {0} 的后续提醒", [plan.title])}
+                      title={t("取消后续提醒")}
+                      onClick={() => planAct(plan, "cancel")}
+                    >
+                      <Trash2 />
+                    </Button>
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+        <div className="reminder-footnote">
+          <Clock3 />
+          <p>
+            {t(
+              "静音、离开或电脑休眠时保留待播提醒，恢复后继续。延后只影响当次，不改变重复计划。"
+            )}
+          </p>
         </div>
+      </TabsContent>
+      {editor && (
+        <ReminderEditor
+          mode={editor}
+          onClose={() => setEditor(null)}
+          onCreated={load}
+        />
       )}
-    </div>
+    </Tabs>
   )
 }

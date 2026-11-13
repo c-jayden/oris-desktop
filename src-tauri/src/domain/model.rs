@@ -277,7 +277,7 @@ pub fn replay_title(title: &str) -> String {
 }
 impl Job {
     pub fn requires_output_language(&self) -> bool {
-        self.kind != "speak" || !self.output_language.is_empty()
+        !matches!(self.kind.as_str(), "speak" | "reminder") || !self.output_language.is_empty()
     }
     pub fn terminal(&self) -> bool {
         matches!(

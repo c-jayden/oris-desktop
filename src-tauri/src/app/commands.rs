@@ -633,3 +633,30 @@ pub async fn get_automation_run(core: App<'_>, id: String) -> Result<Value, Stri
     core.call("automations.run", serde_json::json!({"id":id}))
         .await
 }
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_reminder_plans(core: App<'_>) -> Result<Value, String> {
+    core.call("get_reminder_plans", serde_json::json!({})).await
+}
+#[tauri::command(rename_all = "snake_case")]
+pub async fn preview_reminder_batch(core: App<'_>, batch: Value) -> Result<Value, String> {
+    core.call("preview_reminder_batch", serde_json::json!({"batch":batch}))
+        .await
+}
+#[tauri::command(rename_all = "snake_case")]
+pub async fn create_reminder_batch(core: App<'_>, batch: Value) -> Result<Value, String> {
+    core.call("create_reminder_batch", serde_json::json!({"batch":batch}))
+        .await
+}
+#[tauri::command(rename_all = "snake_case")]
+pub async fn reminder_plan_action(
+    core: App<'_>,
+    id: String,
+    action: String,
+) -> Result<Value, String> {
+    core.call(
+        "reminder_plan_action",
+        serde_json::json!({"id":id,"action":action}),
+    )
+    .await
+}

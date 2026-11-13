@@ -31,20 +31,24 @@ export function WorkspaceHeader({
         </p>
       </div>
       <div className="topbar-actions">
-        <BusyButton
-          variant="outline"
-          busy={pending.has("check-and-speak") || snapshot.refresh.running}
-          onClick={() => void perform("check-and-speak", api.checkAndSpeak)}
-        >
-          <RefreshCw data-icon="inline-start" />
-          {t("检查并播报")}
-        </BusyButton>
+        {currentPage.id !== "reminders" && (
+          <BusyButton
+            variant="outline"
+            busy={pending.has("check-and-speak") || snapshot.refresh.running}
+            onClick={() => void perform("check-and-speak", api.checkAndSpeak)}
+          >
+            <RefreshCw data-icon="inline-start" />
+            {t("检查并播报")}
+          </BusyButton>
+        )}
         {!locked && (
           <>
-            <Button variant="outline" onClick={onSpeak}>
-              <Plus data-icon="inline-start" />
-              {t("说一句话")}
-            </Button>
+            {currentPage.id !== "reminders" && (
+              <Button variant="outline" onClick={onSpeak}>
+                <Plus data-icon="inline-start" />
+                {t("说一句话")}
+              </Button>
+            )}
             {snapshot.history_lock.enabled && (
               <Button
                 variant="ghost"

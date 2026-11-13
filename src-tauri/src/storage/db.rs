@@ -34,6 +34,8 @@ mod reading;
 #[path = "db_summary.rs"]
 mod summary;
 
+#[path = "db_reminders.rs"]
+mod reminders;
 #[path = "db_sms.rs"]
 mod sms;
 
@@ -210,6 +212,7 @@ impl Database {
                 receipts::retire_missing(&conn)?;
                 live_mail::initialize(&conn)?;
                 sms::initialize(&conn)?;
+                reminders::initialize(&conn)?;
                 mail_visibility::initialize(&conn)?;
                 mail_drafts::initialize(&conn)?;
                 Ok(conn)

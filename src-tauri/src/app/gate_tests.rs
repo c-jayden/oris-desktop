@@ -179,3 +179,13 @@ fn system_mute_and_zero_speech_volume_block_even_manual_playback() {
     settings.speech.volume = 0.5;
     assert!(gate(&settings, &runtime, &job(false), false).is_none());
 }
+
+#[test]
+fn reminders_are_literal_speech_not_summary_language_work() {
+    let (mut settings, runtime) = present();
+    let mut reminder = job(false);
+    reminder.kind = "reminder".into();
+    settings.output_language = "en".into();
+    assert!(!reminder.requires_output_language());
+    assert!(gate(&settings, &runtime, &reminder, false).is_none());
+}

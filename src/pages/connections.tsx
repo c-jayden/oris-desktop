@@ -681,7 +681,7 @@ export function ConnectionsPage({
               )}
             </DialogDescription>
           </DialogHeader>
-          <pre className="code-block break-all whitespace-pre-wrap">
+          <pre className="token-value">
             {token}
           </pre>
           <DialogFooter>

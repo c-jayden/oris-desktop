@@ -50,3 +50,15 @@ The September 26 changes were source edits and static review only. No app,
 browser, compiler or build was run. Windows WebView2 and macOS WebKit appearance,
 focus order, accessible labels, tray controls and both themes require later
 runtime acceptance. Historical mocked UI checks do not validate this revision.
+
+## Reminder surface refinement — 2026-11-13
+
+The main reminder view is a flat plan list with schedule, next time and compact
+controls. Tabs separate plans, actionable occurrences and ended plans. Manual
+creation and AI JSON import open a side panel; the main page does not retain a
+wide inline form. Preview renders human-readable schedules and finite counts
+before creation. Missing time anchors use explicit fields, never inferred clocks.
+Generic speech creation/refresh controls remain on the other workspace pages.
+Token values have their own wrapping style rather than the scrolling code-block
+style. Shared semantic colors, native controls, fields, tabs and empty states stay
+consistent with the existing application.

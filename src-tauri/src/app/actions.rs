@@ -170,6 +170,53 @@ pub async fn delete_source(core: App<'_>, id: String) -> Result<(), String> {
     core.changed();
     Ok(())
 }
+pub async fn preview_reminder_batch(
+    core: App<'_>,
+    batch: crate::domain::reminders::Batch,
+) -> Result<Value, String> {
+    core.require_history_unlocked().await?;
+    let now = now_ms();
+    let batch = match batch.validate(now) {
+        Ok(batch) => batch,
+        Err(error) => return Ok(json!({"validation_error": error})),
+    };
+    let preview = batch
+        .plans
+        .iter()
+        .map(|plan| Ok(json!({"plan":plan,"next_at":plan.next(now,0)?})))
+        .collect::<Result<Vec<Value>, String>>()?;
+    Ok(json!({"batch":batch,"preview":preview}))
+}
+pub async fn create_reminder_batch(
+    core: App<'_>,
+    batch: crate::domain::reminders::Batch,
+) -> Result<Value, String> {
+    core.require_history_unlocked().await?;
+    let plans = core
+        .db
+        .create_reminder_batch("local-ui".into(), batch, now_ms())
+        .await?;
+    core.changed();
+    Ok(json!(plans))
+}
+pub async fn get_reminder_plans(core: App<'_>) -> Result<Value, String> {
+    core.require_history_unlocked().await?;
+    Ok(json!(core.db.reminder_plans(None).await?))
+}
+pub async fn reminder_plan_action(
+    core: App<'_>,
+    id: String,
+    action: String,
+) -> Result<Value, String> {
+    core.require_history_unlocked().await?;
+    let plan = core
+        .db
+        .reminder_plan_action(id, action, None, now_ms())
+        .await?;
+    core.changed();
+    Ok(json!(plan))
+}
+
 pub async fn create_reminder(core: App<'_>, text: String, at: i64) -> Result<Job, String> {
     core.require_history_unlocked().await?;
     let text = text.trim().to_owned();

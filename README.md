@@ -156,13 +156,18 @@ is not Face ID, Windows Hello or a liveness guarantee.
 
 ### Reminders and audible playback
 
-The Reminders page creates a one-time reminder from text and a local date/time.
-Reminders use the Service's existing durable queue and survive restarts. They
-wait for presence and audible output, including after sleep or shutdown; they
-do not wake a sleeping or powered-off computer. **In 10 minutes** changes only
-that reminder. **Done** records completion separately from speech completion.
-Existing externally scheduled plans are not imported or modified. Voice replies
-and recurring local schedules are not part of this interface.
+The Reminders page manages one-time, daily multi-time and interval plans. Create
+manually in the side panel or import a batch prepared by an external AI. A readable
+preview precedes manual/import creation. Plans support occurrence counts, end
+times, pause/resume and cancellation of future reminders. Each occurrence remains
+independently snoozable and completable; speech never establishes task completion.
+
+Schedules and occurrence creation are transactional and survive restarts.
+Daily plans retain their IANA timezone; intervals retain their original anchor.
+Missed slots do not create a burst of historical speech. Existing external plans
+are not imported or changed. Voice replies are not part of this interface.
+See [reminder plans and the batch API](docs/REMINDER_PLANS.md) for the shared JSON
+contract, including unresolved relative-time anchors and source-scoped deduplication.
 
 On macOS, the default output's mute/zero-volume state blocks automatic and manual
 speech, as does zero ORIS speech volume. Muting during playback requeues the

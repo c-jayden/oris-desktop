@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 fn remove_source(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<(), String> {
     mail_drafts::remove_draft(tx, id)?;
+    reminders::cancel_source(tx, id)?;
     automation::cancel_pending(tx, None, Some(id))?;
     tx.execute("DELETE FROM sources WHERE id=?1", [id])
         .map_err(error)?;

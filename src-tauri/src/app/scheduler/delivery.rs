@@ -40,6 +40,9 @@ pub(super) async fn delivery_loop(core: Arc<Core>) {
 }
 
 async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
+    if core.db.emit_reminders(now_ms()).await? > 0 {
+        core.changed();
+    }
     let settings = core.settings.read().await.clone();
     core.runtime.lock().await.presence.output_muted = native::snapshot()["output_muted"]
         .as_bool()

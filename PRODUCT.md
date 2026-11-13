@@ -62,6 +62,19 @@ a real device during this implementation pass.
   mute. Refreshing does not reset mail cursors or replay completed jobs.
   Push sources remain push sources; checking them cannot pull remote messages.
 
+## Reminder plans
+
+- Manual and AI-authored JSON batches use one schedule model: once, daily clock
+  times in an IANA timezone, or a fixed minute interval; optional count/end time.
+- AI formatting is external. Import shows a readable preview; authenticated local
+  HTTP clients may create an atomic batch directly. Missing relative times such
+  as breakfast remain unresolved until the user provides a clock time.
+- Plans and occurrences are separate. Snooze affects one occurrence; pausing and
+  cancelling a plan affect future occurrences. Counts represent reminders, never
+  medical inventory or proof of an action performed.
+- Development preview must use its own dataset and never replace the installed
+  app or import production credentials without a new instruction.
+
 ## Inputs and boundaries
 
 The authenticated API, read-only IMAP and selected system notifications are
@@ -80,9 +93,9 @@ platform secret store.
 
 ## Delivery boundary
 
-The current notification maintenance task includes regression tests, signed local
-macOS packaging, and installation into the existing ORIS installation. Preserve
-configuration, business data, credentials, and reminder plans. Use private fixture
-data and mock providers for acceptance; do not send test messages to contacts or
-play real messages for verification. Public release and Windows native acceptance
-remain separate work.
+The current reminder refinement is an isolated native development preview only.
+Do not replace the installed ORIS app or modify its real data, credentials,
+external schedules or medication plans. Use private fixture data, muted playback
+and no copied production credentials. Updating the formal installation requires
+a later explicit instruction. Public release and Windows native acceptance remain
+separate work.

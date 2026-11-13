@@ -181,6 +181,61 @@ async fn events(
 ) -> Response {
     ingest(state, source, headers, input, "event").await
 }
+async fn reminder_batch(
+    State(state): State<ApiState>,
+    Extension(source): Extension<Source>,
+    Json(batch): Json<crate::domain::reminders::Batch>,
+) -> Response {
+    match state
+        .core
+        .db
+        .create_reminder_batch(source.id, batch, crate::domain::model::now_ms())
+        .await
+    {
+        Ok(plans) => {
+            state.core.changed();
+            (StatusCode::CREATED, Json(json!({"plans":plans}))).into_response()
+        }
+        Err(error) => failure(
+            if error.starts_with("IDEMPOTENCY_CONFLICT") {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::BAD_REQUEST
+            },
+            error,
+        ),
+    }
+}
+async fn reminder_plans(
+    State(state): State<ApiState>,
+    Extension(source): Extension<Source>,
+) -> Response {
+    match state.core.db.reminder_plans(Some(source.id)).await {
+        Ok(plans) => Json(json!({"plans":plans})).into_response(),
+        Err(error) => failure(StatusCode::INTERNAL_SERVER_ERROR, error),
+    }
+}
+async fn reminder_action(
+    State(state): State<ApiState>,
+    Extension(source): Extension<Source>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let action = body["action"].as_str().unwrap_or("").to_owned();
+    match state
+        .core
+        .db
+        .reminder_plan_action(id, action, Some(source.id), crate::domain::model::now_ms())
+        .await
+    {
+        Ok(plan) => {
+            state.core.changed();
+            Json(json!(plan)).into_response()
+        }
+        Err(error) => failure(StatusCode::BAD_REQUEST, error),
+    }
+}
+
 async fn speak(
     State(state): State<ApiState>,
     Extension(source): Extension<Source>,
@@ -244,6 +299,9 @@ fn router(core: Arc<Core>) -> Router {
     Router::new()
         .route("/v1/events", post(events))
         .route("/v1/speak", post(speak))
+        .route("/v1/reminders/batch", post(reminder_batch))
+        .route("/v1/reminders", get(reminder_plans))
+        .route("/v1/reminders/{id}/action", post(reminder_action))
         .route("/v1/jobs/{id}", get(job))
         .route("/v1/jobs/{id}/cancel", post(cancel))
         .route("/v1/health", get(health))

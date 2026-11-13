@@ -599,6 +599,42 @@
         "src-tauri/src/app/actions.rs",
         "src-tauri/src/control/dispatch.rs"
       ]
+    },
+    "get_reminder_plans": {
+      "entry": "service",
+      "effect": "Read persisted reminder plans.",
+      "boundary": "Authenticated local owner and history unlock; transactional storage for writes.",
+      "evidence": [
+        "src-tauri/src/app/actions.rs",
+        "src-tauri/src/storage/db_reminders.rs"
+      ]
+    },
+    "preview_reminder_batch": {
+      "entry": "service",
+      "effect": "Validate and normalize a batch without writes or AI calls.",
+      "boundary": "Authenticated local owner and history unlock; transactional storage for writes.",
+      "evidence": [
+        "src-tauri/src/app/actions.rs",
+        "src-tauri/src/storage/db_reminders.rs"
+      ]
+    },
+    "create_reminder_batch": {
+      "entry": "service",
+      "effect": "Atomically store a source-scoped idempotent batch of reminder plans.",
+      "boundary": "Authenticated local owner and history unlock; transactional storage for writes.",
+      "evidence": [
+        "src-tauri/src/app/actions.rs",
+        "src-tauri/src/storage/db_reminders.rs"
+      ]
+    },
+    "reminder_plan_action": {
+      "entry": "service",
+      "effect": "Pause, resume or cancel future occurrences of one plan; existing jobs remain independently actionable.",
+      "boundary": "Authenticated local owner and history unlock; transactional storage for writes.",
+      "evidence": [
+        "src-tauri/src/app/actions.rs",
+        "src-tauri/src/storage/db_reminders.rs"
+      ]
     }
   }
 }

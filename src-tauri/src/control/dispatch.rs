@@ -30,6 +30,10 @@ pub const METHODS: &[&str] = &[
     "submit_speech",
     "create_reminder",
     "get_reminders",
+    "get_reminder_plans",
+    "preview_reminder_batch",
+    "create_reminder_batch",
+    "reminder_plan_action",
     "job_action",
     "player_action",
     "presence_action",
@@ -275,6 +279,31 @@ pub async fn invoke(core: &Arc<Core>, method: &str, params: Value) -> Result<Val
                 serde_json::from_value(params).map_err(|_| "Invalid action parameters")?;
             serde_json::to_value(actions::delete_source(actions::App::new(core), p.id).await?)
                 .map_err(|_| "Response serialization failed".into())
+        }
+        "get_reminder_plans" => actions::get_reminder_plans(actions::App::new(core)).await,
+        "preview_reminder_batch" | "create_reminder_batch" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Params {
+                batch: crate::domain::reminders::Batch,
+            }
+            let p: Params = serde_json::from_value(params).map_err(|_| "Invalid reminder batch")?;
+            if method == "preview_reminder_batch" {
+                actions::preview_reminder_batch(actions::App::new(core), p.batch).await
+            } else {
+                actions::create_reminder_batch(actions::App::new(core), p.batch).await
+            }
+        }
+        "reminder_plan_action" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Params {
+                id: String,
+                action: String,
+            }
+            let p: Params =
+                serde_json::from_value(params).map_err(|_| "Invalid reminder action")?;
+            actions::reminder_plan_action(actions::App::new(core), p.id, p.action).await
         }
         "get_reminders" => {
             serde_json::to_value(actions::get_reminders(actions::App::new(core)).await?)

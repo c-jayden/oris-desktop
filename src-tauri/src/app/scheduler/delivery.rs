@@ -88,6 +88,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
                 .pending_jobs()
                 .await?
                 .into_iter()
+                .filter(|job| job.kind != "reminder" || job.ready_at <= now_ms())
                 .map(|j| j.id)
                 .collect();
             rt.manual_batch_jobs = ids;

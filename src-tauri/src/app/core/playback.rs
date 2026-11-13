@@ -25,6 +25,11 @@ impl Core {
                     return Err("仅可延后未完成的提醒".into());
                 }
                 self.stop_if_active(&id).await?;
+                let mut rt = self.runtime.lock().await;
+                rt.manual_batch_jobs.remove(&id);
+                if rt.manual_grant.as_deref() == Some(&id) {
+                    rt.manual_grant = None;
+                }
                 self.db
                     .edit_job(&id, |job| {
                         job.ready_at = now_ms() + 600_000;
@@ -36,6 +41,7 @@ impl Core {
                         Ok(())
                     })
                     .await?;
+                drop(rt);
             }
 
             "archive" | "restore" | "delete" => {

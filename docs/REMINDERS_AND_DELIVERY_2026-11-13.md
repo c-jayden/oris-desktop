@@ -55,3 +55,34 @@ Mac and synthetic checks.
 
 The delivery claim and the final pre-playback fence recheck `ready_at`. A snooze
 that races with queue enumeration cannot authorize playback at the old time.
+
+## Local installation acceptance
+
+Build `mac-DMSatG` was installed into `/Applications/ORIS.app` and opened. The
+installed service reported `ready`, native session ready, and workers enabled.
+All three existing source tokens were read through the new protected method and
+matched their original authentication hashes. Configuration, credential and
+integration-plan file hashes were unchanged. SQLite integrity was `ok`, with
+72 jobs and 69 originals before and after installation.
+
+The signed package passed the isolated reminder/token workflow: persistent
+schedule, duplicate request deduplication, snooze, completion, cancellation,
+restart, and token reads without rotation or durable read-operation results.
+The fixture uses a short private `/tmp` path for macOS Unix sockets and the
+existing operation-envelope/request-key protocol. It never enables workers or
+plays audio.
+
+The standard release wrapper stopped after the GUI build because free disk was
+11.4 GiB, below its generic 12 GiB threshold. The remaining headless build and
+signed assembly reused that build with one compiler worker, no incremental/debug
+bloat, and a 10 GiB remaining-stage floor. No DMG was generated for this local
+installation. The old service stopped responding during quit; its exact verified
+launchd job was unloaded and its verified GUI/service PIDs received SIGTERM.
+The installer then prepared the current database and completed the update.
+
+The installer-created predecessor app was removed after installed acceptance,
+as requested. Temporary application bundles and this task's release compilation
+cache were removed too. Installer recovery data remains intact; no business data
+backup was restored or deleted. See `verification-2026-11-13.json` for the compact
+observed results. The final service-only follow-ups fence the scheduled time at
+claim/playback and revoke old manual grants when snoozing.

@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import tempfile
 import time
+import uuid
 
 
 def main():
@@ -29,11 +30,19 @@ def main():
     environment = {
         key: value for key, value in os.environ.items() if not key.startswith("ORIS_")
     }
-    with tempfile.TemporaryDirectory(prefix="oris-reminder-fixture-") as temporary:
+    with tempfile.TemporaryDirectory(
+        prefix="oris-reminder-fixture-", dir="/tmp"
+    ) as temporary:
         data = Path(temporary)
         process = None
 
         def call(method, params=None, key=None):
+            if (
+                key is None
+                and not method.startswith("get_")
+                and method not in ("service.status", "service.stop")
+            ):
+                key = str(uuid.uuid4())
             command = [
                 str(binary / "oris"),
                 "--data-dir",
@@ -54,7 +63,12 @@ def main():
             )
             if result.returncode:
                 raise RuntimeError(result.stderr)
-            return json.loads(result.stdout)
+            response = json.loads(result.stdout)
+            return (
+                response.get("value", response)
+                if isinstance(response, dict)
+                else response
+            )
 
         def start(log):
             process = subprocess.Popen(
@@ -73,7 +87,9 @@ def main():
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 if process.poll() is not None:
-                    raise RuntimeError("Fixture service exited")
+                    raise RuntimeError(
+                        "Fixture service exited: " + (data / "fixture.log").read_text()
+                    )
                 try:
                     call("service.status")
                     return process
@@ -87,9 +103,10 @@ def main():
                 at = int(time.time() * 1000) + 3_600_000
                 params = {"text": "Synthetic reminder; never play", "at": at}
                 job = call("create_reminder", params, "reminder-create")
-                assert (
-                    call("create_reminder", params, "reminder-create")["id"]
-                    == job["id"]
+                duplicate = call("create_reminder", params, "reminder-create")
+                assert any(
+                    resource["kind"] == "job" and resource["id"] == job["id"]
+                    for resource in duplicate["operation"]["resources"]
                 )
                 assert job["ready_at"] == at and job["expires_at"] is None
                 assert len(call("get_reminders")) == 1

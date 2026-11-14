@@ -47,3 +47,24 @@ package with synthetic data before installation. Remove only the newly generated
 predecessor application after successful installation; preserve recovery data.
 
 Validation before packaging: 293 frontend tests passed; 448 headless Rust tests passed with two opt-in provider tests ignored. Desktop all-target Clippy passed with warnings as errors. Build, lint, translation inventory and formatting checks passed. Installed results are recorded after packaging.
+
+## Installed result
+
+Build `mac-gwFwrd` was installed and opened. Control, storage, native session,
+HTTP, notification/SMS collection, camera-assist availability, shortcuts and tray
+reported ready. Signed-package fixture checks passed for reminder editing,
+revision conflict recovery, restart persistence, snooze/completion/cancellation
+and token reads without rotation. The installed signature verified successfully.
+
+Production configuration, credentials, identity and integration-file hashes and
+source authentication hashes were unchanged. The formal plan count remains zero;
+the one development plan is unchanged in its separate dataset and was not moved.
+
+On startup, the pre-existing seven-day retention policy removed two already
+skipped November 7 jobs and one unreferenced original. Their timestamps/statuses
+were checked against the retained pre-update database backup; no unexpected
+record loss was found. The recovery backup remains available. The generated
+predecessor application and temporary release bundles/DMG were removed after
+acceptance. The shared bounded compiler cache remains for subsequent builds.
+
+See `verification-2026-11-14.json` for the compact observed results.

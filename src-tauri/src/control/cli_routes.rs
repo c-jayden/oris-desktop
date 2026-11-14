@@ -58,6 +58,7 @@ pub const ROUTES: &[(&str, &str, &str, &str)] = &[
     ("playback", "mute", "set_muted", r#"{"muted":true}"#),
     ("playback", "unmute", "set_muted", r#"{"muted":false}"#),
     ("reminders", "draft", "preview_reminders_from_text", "{}"),
+    ("reminders", "edit", "update_reminder_plan", "{}"),
     ("reminders", "plans", "get_reminder_plans", "{}"),
     ("reminders", "preview-batch", "preview_reminder_batch", "{}"),
     ("reminders", "create-batch", "create_reminder_batch", "{}"),

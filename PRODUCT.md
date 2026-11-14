@@ -94,11 +94,10 @@ platform secret store.
 
 ## Delivery boundary
 
-The current reminder refinement is an isolated native development preview only.
-Do not replace the installed ORIS app or write back to its real data, credentials,
-external schedules or medication plans. The user explicitly authorized copying
-the production data and credentials into an independent development profile and
-unmuting that copy. Keep original runtime/installation bindings out of the clone.
-Updating the formal installation requires
-a later explicit instruction. Public release and Windows native acceptance remain
-separate work.
+The November 14 task authorizes updating the signed local formal application
+following interaction review and validation. Preserve the existing production
+dataset and configuration. The user explicitly declined migration of development
+reminder plans; keep that dataset separately and do not overwrite production with
+it. Use synthetic, muted/no-worker fixtures for package acceptance. Do not send
+test mail or play test speech. Future data migration or publication requires its
+own instruction.

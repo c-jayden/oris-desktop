@@ -2,6 +2,7 @@
 """Verify reminder controls and token reads with private data and no workers."""
 
 import argparse
+import datetime
 import json
 import os
 from pathlib import Path
@@ -130,9 +131,62 @@ def main():
                         ).fetchone()[0]
                         == 0
                     )
+                start_at = datetime.datetime.fromtimestamp(
+                    time.time() + 3600, datetime.timezone.utc
+                ).isoformat()
+                until = datetime.datetime.fromtimestamp(
+                    time.time() + 86400, datetime.timezone.utc
+                ).isoformat()
+                batch = {
+                    "version": 1,
+                    "batch_id": "editable-fixture",
+                    "plans": [
+                        {
+                            "key": "stable",
+                            "title": "Before edit",
+                            "text": "Synthetic future reminder",
+                            "schedule": {
+                                "kind": "interval",
+                                "start_at": start_at,
+                                "every_minutes": 60,
+                            },
+                            "end": {"count": 7, "until": until},
+                        }
+                    ],
+                }
+                plan = call("create_reminder_batch", {"batch": batch})[0]
+                paused = call(
+                    "reminder_plan_action", {"id": plan["id"], "action": "pause"}
+                )
+                update = dict(batch["plans"][0])
+                update["title"] = "After edit"
+                edited = call(
+                    "update_reminder_plan",
+                    {"id": plan["id"], "plan": update, "revision": paused["revision"]},
+                )
+                assert (
+                    edited["title"] == "After edit"
+                    and edited["paused"]
+                    and edited["emitted"] == 0
+                )
+                assert (
+                    edited["end"] == update["end"]
+                    and edited["next_at"] == paused["next_at"]
+                )
+                stale = call(
+                    "update_reminder_plan",
+                    {"id": plan["id"], "plan": update, "revision": paused["revision"]},
+                )
+                assert "validation_error" in stale
                 call("service.stop")
                 process.wait(timeout=15)
                 process = start(log)
+                restored = call("get_reminder_plans")[0]
+                assert (
+                    restored["revision"] == edited["revision"]
+                    and restored["title"] == "After edit"
+                    and restored["paused"]
+                )
                 assert call("get_reminders")[0]["ready_at"] == snoozed["ready_at"]
                 assert (
                     call("get_source_token", {"id": source_id})["token"]
@@ -150,6 +204,7 @@ def main():
                     json.dumps(
                         {
                             "reminder_persistence": True,
+                            "plan_edit_and_conflict_recovery": True,
                             "idempotency": True,
                             "snooze": True,
                             "completion": True,

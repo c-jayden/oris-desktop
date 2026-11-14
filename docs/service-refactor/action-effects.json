@@ -644,6 +644,15 @@
         "src-tauri/src/integrations/services/reminders.rs",
         "src-tauri/src/app/actions.rs"
       ]
+    },
+    "update_reminder_plan": {
+      "entry": "service",
+      "effect": "Edit future reminder occurrences with an optimistic revision check. Preserve occurrence history, emitted count and paused state.",
+      "boundary": "Authenticated owner and history unlock; transactional revision and ownership checks.",
+      "evidence": [
+        "src-tauri/src/storage/db_reminders.rs",
+        "src-tauri/src/app/actions.rs"
+      ]
     }
   }
 }

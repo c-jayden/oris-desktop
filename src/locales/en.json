@@ -1985,5 +1985,18 @@
   "补充并重新生成": "Generate with these details",
   "生成提醒计划": "Generate reminder plans",
   "一次提醒、每天多个时刻，或每隔一段时间重复。也可以用一句话描述，让 AI 帮你安排。": "Remind once, at multiple daily times or at a regular interval. Or describe your plans and let AI prepare them.",
-  "提醒规则": "Reminder behavior"
+  "提醒规则": "Reminder behavior",
+  "编辑提醒": "Edit reminder",
+  "确认修改": "Review changes",
+  "保存修改": "Save changes",
+  "总次数必须大于已安排的 {0} 次": "The total must exceed the {0} occurrences already scheduled",
+  "修改只影响后续提醒，已产生或已延后的当次提醒保持不变。已安排 {0} 次，总次数包含这些次数。": "Changes apply to future reminders. Existing or snoozed occurrences stay unchanged. The total includes the {0} occurrences already scheduled.",
+  "次数或截止时间，先到为止": "Count or end time, whichever comes first",
+  "取消后续提醒？": "Cancel future reminders?",
+  "这会停止此计划的后续安排。已产生的当次提醒仍可在“待处理”中完成或延后。": "This stops future occurrences. Existing reminders can still be completed or snoozed in To do.",
+  "等待至 {0}": "Waiting until {0}",
+  "计划已更新，请关闭编辑后重新打开": "This plan has changed. Close and reopen the editor before saving.",
+  "已取消的计划不能编辑，请新建提醒": "Cancelled plans cannot be edited. Create a new reminder.",
+  "不能改变计划标识": "The plan key cannot be changed.",
+  "修改后续的时间、内容或结束条件，保留已产生的提醒和历史记录。": "Change future times, content or end conditions while keeping existing occurrences and history."
 }

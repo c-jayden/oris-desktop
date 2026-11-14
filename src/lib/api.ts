@@ -1,4 +1,9 @@
-import type { ReminderBatch, ReminderPlan, ReminderPreview } from "./reminders"
+import type {
+  ReminderInput,
+  ReminderBatch,
+  ReminderPlan,
+  ReminderPreview,
+} from "./reminders"
 // Typed React-to-Tauri calls; Rust commands forward business operations to the local Service.
 import { previewSnapshot } from "./api-preview"
 import type {
@@ -252,6 +257,18 @@ export const api = {
   },
   createReminderBatch: (batch: ReminderBatch) =>
     command<ReminderPlan[]>("create_reminder_batch", { batch }),
+  updateReminderPlan: async (
+    id: string,
+    plan: ReminderInput,
+    revision: number
+  ) => {
+    const result = await command<ReminderPlan & { validation_error?: string }>(
+      "update_reminder_plan",
+      { id, plan, revision }
+    )
+    if (result.validation_error) throw new Error(result.validation_error)
+    return result
+  },
   reminderPlanAction: (id: string, action: "pause" | "resume" | "cancel") =>
     command<ReminderPlan>("reminder_plan_action", { id, action }),
   reminders: () => command<Job[]>("get_reminders"),

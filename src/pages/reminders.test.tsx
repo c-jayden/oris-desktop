@@ -20,6 +20,7 @@ vi.mock("@/lib/api", () => ({
     previewReminderBatch: vi.fn(),
     createReminderBatch: vi.fn(),
     reminderPlanAction: vi.fn(),
+    updateReminderPlan: vi.fn(),
     job: vi.fn(),
   },
 }))
@@ -180,4 +181,90 @@ it("shows schedule and remaining count and pauses the selected plan", async () =
   await waitFor(() =>
     expect(api.reminderPlanAction).toHaveBeenCalledWith("plan", "pause")
   )
+})
+
+it("edits a paused plan without losing progress, timezone or combined end limits", async () => {
+  const plan: ReminderPlan = {
+    id: "edit",
+    revision: 4,
+    key: "stable",
+    source_id: "fixture",
+    title: "Before",
+    text: "Original text",
+    schedule: {
+      kind: "daily",
+      timezone: "America/New_York",
+      starts_on: "2030-01-01",
+      times: ["08:30", "20:00"],
+    },
+    end: { count: 7, until: "2030-02-01T23:59:00-05:00" },
+    emitted: 2,
+    paused: true,
+    cancelled: false,
+    next_at: Date.now() + 60_000,
+    created_at: 0,
+  }
+  vi.mocked(api.reminderPlans).mockResolvedValue([plan])
+  render(<RemindersPage />)
+  await screen.findByText("Before")
+  fireEvent.click(screen.getByRole("button", { name: "编辑 Before" }))
+  expect(screen.getByLabelText("提醒什么")).toHaveValue("Before")
+  expect(screen.getByRole("combobox", { name: "重复到" })).toHaveTextContent(
+    "次数或截止时间，先到为止"
+  )
+  fireEvent.change(screen.getByLabelText("提醒什么"), {
+    target: { value: "After" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "预览计划" }))
+  await screen.findByText("确认修改")
+  fireEvent.click(screen.getByRole("button", { name: "保存修改" }))
+  await waitFor(() => expect(api.updateReminderPlan).toHaveBeenCalledOnce())
+  const [id, input, revision] = vi.mocked(api.updateReminderPlan).mock.calls[0]
+  expect(id).toBe("edit")
+  expect(revision).toBe(4)
+  expect(input).toMatchObject({
+    key: "stable",
+    title: "After",
+    schedule: { timezone: "America/New_York" },
+    end: { count: 7 },
+  })
+  expect(new Date(input.end!.until!).getTime()).toBe(
+    new Date(plan.end!.until!).getTime()
+  )
+  expect(api.createReminderBatch).not.toHaveBeenCalled()
+})
+
+it("keeps default speech following the edited title", async () => {
+  const plan: ReminderPlan = {
+    id: "default-text",
+    revision: 0,
+    key: "stable",
+    source_id: "fixture",
+    title: "Before",
+    text: "Before",
+    schedule: {
+      kind: "daily",
+      timezone: "Asia/Shanghai",
+      starts_on: "2030-01-01",
+      times: ["09:00"],
+    },
+    emitted: 0,
+    paused: false,
+    cancelled: false,
+    next_at: Date.now() + 60_000,
+    created_at: 0,
+  }
+  vi.mocked(api.reminderPlans).mockResolvedValue([plan])
+  render(<RemindersPage />)
+  await screen.findByText("Before")
+  fireEvent.click(screen.getByRole("button", { name: "编辑 Before" }))
+  expect(screen.getByLabelText("播报内容（可选）")).toHaveValue("")
+  fireEvent.change(screen.getByLabelText("提醒什么"), {
+    target: { value: "After" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "预览计划" }))
+  await screen.findByText("确认修改")
+  fireEvent.click(screen.getByRole("button", { name: "保存修改" }))
+  await waitFor(() => expect(api.updateReminderPlan).toHaveBeenCalledOnce())
+  expect(vi.mocked(api.updateReminderPlan).mock.calls[0][1].text).toBe("After")
 })

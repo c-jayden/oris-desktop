@@ -227,6 +227,25 @@ pub async fn get_reminder_plans(core: App<'_>) -> Result<Value, String> {
     core.require_history_unlocked().await?;
     Ok(json!(core.db.reminder_plans(None).await?))
 }
+pub async fn update_reminder_plan(
+    core: App<'_>,
+    id: String,
+    plan: crate::domain::reminders::PlanInput,
+    revision: u64,
+) -> Result<Value, String> {
+    core.require_history_unlocked().await?;
+    match core
+        .db
+        .update_reminder_plan(id, plan, revision, None, now_ms())
+        .await
+    {
+        Ok(plan) => {
+            core.changed();
+            Ok(json!(plan))
+        }
+        Err(error) => Ok(json!({"validation_error":error})),
+    }
+}
 pub async fn reminder_plan_action(
     core: App<'_>,
     id: String,

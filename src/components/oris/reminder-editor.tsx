@@ -20,6 +20,7 @@ import {
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
 import { ChoiceField } from "@/components/oris/form-controls"
 import { api } from "@/lib/api"
+import { errorText } from "@/lib/presentation"
 import { useWorkspace } from "@/lib/workspace"
 import { appLocale, t } from "@/lib/i18n"
 import {
@@ -27,31 +28,61 @@ import {
   scheduleLabel,
   type ReminderBatch,
   type ReminderPreview,
+  type ReminderPlan,
   type ReminderSchedule,
 } from "@/lib/reminders"
 
 export function ReminderEditor({
   mode,
+  plan,
   onClose,
   onCreated,
 }: {
   mode: "manual" | "ai"
+  plan?: ReminderPlan | null
   onClose: () => void
   onCreated: () => Promise<void>
 }) {
   const { perform, pending, snapshot } = useWorkspace()
-  const [title, setTitle] = useState("")
-  const [text, setText] = useState("")
-  const [repeat, setRepeat] = useState("once")
-  const [at, setAt] = useState(() =>
-    localInputDate(new Date(Date.now() + 30 * 60_000))
+  const initial = plan?.schedule
+  const [timezone] = useState(
+    initial?.kind === "daily"
+      ? initial.timezone
+      : Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai"
   )
-  const [times, setTimes] = useState(["09:00"])
-  const [interval, setIntervalValue] = useState(2)
-  const [unit, setUnit] = useState("60")
-  const [end, setEnd] = useState("never")
-  const [count, setCount] = useState(7)
+  const [title, setTitle] = useState(plan?.title || "")
+  const [text, setText] = useState(
+    plan && plan.text !== plan.title ? plan.text : ""
+  )
+  const [repeat, setRepeat] = useState<string>(initial?.kind || "once")
+  const [at, setAt] = useState(() =>
+    initial?.kind === "daily"
+      ? `${initial.starts_on}T09:00`
+      : initial
+        ? localInputDate(
+            new Date(initial.kind === "once" ? initial.at : initial.start_at)
+          )
+        : localInputDate(new Date(Date.now() + 30 * 60_000))
+  )
+  const [times, setTimes] = useState(
+    initial?.kind === "daily" ? [...initial.times] : ["09:00"]
+  )
+  const minutes = initial?.kind === "interval" ? initial.every_minutes : 120
+  const initialUnit = minutes % 1440 === 0 ? 1440 : minutes % 60 === 0 ? 60 : 1
+  const [interval, setIntervalValue] = useState(minutes / initialUnit)
+  const [unit, setUnit] = useState(String(initialUnit))
+  const [end, setEnd] = useState(
+    plan?.end?.count && plan.end.until
+      ? "both"
+      : plan?.end?.count
+        ? "count"
+        : plan?.end?.until
+          ? "until"
+          : "never"
+  )
+  const [count, setCount] = useState(plan?.end?.count || 7)
   const [until, setUntil] = useState(() => {
+    if (plan?.end?.until) return localInputDate(new Date(plan.end.until))
     const date = new Date(Date.now() + 7 * 86400_000)
     date.setHours(23, 59, 0, 0)
     return localInputDate(date)
@@ -68,13 +99,13 @@ export function ReminderEditor({
     pending.has("reminder-preview") ||
     pending.has("reminder-create")
   const build = (): ReminderBatch => {
+    if (plan && (end === "count" || end === "both") && count <= plan.emitted)
+      throw new Error(t("总次数必须大于已安排的 {0} 次", [plan.emitted]))
     const schedule: ReminderSchedule =
       repeat === "daily"
         ? {
             kind: "daily",
-            timezone:
-              Intl.DateTimeFormat().resolvedOptions().timeZone ||
-              "Asia/Shanghai",
+            timezone,
             starts_on: at.slice(0, 10),
             times,
           }
@@ -90,18 +121,20 @@ export function ReminderEditor({
       batch_id: batchId,
       plans: [
         {
-          key: "manual",
+          key: plan?.key || "manual",
           title: title.trim(),
           text: text.trim() || title.trim(),
           schedule,
           end:
             repeat === "once"
               ? undefined
-              : end === "count"
-                ? { count }
-                : end === "until"
-                  ? { until: new Date(until).toISOString() }
-                  : undefined,
+              : end === "both"
+                ? { count, until: new Date(until).toISOString() }
+                : end === "count"
+                  ? { count }
+                  : end === "until"
+                    ? { until: new Date(until).toISOString() }
+                    : undefined,
         },
       ],
     }
@@ -125,7 +158,7 @@ export function ReminderEditor({
               setPreview({ batch: draft.batch, preview: draft.preview })
           } else setPreview(await api.previewReminderBatch(build()))
         } catch (error) {
-          setError(error instanceof Error ? error.message : String(error))
+          setError(errorText(error))
           throw error
         }
       }
@@ -133,10 +166,22 @@ export function ReminderEditor({
   }
   const create = () => {
     if (!preview) return
+    setError("")
     void perform("reminder-create", async () => {
-      await api.createReminderBatch(preview.batch)
-      await onCreated()
-      onClose()
+      try {
+        if (plan)
+          await api.updateReminderPlan(
+            plan.id,
+            preview.batch.plans[0],
+            plan.revision ?? 0
+          )
+        else await api.createReminderBatch(preview.batch)
+        await onCreated()
+        onClose()
+      } catch (error) {
+        setError(errorText(error))
+        throw error
+      }
     })
   }
   return (
@@ -153,20 +198,32 @@ export function ReminderEditor({
         <SheetHeader className="pr-10">
           <SheetTitle>
             {preview
-              ? t("确认提醒计划")
+              ? t(plan ? "确认修改" : "确认提醒计划")
               : mode === "manual"
-                ? t("新建提醒")
+                ? t(plan ? "编辑提醒" : "新建提醒")
                 : t("一句话创建")}
           </SheetTitle>
           <SheetDescription>
-            {preview
-              ? t("确认时间和次数后，整批创建。不会立即播报。")
-              : mode === "manual"
-                ? t("先写下要提醒的事，再选择什么时候重复。")
-                : t("直接描述要提醒的事、重复频率，以及持续到什么时候。")}
+            {plan
+              ? t(
+                  "修改后续的时间、内容或结束条件，保留已产生的提醒和历史记录。"
+                )
+              : preview
+                ? t("确认时间和次数后，整批创建。不会立即播报。")
+                : mode === "manual"
+                  ? t("先写下要提醒的事，再选择什么时候重复。")
+                  : t("直接描述要提醒的事、重复频率，以及持续到什么时候。")}
           </SheetDescription>
         </SheetHeader>
         <div className="reminder-editor-body">
+          {plan && (
+            <p className="form-hint mb-5">
+              {t(
+                "修改只影响后续提醒，已产生或已延后的当次提醒保持不变。已安排 {0} 次，总次数包含这些次数。",
+                [plan.emitted]
+              )}
+            </p>
+          )}
           {preview ? (
             <div className="reminder-preview-list">
               {preview.preview.map(({ plan, next_at }) => (
@@ -323,15 +380,16 @@ export function ReminderEditor({
                       { value: "never", label: t("一直重复") },
                       { value: "count", label: t("指定次数") },
                       { value: "until", label: t("指定日期和时间") },
+                      { value: "both", label: t("次数或截止时间，先到为止") },
                     ]}
                   />
-                  {end === "count" && (
+                  {(end === "count" || end === "both") && (
                     <Field>
                       <label>
                         {t("共提醒几次")}
                         <Input
                           type="number"
-                          min={1}
+                          min={(plan?.emitted ?? 0) + 1}
                           max={10000}
                           value={count}
                           onChange={(event) =>
@@ -344,7 +402,7 @@ export function ReminderEditor({
                       </FieldDescription>
                     </Field>
                   )}
-                  {end === "until" && (
+                  {(end === "until" || end === "both") && (
                     <Field>
                       <label>
                         {t("截止日期和时间")}
@@ -459,7 +517,9 @@ export function ReminderEditor({
               </Button>
               <Button disabled={busy} onClick={create}>
                 <Check />
-                {t("创建 {0} 项计划", [preview.preview.length])}
+                {plan
+                  ? t("保存修改")
+                  : t("创建 {0} 项计划", [preview.preview.length])}
               </Button>
             </>
           ) : (

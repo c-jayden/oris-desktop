@@ -4,7 +4,7 @@ use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Schedule {
     Once {
@@ -20,7 +20,7 @@ pub enum Schedule {
         every_minutes: u32,
     },
 }
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct End {
     pub count: Option<u32>,
@@ -47,6 +47,8 @@ pub struct Batch {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Plan {
+    #[serde(default)]
+    pub revision: u64,
     pub id: String,
     pub source_id: String,
     #[serde(flatten)]
@@ -68,7 +70,31 @@ fn time(value: &str) -> Result<NaiveTime, String> {
     }
     NaiveTime::parse_from_str(value, "%H:%M").map_err(|_| "每日时刻无效".into())
 }
+impl End {
+    pub fn same_limit(&self, other: &Self) -> Result<bool, String> {
+        Ok(self.count == other.count
+            && self.until.as_deref().map(stamp).transpose()?
+                == other.until.as_deref().map(stamp).transpose()?)
+    }
+}
 impl Schedule {
+    pub fn same_timing(&self, other: &Self) -> Result<bool, String> {
+        Ok(match (self, other) {
+            (Self::Once { at: a }, Self::Once { at: b }) => stamp(a)? == stamp(b)?,
+            (
+                Self::Interval {
+                    start_at: a,
+                    every_minutes: x,
+                },
+                Self::Interval {
+                    start_at: b,
+                    every_minutes: y,
+                },
+            ) => x == y && stamp(a)? == stamp(b)?,
+            _ => self == other,
+        })
+    }
+
     pub fn next(&self, from: i64) -> Result<Option<i64>, String> {
         match self {
             Self::Once { at } => {
@@ -244,6 +270,32 @@ mod tests {
                 .unwrap(),
             Some(stamp("2026-11-15T12:00:00+08:00").unwrap())
         );
+    }
+    #[test]
+    fn equivalent_offsets_do_not_change_schedule_or_end_semantics() {
+        let first = Schedule::Interval {
+            start_at: "2030-01-01T00:00:00Z".into(),
+            every_minutes: 60,
+        };
+        let same = Schedule::Interval {
+            start_at: "2030-01-01T08:00:00+08:00".into(),
+            every_minutes: 60,
+        };
+        assert!(first.same_timing(&same).unwrap());
+        let different = Schedule::Interval {
+            start_at: "2030-01-01T08:00:00+08:00".into(),
+            every_minutes: 120,
+        };
+        assert!(!first.same_timing(&different).unwrap());
+        assert!(End {
+            count: Some(7),
+            until: Some("2030-01-02T00:00:00Z".into())
+        }
+        .same_limit(&End {
+            count: Some(7),
+            until: Some("2030-01-02T08:00:00+08:00".into())
+        })
+        .unwrap());
     }
     #[test]
     fn dst_gap_is_skipped_and_ambiguous_time_occurs_once() {

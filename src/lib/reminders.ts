@@ -17,6 +17,7 @@ export type ReminderBatch = {
   plans: ReminderInput[]
 }
 export type ReminderPlan = ReminderInput & {
+  revision?: number
   id: string
   source_id: string
   emitted: number

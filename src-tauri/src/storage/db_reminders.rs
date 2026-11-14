@@ -49,7 +49,7 @@ impl Database {
             if active as usize+batch.plans.len()>1000{return Err("此来源的未结束计划已达到上限".into());}
             let mut result=Vec::new();
             for input in batch.plans {
-                let plan=Plan{id:uuid::Uuid::new_v4().to_string(),source_id:source_id.clone(),next_at:input.next(now,0)?,input,emitted:0,paused:false,cancelled:false,created_at:now};
+                let plan=Plan{revision:1,id:uuid::Uuid::new_v4().to_string(),source_id:source_id.clone(),next_at:input.next(now,0)?,input,emitted:0,paused:false,cancelled:false,created_at:now};
                 save(&tx,&plan)?;
                 operations::link(&tx,operation.as_deref(),"reminder_plan",&plan.id,"result")?;
                 result.push(plan);
@@ -57,6 +57,58 @@ impl Database {
             tx.execute("INSERT INTO reminder_batches VALUES(?1,?2,?3,?4)",params![source_id,batch.batch_id,fingerprint,encode(&result.iter().map(|p|p.id.clone()).collect::<Vec<_>>())?]).map_err(error)?;
             tx.commit().map_err(error)?;Ok(result)
         }).await
+    }
+    pub async fn update_reminder_plan(
+        &self,
+        id: String,
+        input: crate::domain::reminders::PlanInput,
+        revision: u64,
+        source: Option<String>,
+        now: i64,
+    ) -> Result<Plan, String> {
+        let operation = crate::app::context::operation_id();
+        self.call(move |c| {
+            let tx = c.transaction().map_err(error)?;
+            let mut plan = read_plan(&tx, &id)?;
+            if source
+                .as_ref()
+                .is_some_and(|source| source != &plan.source_id)
+            {
+                return Err("此计划不属于当前来源".into());
+            }
+            if plan.revision != revision {
+                return Err("计划已更新，请关闭编辑后重新打开".into());
+            }
+            if plan.cancelled {
+                return Err("已取消的计划不能编辑，请新建提醒".into());
+            }
+            if input.key != plan.input.key {
+                return Err("不能改变计划标识".into());
+            }
+            if input.end.count.is_some_and(|count| count <= plan.emitted) {
+                return Err(format!("总次数必须大于已安排的 {} 次", plan.emitted));
+            }
+            let mut batch = Batch {
+                version: 1,
+                batch_id: "edit".into(),
+                anchors: Default::default(),
+                plans: vec![input],
+            }
+            .validate(now)?;
+            let input = batch.plans.remove(0);
+            let scheduling_changed = !input.schedule.same_timing(&plan.input.schedule)?
+                || !input.end.same_limit(&plan.input.end)?;
+            if scheduling_changed {
+                plan.next_at = input.next(now, plan.emitted)?;
+            }
+            plan.input = input;
+            plan.revision = plan.revision.saturating_add(1);
+            save(&tx, &plan)?;
+            operations::link(&tx, operation.as_deref(), "reminder_plan", &id, "result")?;
+            tx.commit().map_err(error)?;
+            Ok(plan)
+        })
+        .await
     }
     pub async fn reminder_plan_action(
         &self,
@@ -74,11 +126,14 @@ impl Database {
             {
                 return Err("此计划不属于当前来源".into());
             }
+            let previous = (plan.paused, plan.cancelled);
             match action.as_str() {
                 "pause" if !plan.cancelled => plan.paused = true,
                 "resume" if !plan.cancelled => {
-                    plan.paused = false;
-                    plan.next_at = plan.input.next(now, plan.emitted)?;
+                    if plan.paused {
+                        plan.paused = false;
+                        plan.next_at = plan.input.next(now, plan.emitted)?;
+                    }
                 }
                 "cancel" => {
                     plan.cancelled = true;
@@ -86,9 +141,11 @@ impl Database {
                 }
                 _ => return Err("计划操作无效".into()),
             }
-            // Already emitted occurrences remain independently actionable; cancelling a
-            // plan only stops future occurrences, not a reminder the user has snoozed.
-            save(&tx, &plan)?;
+            // Already emitted occurrences remain independently actionable.
+            if previous != (plan.paused, plan.cancelled) {
+                plan.revision = plan.revision.saturating_add(1);
+                save(&tx, &plan)?;
+            }
             tx.commit().map_err(error)?;
             Ok(plan)
         })
@@ -282,5 +339,96 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+}
+
+#[cfg(test)]
+mod edit_tests {
+    use super::*;
+    use serde_json::json;
+    #[tokio::test]
+    async fn edits_preserve_occurrences_progress_pause_and_reject_stale_writers() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("db")).unwrap();
+        let source = Source {
+            revision: 0,
+            id: "source".into(),
+            name: "Fixture".into(),
+            kind: "webhook".into(),
+            enabled: true,
+            sensitivity: "normal".into(),
+            summary_enabled: false,
+            token_hint: None,
+            config: json!({}),
+            created_at: 0,
+        };
+        db.save_source(&source, None).await.unwrap();
+        let batch:Batch=serde_json::from_value(json!({"version":1,"batch_id":"edit","plans":[{"key":"fixture","title":"Before","text":"Original occurrence","schedule":{"kind":"interval","start_at":"2030-01-01T00:00:00Z","every_minutes":60},"end":{"count":7,"until":"2031-01-01T00:00:00Z"}}]})).unwrap();
+        let plan = db
+            .create_reminder_batch(source.id.clone(), batch.clone(), 0)
+            .await
+            .unwrap()
+            .remove(0);
+        let now = plan.next_at.unwrap();
+        assert_eq!(db.emit_reminders(now).await.unwrap(), 1);
+        let paused = db
+            .reminder_plan_action(plan.id.clone(), "pause".into(), None, now)
+            .await
+            .unwrap();
+        let mut edit = paused.input.clone();
+        edit.title = "After".into();
+        edit.text = "Future occurrence".into();
+        edit.schedule = crate::domain::reminders::Schedule::Interval {
+            start_at: "2030-01-01T00:00:00Z".into(),
+            every_minutes: 120,
+        };
+        assert!(db
+            .update_reminder_plan(
+                plan.id.clone(),
+                edit.clone(),
+                paused.revision,
+                Some("other".into()),
+                now + 1
+            )
+            .await
+            .is_err());
+        assert!(db
+            .update_reminder_plan(plan.id.clone(), edit.clone(), plan.revision, None, now + 1)
+            .await
+            .is_err());
+        let updated = db
+            .update_reminder_plan(
+                plan.id.clone(),
+                edit.clone(),
+                paused.revision,
+                None,
+                now + 1,
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.emitted, 1);
+        assert!(updated.paused);
+        assert_eq!(updated.next_at, Some(now + 7_200_000));
+        assert!(updated.input.end.until.is_some());
+        assert_eq!(db.reminders().await.unwrap()[0].text, "Original occurrence");
+        assert!(db
+            .update_reminder_plan(plan.id.clone(), edit, paused.revision, None, now + 1)
+            .await
+            .is_err());
+        let replay = db
+            .create_reminder_batch(source.id, batch, now + 1)
+            .await
+            .unwrap();
+        assert_eq!(replay[0].input.title, "After");
+        let resumed = db
+            .reminder_plan_action(plan.id.clone(), "resume".into(), None, now + 1)
+            .await
+            .unwrap();
+        let repeated = db
+            .reminder_plan_action(plan.id, "resume".into(), None, now + 8_000_000)
+            .await
+            .unwrap();
+        assert_eq!(repeated.revision, resumed.revision);
+        assert_eq!(repeated.next_at, resumed.next_at);
     }
 }

@@ -11,7 +11,7 @@ const job = {
 it("distinguishes scheduled retry, active retry and exhausted recovery", () => {
   const waiting = summaryFeedback(job)!
   expect(waiting.label).toBe("等待重试")
-  expect(waiting.canRetry).toBe(false)
+  expect(waiting.canRetry).toBe(true)
   expect(waiting.error).not.toContain("未自动重试")
   const active = summaryFeedback({
     ...job,

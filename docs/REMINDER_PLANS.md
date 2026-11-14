@@ -151,3 +151,14 @@ verified mute off, the manual Repeat until/date-time fields, and the natural-tex
 editor using the copied model. macOS camera and Full Disk Access permissions are
 not data files; this development host still requires separate OS authorization
 for camera assistance and SMS reading. No system privacy settings were changed.
+
+## Editing existing plans
+
+The local `update_reminder_plan` command accepts `{id, plan, revision}`. Editing
+keeps the original plan key/source, emitted count, pause state and existing jobs.
+Only future occurrences change. A stale revision is rejected rather than
+overwriting a newer action. The total count must exceed the occurrences already
+scheduled. Equivalent timestamp offsets do not postpone an unchanged schedule.
+The editor preserves combined count/end-time limits and a non-local daily
+timezone. Default speech follows the title; explicit custom speech remains
+independent. The final preview precedes saving.

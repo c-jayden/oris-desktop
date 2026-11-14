@@ -15,6 +15,7 @@ import {
   Clock3,
   CircleHelp,
   Pause,
+  Pencil,
   Play,
   Plus,
   Sparkles,
@@ -38,19 +39,22 @@ import { scheduleLabel, type ReminderPlan } from "@/lib/reminders"
 
 export function RemindersPage() {
   useLanguage()
-  const { perform, pending } = useWorkspace()
+  const { perform, pending, confirm } = useWorkspace()
   const mounted = useRef(false)
   const [plans, setPlans] = useState<ReminderPlan[]>([])
+  const [now, setNow] = useState(() => Date.now())
   const [jobs, setJobs] = useState<Job[]>([])
   const [error, setError] = useState("")
   const [view, setView] = useState<"plans" | "pending" | "ended">("plans")
   const [editor, setEditor] = useState<"manual" | "ai" | null>(null)
+  const [editingPlan, setEditingPlan] = useState<ReminderPlan | null>(null)
   const load = useCallback(async () => {
     try {
       const [plans, jobs] = desktopAvailable()
         ? await Promise.all([api.reminderPlans(), api.reminders()])
         : [[], []]
       if (!mounted.current) return
+      setNow(Date.now())
       setPlans(plans)
       setJobs(jobs)
       setError("")
@@ -85,11 +89,25 @@ export function RemindersPage() {
       await api.job(job.id, action)
       await load()
     })
-  const planAct = (plan: ReminderPlan, action: "pause" | "resume" | "cancel") =>
-    void perform(`plan:${plan.id}`, async () => {
+  const planAct = (
+    plan: ReminderPlan,
+    action: "pause" | "resume" | "cancel"
+  ) => {
+    const save = async () => {
       await api.reminderPlanAction(plan.id, action)
       await load()
-    })
+    }
+    if (action === "cancel") {
+      confirm({
+        title: t("取消后续提醒？"),
+        description: t(
+          "这会停止此计划的后续安排。已产生的当次提醒仍可在“待处理”中完成或延后。"
+        ),
+        label: t("取消后续提醒"),
+        onConfirm: save,
+      })
+    } else void perform(`plan:${plan.id}`, save)
+  }
   return (
     <Tabs
       className="content-page reminders-page"
@@ -133,11 +151,24 @@ export function RemindersPage() {
             </PopoverContent>
           </Popover>
 
-          <Button variant="outline" size="sm" onClick={() => setEditor("ai")}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setEditingPlan(null)
+              setEditor("ai")
+            }}
+          >
             <Sparkles data-icon="inline-start" />
             {t("一句话创建")}
           </Button>
-          <Button size="sm" onClick={() => setEditor("manual")}>
+          <Button
+            size="sm"
+            onClick={() => {
+              setEditingPlan(null)
+              setEditor("manual")
+            }}
+          >
             <Plus data-icon="inline-start" />
             {t("新建提醒")}
           </Button>
@@ -179,7 +210,13 @@ export function RemindersPage() {
               </EmptyDescription>
             </EmptyHeader>
             {view === "plans" && (
-              <Button variant="outline" onClick={() => setEditor("manual")}>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setEditingPlan(null)
+                  setEditor("manual")
+                }}
+              >
                 <Plus data-icon="inline-start" />
                 {t("创建第一项提醒")}
               </Button>
@@ -197,7 +234,11 @@ export function RemindersPage() {
                   <p>
                     {job.status === "completed"
                       ? t("已播报，待完成")
-                      : job.wait_reason || t("等待播报")}
+                      : job.ready_at > now
+                        ? t("等待至 {0}", [
+                            new Date(job.ready_at).toLocaleString(appLocale()),
+                          ])
+                        : job.wait_reason || t("等待播报")}
                   </p>
                 </div>
                 <div className="reminder-row-buttons">
@@ -246,16 +287,20 @@ export function RemindersPage() {
                     {scheduleLabel(plan.schedule)}
                     {plan.end?.count
                       ? ` · ${t("已安排 {0} / {1} 次", [plan.emitted, plan.end.count])}`
-                      : plan.schedule.kind !== "once"
+                      : plan.schedule.kind !== "once" && !plan.end?.until
                         ? ` · ${t("持续重复")}`
                         : ""}
                   </p>
                   {plan.end?.until && (
                     <p>
                       {t("结束于 {0}", [
-                        new Date(plan.end.until).toLocaleDateString(
-                          appLocale()
-                        ),
+                        new Date(plan.end.until).toLocaleString(appLocale(), {
+                          year: "numeric",
+                          month: "2-digit",
+                          day: "2-digit",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        }),
                       ])}
                     </p>
                   )}
@@ -283,6 +328,18 @@ export function RemindersPage() {
                 </div>
                 {view !== "ended" && (
                   <div className="reminder-row-buttons">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={t("编辑 {0}", [plan.title])}
+                      title={t("编辑提醒")}
+                      onClick={() => {
+                        setEditingPlan(plan)
+                        setEditor("manual")
+                      }}
+                    >
+                      <Pencil />
+                    </Button>
                     <Button
                       variant="ghost"
                       size="icon"
@@ -317,6 +374,7 @@ export function RemindersPage() {
       {editor && (
         <ReminderEditor
           mode={editor}
+          plan={editingPlan}
           onClose={() => setEditor(null)}
           onCreated={load}
         />

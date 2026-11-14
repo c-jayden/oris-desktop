@@ -101,6 +101,7 @@ pub fn run() {
             commands::preview_reminders_from_text,
             commands::create_reminder_batch,
             commands::reminder_plan_action,
+            commands::update_reminder_plan,
             commands::job_action,
             commands::player_action,
             commands::presence_action,

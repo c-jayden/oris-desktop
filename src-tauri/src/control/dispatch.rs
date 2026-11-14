@@ -35,6 +35,7 @@ pub const METHODS: &[&str] = &[
     "preview_reminders_from_text",
     "create_reminder_batch",
     "reminder_plan_action",
+    "update_reminder_plan",
     "job_action",
     "player_action",
     "presence_action",
@@ -315,6 +316,17 @@ pub async fn invoke(core: &Arc<Core>, method: &str, params: Value) -> Result<Val
             } else {
                 actions::create_reminder_batch(actions::App::new(core), p.batch).await
             }
+        }
+        "update_reminder_plan" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Params {
+                id: String,
+                plan: crate::domain::reminders::PlanInput,
+                revision: u64,
+            }
+            let p: Params = serde_json::from_value(params).map_err(|_| "Invalid reminder edit")?;
+            actions::update_reminder_plan(actions::App::new(core), p.id, p.plan, p.revision).await
         }
         "reminder_plan_action" => {
             #[derive(Deserialize)]

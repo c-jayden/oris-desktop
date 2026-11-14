@@ -97,7 +97,8 @@ export function summaryFeedback(job: Job) {
       error,
       stopped: false,
       running: false,
-      canRetry: !scheduled || !retry,
+      // Waiting backoff is safe to retry explicitly; active attempts were handled above.
+      canRetry: true,
     }
   }
   if (job.status === "failed" && retry?.failure_kind) {

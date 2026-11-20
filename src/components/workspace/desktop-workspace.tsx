@@ -11,6 +11,7 @@ import { useWorkspace } from "@/lib/workspace"
 import { Info } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 
+import { SetupWizard } from "@/components/oris/setup-wizard"
 import { pages } from "./navigation"
 import { PlayerBar } from "./player-bar"
 import { SpeakDialog } from "./speak-dialog"
@@ -91,62 +92,83 @@ export function DesktopWorkspace() {
   }, [route.page, setFeedbackContext])
   const [speakOpen, setSpeakOpen] = useState(false)
   const currentPage = pages.find((page) => page.id === route.page) || pages[0]
+  const [finishingGuide, setFinishingGuide] = useState(false)
   const locked = snapshot.history_lock.locked
   return (
     <TooltipProvider delayDuration={300}>
-      <div className="app-shell" data-sidebar-collapsed={collapsed}>
-        <a className="sr-skip" href="#main-content">
-          {t("跳到主要内容")}
-        </a>
-        <WorkspaceSidebar
-          page={route.page}
-          collapsed={collapsed}
-          toggleSidebar={toggleSidebar}
-          navigate={navigate}
-        />
-        <main id="main-content" className="app-main" tabIndex={-1}>
-          <WorkspaceHeader
-            page={currentPage}
-            onSpeak={() => setSpeakOpen(true)}
+      {ready &&
+      !locked &&
+      (finishingGuide ||
+        !snapshot.settings.onboarding_completed ||
+        route.page === "guide") ? (
+        <>
+          <SetupWizard
+            revisiting={snapshot.settings.onboarding_completed}
+            navigate={navigate}
+            onFinishingChange={setFinishingGuide}
           />
-          {preview && (
-            <div className="preview-banner">
-              <Info />
-              <span>
-                {t(
-                  "界面预览 · 本机通知、摄像头和语音服务尚未连接，请在桌面应用中使用。"
-                )}
-              </span>
-            </div>
-          )}
-          <div
-            className={
-              !locked && route.page === "settings"
-                ? "page-body page-body-settings"
-                : "page-body"
-            }
-          >
-            <WorkspaceContent
-              navigation={navigation}
-              reviewResume={reviewResume}
-              setReviewResume={setReviewResume}
-              setSourceDialogOpen={setSourceDialogOpen}
-            />
-          </div>
-          <PlayerBar openSettings={() => navigate("settings", "voice")} />
-        </main>
-        {!locked && (
-          <SpeakDialog open={speakOpen} onClose={() => setSpeakOpen(false)} />
-        )}
-        {!locked && (
           <ConfirmDialog
             confirmation={confirmation}
             busy={pending.has("confirm")}
             onClose={closeConfirmation}
             onConfirm={executeConfirmation}
           />
-        )}
-      </div>
+        </>
+      ) : (
+        <div className="app-shell" data-sidebar-collapsed={collapsed}>
+          <a className="sr-skip" href="#main-content">
+            {t("跳到主要内容")}
+          </a>
+          <WorkspaceSidebar
+            page={route.page}
+            collapsed={collapsed}
+            toggleSidebar={toggleSidebar}
+            navigate={navigate}
+          />
+          <main id="main-content" className="app-main" tabIndex={-1}>
+            <WorkspaceHeader
+              page={currentPage}
+              onSpeak={() => setSpeakOpen(true)}
+            />
+            {preview && (
+              <div className="preview-banner">
+                <Info />
+                <span>
+                  {t(
+                    "界面预览 · 本机通知、摄像头和语音服务尚未连接，请在桌面应用中使用。"
+                  )}
+                </span>
+              </div>
+            )}
+            <div
+              className={
+                !locked && route.page === "settings"
+                  ? "page-body page-body-settings"
+                  : "page-body"
+              }
+            >
+              <WorkspaceContent
+                navigation={navigation}
+                reviewResume={reviewResume}
+                setReviewResume={setReviewResume}
+                setSourceDialogOpen={setSourceDialogOpen}
+              />
+            </div>
+            <PlayerBar openSettings={() => navigate("settings", "voice")} />
+          </main>
+          {!locked && (
+            <SpeakDialog open={speakOpen} onClose={() => setSpeakOpen(false)} />
+          )}
+          {!locked && (
+            <ConfirmDialog
+              confirmation={confirmation}
+              busy={pending.has("confirm")}
+              onClose={closeConfirmation}
+              onConfirm={executeConfirmation}
+            />
+          )}
+        </div>
+      )}
     </TooltipProvider>
   )
 }

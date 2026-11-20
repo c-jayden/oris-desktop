@@ -59,6 +59,7 @@ export interface CameraFrame {
 }
 
 export interface FaceResult {
+  applied?: boolean
   outcome: string
   detail: string
   enrolled: boolean
@@ -84,6 +85,7 @@ export interface Settings {
   show_in_dock: boolean
   salutation: string
   speech: {
+    original_endpoint?: string
     base_url: string
     model: string
     voice_id: string
@@ -414,6 +416,15 @@ export interface Snapshot {
     sample_job_id: string | null
   }
   settings: Settings
+  minimax_credentials?: Record<
+    string,
+    {
+      verified?: boolean
+      configured: boolean
+      origin: string
+      revision: number
+    } | null
+  >
   secret_status: { minimax: boolean; summary: boolean }
   secret_revisions?: { minimax: number; summary: number }
   secret_origins?: { minimax: string; summary: string }

@@ -38,7 +38,7 @@ function Flow() {
     blocked
   )
   return nav.route.page === "inbox" ? (
-    <button onClick={() => nav.startSetup(2)}>引导首页</button>
+    <button onClick={() => nav.startSetup(3)}>引导首页</button>
   ) : (
     <ConnectionsPage initialSection="webhook" onBlockingChange={setBlocked} />
   )

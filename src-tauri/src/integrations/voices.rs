@@ -36,7 +36,7 @@ pub async fn available_voices(
     refresh: bool,
 ) -> Result<Vec<Voice>, String> {
     let url = voice_endpoint(&config.base_url)?;
-    let secret = get_secret("minimax")?.ok_or("请先保存 MiniMax API Key")?;
+    let secret = get_secret(config.credential())?.ok_or("请先保存 MiniMax API Key")?;
     cached_voices(url, &secret, refresh, |url, secret| async move {
         query_voices(url, &secret).await
     })

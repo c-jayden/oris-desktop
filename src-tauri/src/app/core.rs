@@ -5,12 +5,13 @@ mod runtime;
 mod settings;
 mod snapshot;
 mod sources;
+mod voice_preview;
 
 pub use playback::{automatic_block_reason, gate};
 #[cfg(test)]
 pub(crate) use presence::input_clock_advanced;
 pub use runtime::{invalidate, Runtime};
-use sources::{mail_test_signature, voice_test_signature};
+use sources::mail_test_signature;
 
 // Client requests and collectors converge on the same Service actions and queue.
 use crate::{
@@ -74,6 +75,7 @@ pub struct Core {
     pub runtime: Mutex<Runtime>,
     pub sms_policy: Mutex<()>,
     pub player: speech::AudioPlayer,
+    preview: Mutex<Option<(uuid::Uuid, speech::AudioPlayer)>>,
     pub host: Arc<dyn super::host::SessionHost>,
     pub data_dir: PathBuf,
     pub log_dir: PathBuf,
@@ -169,11 +171,19 @@ impl Core {
         ))]
         db.provider_status().await?;
         native::set_ui_language(&settings.output_language);
-        let runtime = Runtime {
+        let mut runtime = Runtime {
             muted: settings.muted,
             history: super::history::HistoryLock::new(db.meta("history_password_hash").await?),
             ..Runtime::default()
         };
+        // Enrollment is durable even when presence polling is disabled.
+        match native::identity_profile_status() {
+            Ok(samples) => {
+                runtime.presence.enrolled = samples > 0;
+                runtime.presence.identity_samples = samples;
+            }
+            Err(error) => runtime.presence.identity_storage_error = Some(error),
+        }
         let player = speech::AudioPlayer::new()?;
         player.set_muted(settings.muted);
         let muted = settings.muted;
@@ -186,6 +196,7 @@ impl Core {
             runtime: Mutex::new(runtime),
             sms_policy: Mutex::new(()),
             player,
+            preview: Mutex::new(None),
             host,
             data_dir,
             log_dir,

@@ -102,26 +102,27 @@ export function PrivacySettings() {
           <BusyButton type="submit" busy={pending.has("settings")}>
             {t("保存保留期限")}
           </BusyButton>
-          <Button
-            variant="destructive"
-            type="button"
-            onClick={() =>
-              confirm({
-                title: t("清空本地消息与播报记录？"),
-                description: t(
-                  "删除本地原文、摘要和播报记录；保留配置、凭据、本人身份及邮件去重标识。此操作无法撤销。"
-                ),
-                label: t("清空消息记录"),
-                destructive: true,
-                onConfirm: () => api.clearHistory(),
-              })
-            }
-          >
-            <Trash2 data-icon="inline-start" />
-            {t("清空消息记录")}
-          </Button>
         </div>
       </form>
+      <Separator className="form-separator" />
+      <Button
+        variant="destructive"
+        type="button"
+        onClick={() =>
+          confirm({
+            title: t("清空本地消息与播报记录？"),
+            description: t(
+              "删除本地原文、摘要和播报记录；保留配置、凭据、本人身份及邮件去重标识。此操作无法撤销。"
+            ),
+            label: t("清空消息记录"),
+            destructive: true,
+            onConfirm: () => api.clearHistory(),
+          })
+        }
+      >
+        <Trash2 data-icon="inline-start" />
+        {t("清空消息记录")}
+      </Button>
     </>
   )
 }

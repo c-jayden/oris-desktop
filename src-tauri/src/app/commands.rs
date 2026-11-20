@@ -685,3 +685,26 @@ pub async fn update_reminder_plan(
     )
     .await
 }
+
+#[tauri::command]
+pub async fn paste_into_key_field(window: tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn oris_paste_into_webview(view: *mut std::ffi::c_void) -> bool;
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        window
+            .with_webview(move |webview| {
+                let pasted = unsafe { oris_paste_into_webview(webview.inner().cast()) };
+                let _ = tx.send(pasted);
+            })
+            .map_err(|_| "Editor unavailable")?;
+        if rx.await.unwrap_or(false) {
+            return Ok(());
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
+    Err("Paste unavailable".into())
+}

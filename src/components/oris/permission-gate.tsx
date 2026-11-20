@@ -7,7 +7,10 @@ import type { PresenceAction } from "@/lib/api"
 import { Badge } from "@/components/ui/badge"
 import { BusyButton } from "@/components/oris/form-controls"
 
-export function PermissionList({ platform }: { platform?: string } = {}) {
+export function PermissionList({
+  platform,
+  guided = false,
+}: { platform?: string; guided?: boolean } = {}) {
   useLanguage()
 
   const { report, checking, checked, preview, pendingAction, request } =
@@ -82,16 +85,26 @@ export function PermissionList({ platform }: { platform?: string } = {}) {
           {t("正在重新检查权限…")}
         </p>
       )}
-      <div className="permission-list" aria-busy={checking}>
-        {actionable.map((item) => {
+      <div
+        className="permission-list"
+        data-guided={guided || undefined}
+        aria-busy={checking}
+      >
+        {(guided ? visible : actionable).map((item) => {
+          const granted = !preview && item.status === "authorized"
           const canTryCamera =
             !preview &&
             platform === "windows" &&
             item.key === "camera" &&
             !["denied", "restricted", "unavailable"].includes(item.status)
-          const reason = canTryCamera
-            ? t("可在“播报与在场”中测试，系统届时会检查权限。")
-            : item.reason
+          const reason =
+            guided &&
+            item.key === "full_disk_access" &&
+            item.status === "denied"
+              ? t("用于通知和短信。当前后台访问受限。")
+              : canTryCamera
+                ? t("可在“播报与在场”中测试，系统届时会检查权限。")
+                : item.reason
           const action =
             item.key === "camera" &&
             ["denied", "restricted"].includes(item.status)
@@ -103,26 +116,41 @@ export function PermissionList({ platform }: { platform?: string } = {}) {
                 <div className="permission-title-row">
                   <item.icon aria-hidden="true" />
                   <strong>{item.title}</strong>
-                  {
+                  {(!guided ||
+                    preview ||
+                    ["restricted", "unavailable"].includes(item.status)) && (
                     <Badge variant="outline">
                       {preview
                         ? t("预览 · 未核验")
                         : checking && !checked
                           ? t("正在检查")
-                          : labels[item.status] || t("待核验")}
+                          : item.key === "full_disk_access" &&
+                              item.status === "denied"
+                            ? t("后台访问受限")
+                            : labels[item.status] || t("待核验")}
                     </Badge>
-                  }
+                  )}
                 </div>
                 <p>{systemText(reason)}</p>
-                {item.key === "full_disk_access" &&
+                {!guided &&
+                  item.key === "full_disk_access" &&
                   report?.full_disk_detail && (
                     <p className="permission-detail">
-                      {systemText(report.full_disk_detail)}
+                      {item.status === "denied"
+                        ? t(
+                            "当前后台服务无法访问受保护文件。如果系统开关已打开，请核对授权的 ORIS 版本并重启其后台服务。"
+                          )
+                        : systemText(report.full_disk_detail)}
                     </p>
                   )}
               </div>
               <div className="permission-actions">
-                {canTryCamera ? (
+                {guided && granted ? (
+                  <span className="guided-granted">
+                    <Check aria-hidden="true" />
+                    {t("已授权")}
+                  </span>
+                ) : canTryCamera ? (
                   <Badge variant="outline">{t("可直接测试")}</Badge>
                 ) : (
                   <BusyButton
@@ -150,7 +178,7 @@ export function PermissionList({ platform }: { platform?: string } = {}) {
             </div>
           )
         })}
-        {authorized.length > 0 && (
+        {!guided && authorized.length > 0 && (
           <div className="permission-summary">
             <span className="permission-summary-label">
               <Check aria-hidden="true" />

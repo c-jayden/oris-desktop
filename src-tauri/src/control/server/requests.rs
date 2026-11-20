@@ -561,9 +561,16 @@ impl Server {
                 }
                 "test_connection" => Some((
                     "credential",
-                    request.params["kind"]
-                        .as_str()
-                        .filter(|kind| matches!(*kind, "minimax" | "summary")),
+                    request.params["kind"].as_str().filter(|kind| {
+                        matches!(
+                            *kind,
+                            "minimax"
+                                | "minimax_cn"
+                                | "minimax_global"
+                                | "minimax_custom"
+                                | "summary"
+                        )
+                    }),
                 )),
                 "recover_mail_summary" => Some(("job", request.params["job_id"].as_str())),
                 "save_source" => Some(("source", request.params["source"]["id"].as_str())),
@@ -594,9 +601,16 @@ impl Server {
                 | "adopt_legacy_theme" => Some(("settings", Some("singleton"))),
                 "save_secret" | "remove_secret" | "secrets.set" | "secrets.remove" => Some((
                     "credential",
-                    request.params["name"]
-                        .as_str()
-                        .filter(|name| matches!(*name, "summary" | "minimax")),
+                    request.params["name"].as_str().filter(|name| {
+                        matches!(
+                            *name,
+                            "summary"
+                                | "minimax"
+                                | "minimax_cn"
+                                | "minimax_global"
+                                | "minimax_custom"
+                        )
+                    }),
                 )),
                 _ => None,
             };
@@ -793,7 +807,17 @@ impl Server {
             self.leases.release_preview(owner);
         }
         drop(preview_guard);
-        let value=result.map_err(|error|if error.starts_with("CONFIGURATION_CONFLICT"){("configuration_conflict","Settings changed; reload before saving")}else if error.starts_with("CONFIGURATION_FILE_CHANGED"){("configuration_file_changed","Configuration file changed externally; restart the Service and reload before saving")}else{("action_failed","Action failed; inspect redacted service diagnostics")})?;
+        let value = result.map_err(|error| {
+            if error.starts_with("CONFIGURATION_CONFLICT") {
+                ("configuration_conflict","Settings changed; reload before saving")
+            } else if error.starts_with("CONFIGURATION_FILE_CHANGED") {
+                ("configuration_file_changed","Configuration file changed externally; restart the Service and reload before saving")
+            } else if method == "presence_action" && error == "已存在身份档案，请先移除后再重新录入" {
+                ("identity_already_enrolled","已有身份档案，请使用立即核验")
+            } else {
+                ("action_failed","Action failed; inspect redacted service diagnostics")
+            }
+        })?;
         if wire_method == "preview.start" {
             return Ok(
                 json!({"session":value,"capability":preview_key.ok_or(("preview_unavailable","Preview startup did not create a lease"))?}),

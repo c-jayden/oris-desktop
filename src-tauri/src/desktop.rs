@@ -113,6 +113,7 @@ pub fn run() {
             commands::get_output_devices,
             commands::get_available_voices,
             commands::save_sms_topics,
+            commands::paste_into_key_field,
             commands::open_external_link,
             commands::open_minimax_console
         ])

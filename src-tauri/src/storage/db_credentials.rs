@@ -13,7 +13,10 @@ pub struct Status {
     pub mail_changed: bool,
 }
 fn variable(name: &str) -> Result<String, String> {
-    if !matches!(name, "minimax" | "summary") {
+    if !matches!(
+        name,
+        "minimax" | "minimax_cn" | "minimax_global" | "minimax_custom" | "summary"
+    ) {
         return Err("Unknown provider credential".into());
     }
     crate::storage::secrets::environment_name(name).ok_or("Unknown provider credential".into())
@@ -128,7 +131,13 @@ impl Database {
             let mail_changed = mail_credentials::refresh(&tx, &files, None, None)?;
             let mut result = serde_json::Map::new();
             result.insert("_mail_changed".into(), serde_json::json!(mail_changed));
-            for name in ["minimax", "summary"] {
+            for name in [
+                "minimax",
+                "minimax_cn",
+                "minimax_global",
+                "minimax_custom",
+                "summary",
+            ] {
                 result.insert(
                     name.into(),
                     serde_json::to_value(state(&tx, &files, name)?.0).map_err(error)?,

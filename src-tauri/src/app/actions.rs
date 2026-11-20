@@ -95,7 +95,10 @@ pub async fn provider_write(
     value: Option<String>,
 ) -> Result<Value, String> {
     core.require_history_unlocked().await?;
-    if !matches!(name.as_str(), "minimax" | "summary") {
+    if !matches!(
+        name.as_str(),
+        "minimax" | "minimax_cn" | "minimax_global" | "minimax_custom" | "summary"
+    ) {
         return Err("未知凭据类型".into());
     }
     #[cfg(all(

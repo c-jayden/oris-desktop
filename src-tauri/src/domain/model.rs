@@ -25,6 +25,9 @@ impl Default for PronunciationDictionary {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpeechSettings {
+    // Existing keys remain bound to the original endpoint when a site is selected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original_endpoint: Option<String>,
     pub base_url: String,
     pub model: String,
     pub voice_id: String,
@@ -33,9 +36,34 @@ pub struct SpeechSettings {
     pub volume: f32,
     pub pronunciation_dict: PronunciationDictionary,
 }
+impl SpeechSettings {
+    pub fn for_site(&self, site: &str) -> Result<Self, String> {
+        let mut next = self.clone();
+        let original = self.original_endpoint.as_ref().unwrap_or(&self.base_url);
+        next.base_url = match site {
+            "original" => original.clone(),
+            "cn" => "https://api.minimaxi.com/v1/t2a_v2".into(),
+            "global" => "https://api.minimax.io/v1/t2a_v2".into(),
+            _ => return Err("Unknown MiniMax site".into()),
+        };
+        next.original_endpoint = Some(original.clone());
+        Ok(next)
+    }
+
+    pub fn credential(&self) -> &'static str {
+        match self.original_endpoint.as_deref() {
+            None => "minimax",
+            Some(original) if original == self.base_url => "minimax",
+            Some(_) if self.base_url == "https://api.minimax.io/v1/t2a_v2" => "minimax_global",
+            Some(_) if self.base_url == "https://api.minimaxi.com/v1/t2a_v2" => "minimax_cn",
+            Some(_) => "minimax_custom",
+        }
+    }
+}
 impl Default for SpeechSettings {
     fn default() -> Self {
         Self {
+            original_endpoint: None,
             base_url: "https://api.minimaxi.com/v1/t2a_v2".into(),
             model: "speech-2.8-hd".into(),
             voice_id: "Chinese (Mandarin)_Gentleman".into(),

@@ -53,6 +53,7 @@ import {
   Trash2,
   Webhook,
 } from "lucide-react"
+import { ConnectionSettings } from "@/components/oris/connection-settings"
 import { useCallback, useEffect, useState } from "react"
 
 import { SourceEditor } from "@/components/oris/source-editor"
@@ -64,7 +65,6 @@ const kindIcons = {
   sms: MessageSquareText,
 }
 export function ConnectionsPage({
-  onConnectionSettings,
   onConfigureSms,
   reviewResume,
   onConfigureReview,
@@ -78,7 +78,6 @@ export function ConnectionsPage({
   onConfigureReview?: (draft: ReviewDraft) => void
   onReviewDraftChange?: (draft: ReviewDraft) => void
   onConfigureSms?: () => void
-  onConnectionSettings?: () => void
   initialSection?: string
   onBlockingChange?: (blocked: boolean) => void
 }) {
@@ -111,6 +110,7 @@ export function ConnectionsPage({
     kind: SourceKind
   } | null>(null)
   const [token, setToken] = useState<string | null>(null)
+  const [connectionOpen, setConnectionOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [reviewLaunchPending, setReviewLaunchPending] = useState(
@@ -154,9 +154,21 @@ export function ConnectionsPage({
     void perform("copy", () => navigator.clipboard.writeText(text), t("已复制"))
   }
   useEffect(() => {
-    onBlockingChange?.(Boolean(editor || token || helpOpen || historyOpen))
-  }, [editor, token, helpOpen, historyOpen, onBlockingChange])
+    onBlockingChange?.(
+      Boolean(editor || token || helpOpen || connectionOpen || historyOpen)
+    )
+  }, [editor, token, helpOpen, connectionOpen, historyOpen, onBlockingChange])
   useEffect(() => () => onBlockingChange?.(false), [onBlockingChange])
+  const addSourceButton = tab !== "sms" && (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={() => setEditor({ source: null, kind: tab })}
+    >
+      <Plus data-icon="inline-start" />
+      {tab === "webhook" ? t("添加来源") : t("添加")}
+    </Button>
+  )
   const sourceRows = sources.length ? (
     sources.map((source) => {
       const status =
@@ -288,7 +300,7 @@ export function ConnectionsPage({
       )
     })
   ) : (
-    <Empty className="my-5 min-h-48">
+    <Empty className="connection-empty">
       <EmptyHeader>
         <EmptyMedia variant="icon">
           <Icon />
@@ -303,19 +315,20 @@ export function ConnectionsPage({
         </EmptyTitle>
         <EmptyDescription>
           {tab === "webhook"
-            ? t("接收脚本、应用和 AI 发来的消息。")
+            ? t("为调用方创建来源并获取访问令牌。")
             : tab === "mail"
               ? t("支持使用 IMAP 与授权码的邮箱，只接收新的邮件。")
               : t("选择需要提醒的应用，让 ORIS 在合适的时候说给你听。")}
         </EmptyDescription>
       </EmptyHeader>
+      {addSourceButton}
     </Empty>
   )
   return (
-    <div className="content-page">
+    <div className="content-page connections-page">
       <Tabs value={tab} onValueChange={(value) => setTab(value as SourceKind)}>
         <div className="source-toolbar">
-          <TabsList aria-label={t("消息来源类型")}>
+          <TabsList className="reading-segment" aria-label={t("消息来源类型")}>
             <TabsTrigger value="notification">{t("系统通知")}</TabsTrigger>
             <TabsTrigger value="mail">{t("邮箱")}</TabsTrigger>
             <TabsTrigger value="sms">{t("短信")}</TabsTrigger>
@@ -427,16 +440,7 @@ export function ConnectionsPage({
                 </SheetContent>
               </Sheet>
             )}
-            {tab !== "sms" && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setEditor({ source: null, kind: tab })}
-              >
-                <Plus data-icon="inline-start" />
-                {tab === "webhook" ? t("添加来源") : t("添加")}
-              </Button>
-            )}
+            {sources.length > 0 && addSourceButton}
           </div>
         </div>
         <TabsContent value={tab}>
@@ -452,26 +456,16 @@ export function ConnectionsPage({
                     )}
           </p>
           {tab === "webhook" && (
-            <Alert>
-              <AlertTitle className="flex items-center justify-between gap-3">
-                <span className="inline-flex items-center gap-2">
-                  <Radio className="size-4 shrink-0" />
-                  {snapshot.diagnostics.api_running
-                    ? t("本地接口运行中")
-                    : snapshot.settings.server.enabled
-                      ? t("本地接口未就绪")
-                      : t("本地接口已关闭")}
-                </span>
-                {onConnectionSettings && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={onConnectionSettings}
-                  >
-                    {t("连接设置")}
-                  </Button>
-                )}
+            <Alert className="connection-service-card">
+              <Radio aria-hidden="true" />
+              <AlertTitle>
+                {snapshot.diagnostics.api_running
+                  ? t("本地接口运行中")
+                  : snapshot.settings.server.enabled
+                    ? t("本地接口未就绪")
+                    : t("本地接口已关闭")}
               </AlertTitle>
+
               <AlertDescription>
                 {snapshot.diagnostics.api_running && bound ? (
                   <>
@@ -542,6 +536,26 @@ export function ConnectionsPage({
                     <span>{t("设置正在切换；上方显示当前实际监听地址。")}</span>
                   )}
               </AlertDescription>
+              <Sheet open={connectionOpen} onOpenChange={setConnectionOpen}>
+                <SheetTrigger asChild>
+                  <Button
+                    className="connection-card-action"
+                    variant="ghost"
+                    size="sm"
+                  >
+                    {t("连接设置")}
+                  </Button>
+                </SheetTrigger>
+                <SheetContent className="info-sheet connection-settings-sheet">
+                  <SheetHeader>
+                    <SheetTitle>{t("外部请求连接设置")}</SheetTitle>
+                    <SheetDescription>
+                      {t("接收脚本、应用和 AI 发来的消息。")}
+                    </SheetDescription>
+                  </SheetHeader>
+                  <ConnectionSettings />
+                </SheetContent>
+              </Sheet>
             </Alert>
           )}
           {tab === "notification" && (
@@ -648,7 +662,7 @@ export function ConnectionsPage({
             sourceRows
           )}
           {tab === "mail" && (
-            <p className="form-hint mt-5">
+            <p className="connection-note form-hint">
               {t(
                 "如果同一邮箱也开启了系统通知，可能收到两份提醒。建议只启用一种来源；无法准确关联时，ORIS 不会按相似文本误删消息。"
               )}
@@ -681,9 +695,7 @@ export function ConnectionsPage({
               )}
             </DialogDescription>
           </DialogHeader>
-          <pre className="token-value">
-            {token}
-          </pre>
+          <pre className="token-value">{token}</pre>
           <DialogFooter>
             <Button
               variant="outline"

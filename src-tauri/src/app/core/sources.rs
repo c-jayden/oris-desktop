@@ -439,14 +439,36 @@ impl Core {
         kind: &str,
         source_id: Option<String>,
     ) -> Result<String, String> {
+        if let Some(site) = kind.strip_prefix("voice_preview_") {
+            let id = source_id
+                .as_deref()
+                .and_then(|s| uuid::Uuid::parse_str(s).ok())
+                .ok_or("Invalid preview ID")?;
+            return self.voice_preview(id, site).await;
+        }
         let settings = self.settings.read().await.clone();
         match kind {
+            "minimax_cn" | "minimax_global" | "minimax_original" => {
+                let mut candidate = settings.clone();
+                candidate.speech = settings
+                    .speech
+                    .for_site(kind.trim_start_matches("minimax_"))?;
+                let signature = voice_test_signature(&candidate);
+                let result = services::test_minimax(&candidate.speech).await?;
+                self.db
+                    .set_meta(
+                        &format!("voice_site_test:{}", candidate.speech.credential()),
+                        &signature,
+                    )
+                    .await?;
+                Ok(result)
+            }
             "minimax" => {
                 let signature = voice_test_signature(&settings);
                 let result = services::test_minimax(&settings.speech).await;
                 self.db
                     .set_meta(
-                        "voice_test_signature",
+                        &format!("voice_site_test:{}", settings.speech.credential()),
                         if result.is_ok() { &signature } else { "" },
                     )
                     .await?;
@@ -474,13 +496,15 @@ impl Core {
 }
 // Store hashes only. A changed credential or connection setting needs a new test.
 pub(super) fn voice_test_signature(settings: &Settings) -> String {
-    let secret = secrets::get_secret("minimax")
+    let secret = secrets::get_secret(settings.speech.credential())
         .ok()
         .flatten()
         .unwrap_or_default();
+    let mut speech = settings.speech.clone();
+    speech.original_endpoint = None;
     token_hash(&format!(
         "{}:{}",
-        serde_json::to_string(&settings.speech).unwrap_or_default(),
+        serde_json::to_string(&speech).unwrap_or_default(),
         secret
     ))
 }
@@ -492,4 +516,38 @@ pub(super) fn mail_test_signature(source: &Source) -> String {
         serde_json::to_string(&config).unwrap_or_default(),
         secret
     ))
+}
+
+impl Core {
+    pub(super) async fn site_verified(&self, settings: &Settings) -> Result<bool, String> {
+        let signature = voice_test_signature(settings);
+        if let Some(saved) = self
+            .db
+            .meta(&format!("voice_site_test:{}", settings.speech.credential()))
+            .await?
+        {
+            return Ok(saved == signature);
+        }
+        // Accept proofs written by earlier builds, including the original serialized endpoint.
+        let secret = secrets::get_secret(settings.speech.credential())
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let previous = token_hash(&format!(
+            "{}:{}",
+            serde_json::to_string(&settings.speech).unwrap_or_default(),
+            secret
+        ));
+        for key in ["voice_test_signature", "candidate_voice_test"] {
+            if self
+                .db
+                .meta(key)
+                .await?
+                .is_some_and(|saved| saved == signature || saved == previous)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
 }

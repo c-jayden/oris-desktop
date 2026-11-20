@@ -94,7 +94,6 @@ export function WorkspaceContent({
       ) : route.page === "connections" ? (
         <ConnectionsPage
           onConfigureSms={() => navigate("settings", "summary")}
-          onConnectionSettings={() => navigate("settings", "connection")}
           reviewResume={reviewResume}
           onConfigureReview={(draft) => {
             setReviewResume(draft)
@@ -116,6 +115,8 @@ export function WorkspaceContent({
         <AutomationsPage />
       ) : (
         <SettingsPage
+          onOpenGuide={() => navigate("guide")}
+          guideStep={route.setup?.stepId}
           onReturnToReview={
             reviewResume
               ? () => navigate("connections", "mail-review")

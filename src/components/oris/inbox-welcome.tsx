@@ -21,7 +21,9 @@ export function Welcome({
 
   const { snapshot, pending, saveSettings } = useWorkspace()
   const steps = setupSteps(snapshot)
-  const nextIndex = steps.findIndex((step) => !step.completed)
+  const nextIndex = steps.findIndex(
+    (step) => !step.completed && step.id !== "sources"
+  )
   const nextStep = steps[nextIndex]
   const openStep = (index: number) =>
     onSetupStart

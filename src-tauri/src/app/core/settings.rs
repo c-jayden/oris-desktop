@@ -123,6 +123,20 @@ impl Core {
         ))]
         config::apply_environment(&mut new);
         config::validate(&new)?;
+        if new.speech.original_endpoint != old.speech.original_endpoint
+            && (old.speech.original_endpoint.is_some()
+                || new.speech.original_endpoint.as_deref() != Some(old.speech.base_url.as_str()))
+        {
+            return Err("Original MiniMax endpoint differs from the active configuration".into());
+        }
+        if new.speech.original_endpoint.is_some()
+            && new.speech.base_url != old.speech.base_url
+            && new.speech.credential() != "minimax_custom"
+            && !self.site_verified(&new).await?
+        {
+            return Err("MiniMax settings changed. Test the selected site again.".into());
+        }
+
         if update_shortcuts {
             self.host
                 .replace_shortcuts(&old.shortcuts, &new.shortcuts)?;

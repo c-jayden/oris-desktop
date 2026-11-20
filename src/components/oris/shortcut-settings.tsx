@@ -109,7 +109,7 @@ export function ShortcutSettings() {
   return (
     <section className="flex flex-col gap-4">
       <div className="settings-section-intro">
-        <h3 className="section-heading">{t("全局快捷键")}</h3>
+        <h2 className="section-heading">{t("全局快捷键")}</h2>
         <p className="section-description">
           {t("点击后按组合键，需包含")}
           {modifierHint}

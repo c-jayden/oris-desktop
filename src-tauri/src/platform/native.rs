@@ -403,7 +403,7 @@ pub fn open_settings(pane: &str) -> Result<(), String> {
 
 // Fixed external destination; never accept a credential or arbitrary URL from the webview.
 #[cfg(any(feature = "desktop", test))]
-pub const MINIMAX_CONSOLE_URL: &str = "https://platform.minimax.cn/console/plan";
+pub const MINIMAX_CONSOLE_URL: &str = "https://platform.minimax.cn/console/keys";
 #[cfg(feature = "desktop")]
 pub fn open_minimax_console() -> Result<(), String> {
     open_external_link(MINIMAX_CONSOLE_URL)
@@ -560,7 +560,7 @@ mod console_link_tests {
     #[test]
     fn only_the_requested_https_destination_is_exposed() {
         let url = reqwest::Url::parse(super::MINIMAX_CONSOLE_URL).unwrap();
-        assert_eq!(url.as_str(), "https://platform.minimax.cn/console/plan");
+        assert_eq!(url.as_str(), "https://platform.minimax.cn/console/keys");
         assert!(
             url.query().is_none()
                 && url.fragment().is_none()

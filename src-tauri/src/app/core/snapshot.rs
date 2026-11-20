@@ -50,12 +50,7 @@ impl Core {
                 s.config["credential_origin"] = json!(origin);
             }
         }
-        let voice_signature = voice_test_signature(&settings);
-        let voice_tested = self
-            .db
-            .meta("voice_test_signature")
-            .await?
-            .is_some_and(|saved| !saved.is_empty() && saved == voice_signature);
+        let voice_tested = self.site_verified(&settings).await?;
         let mut mail_tested = serde_json::Map::new();
         for source in sources.iter().filter(|s| s.kind == "mail") {
             let saved = self.db.meta(&format!("mail_test:{}", source.id)).await?;
@@ -67,7 +62,8 @@ impl Core {
         let onboarding = json!({"voice_tested": voice_tested, "mail_tested": mail_tested,
             "sample_job_id": self.db.meta("sample_job_id").await?,
             "sample_completed": self.db.meta("sample_completed").await?.as_deref() == Some("true")});
-        let minimax = credential_status["minimax"]["configured"] == true;
+        let active_voice = settings.speech.credential();
+        let minimax = credential_status[active_voice]["configured"] == true;
         let summary = credential_status["summary"]["configured"] == true;
         let missing = services::review_missing(&settings.summary, summary);
         let (jobs, events) = if include_content {
@@ -102,7 +98,7 @@ impl Core {
         } else {
             self.db.run_rows().await?
         };
-        let mut value = json!({"summary_readiness":{"ready":missing.is_empty(),"missing":missing},"onboarding":onboarding,"settings":settings.api_value(),"secret_status":{"minimax":minimax,"summary":summary},"secret_origins":{"minimax":credential_status["minimax"]["origin"],"summary":credential_status["summary"]["origin"]},"secret_revisions":{"minimax":credential_status["minimax"]["revision"],"summary":credential_status["summary"]["revision"]},"presence":presence,"playback":playback,"diagnostics":diagnostics,"sources":sources,"jobs":jobs,"events":events,"automations":self.db.automations().await?,"automation_runs":runs});
+        let mut value = json!({"summary_readiness":{"ready":missing.is_empty(),"missing":missing},"onboarding":onboarding,"settings":settings.api_value(),"secret_status":{"minimax":minimax,"summary":summary},"secret_origins":{"minimax":credential_status[active_voice]["origin"],"summary":credential_status["summary"]["origin"]},"secret_revisions":{"minimax":credential_status[active_voice]["revision"],"summary":credential_status["summary"]["revision"]},"presence":presence,"playback":playback,"diagnostics":diagnostics,"sources":sources,"jobs":jobs,"events":events,"automations":self.db.automations().await?,"automation_runs":runs});
         #[cfg(all(target_os = "macos", feature = "isolated-release"))]
         {
             let root = crate::storage::paths::mac_data_dir()?;
@@ -130,6 +126,16 @@ impl Core {
         }
         value["refresh"] = json!({"id":rt.refresh.id,"completed_at":rt.refresh.completed_at,"errors":rt.refresh.errors,"running":rt.refresh.running,"results":rt.refresh.results});
         value["shortcut_error"] = json!(rt.shortcut_error);
+        value["minimax_credentials"] = json!({"minimax":credential_status["minimax"], "minimax_cn":credential_status["minimax_cn"], "minimax_global":credential_status["minimax_global"]});
+        for site in ["cn", "global", "original"] {
+            let mut candidate = settings.clone();
+            candidate.speech = settings.speech.for_site(site)?;
+            let slot = candidate.speech.credential();
+            if credential_status[slot]["configured"] == true {
+                value["minimax_credentials"][slot]["verified"] =
+                    json!(self.site_verified(&candidate).await?);
+            }
+        }
         value["capabilities"] = native::capabilities();
         if rt.history.is_locked() {
             let mut public_settings = Settings::default().api_value();

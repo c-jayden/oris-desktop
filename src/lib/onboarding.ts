@@ -24,13 +24,17 @@ export function sourceReady(snapshot: Snapshot, source: Source): boolean {
     )
   return false
 }
-export function setupSteps(snapshot: Snapshot) {
-  const voice = Boolean(snapshot.onboarding?.voice_tested)
-  const source = snapshot.sources.some((item) => sourceReady(snapshot, item))
-  const modeReady =
+export function speakingModeReady(snapshot: Snapshot) {
+  return (
     !snapshot.settings.presence_enabled ||
     !snapshot.settings.camera_assist_enabled ||
     (snapshot.presence.enrolled && !snapshot.presence.identity_storage_error)
+  )
+}
+export function setupSteps(snapshot: Snapshot) {
+  const voice = Boolean(snapshot.onboarding?.voice_tested)
+  const source = snapshot.sources.some((item) => sourceReady(snapshot, item))
+  const modeReady = speakingModeReady(snapshot)
   const sample = Boolean(snapshot.onboarding?.sample_completed)
   return [
     {
@@ -62,16 +66,6 @@ export function setupSteps(snapshot: Snapshot) {
       section: "voice",
     },
     {
-      id: "sources",
-      title: t("接收你关心的消息"),
-      description: source
-        ? t("已有可用来源；可继续添加其他应用或邮箱")
-        : t("系统通知、邮箱、短信或外部请求，任选一种完成接入"),
-      completed: source,
-      page: "connections",
-      section: "choose",
-    },
-    {
       id: "sample",
       title: t("听听第一句问候"),
       description: sample
@@ -80,6 +74,16 @@ export function setupSteps(snapshot: Snapshot) {
       completed: sample,
       page: "settings",
       section: "voice",
+    },
+    {
+      id: "sources",
+      title: t("接入消息来源（可选）"),
+      description: source
+        ? t("已有可用来源；可继续添加其他应用或邮箱")
+        : t("使用个人提醒可以跳过。要接收其他应用的消息，再添加来源。"),
+      completed: source,
+      page: "connections",
+      section: "choose",
     },
   ]
 }

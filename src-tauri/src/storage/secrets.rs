@@ -12,6 +12,9 @@ static CACHE: OnceLock<Mutex<HashMap<String, SecretResult>>> = OnceLock::new();
 pub(crate) fn environment_name(name: &str) -> Option<String> {
     match name {
         "minimax" => Some("ORIS_MINIMAX_API_KEY".into()),
+        "minimax_cn" | "minimax_global" | "minimax_custom" => {
+            Some(format!("ORIS_{}_API_KEY", name.to_ascii_uppercase()))
+        }
         "summary" => Some("ORIS_SUMMARY_API_KEY".into()),
         name if name.starts_with("mail:") => {
             let id: String = name[5..]

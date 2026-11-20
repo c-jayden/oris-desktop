@@ -110,40 +110,43 @@ export function SmsSettings({ onConfigureAI }: { onConfigureAI?: () => void }) {
         </AlertTitle>
         <AlertDescription>
           <p role="status">{state.detail}</p>
-          {state.authorize && (
-            <BusyButton
-              className="mt-3"
-              variant="outline"
-              size="sm"
-              busy={pending.has("sms-permission")}
-              onClick={() =>
-                void perform("sms-permission", () =>
-                  api.presence("open_full_disk_settings")
-                )
-              }
-            >
-              {t("打开系统设置")}
-            </BusyButton>
-          )}
         </AlertDescription>
-      </Alert>
-      <div className="my-4 flex flex-col gap-4">
-        {!source ? (
+        {state.authorize && (
           <BusyButton
-            className="self-start"
+            className="connection-card-action"
             variant="outline"
-            disabled={unsupported}
-            busy={pending.has("sms-add")}
+            size="sm"
+            busy={pending.has("sms-permission")}
             onClick={() =>
-              void perform(
-                "sms-add",
-                () => api.createSource(t("短信"), "sms"),
-                t("短信来源已添加，尚未启用")
+              void perform("sms-permission", () =>
+                api.presence("open_full_disk_settings")
               )
             }
           >
-            {t("添加短信来源")}
+            {t("打开系统设置")}
           </BusyButton>
+        )}
+      </Alert>
+      <div className="my-4 flex flex-col gap-4">
+        {!source ? (
+          <div className="sms-source-actions">
+            <BusyButton
+              className="self-start"
+              variant="outline"
+              disabled={unsupported}
+              busy={pending.has("sms-add")}
+              onClick={() =>
+                void perform(
+                  "sms-add",
+                  () => api.createSource(t("短信"), "sms"),
+                  t("短信来源已添加，尚未启用")
+                )
+              }
+            >
+              {t("添加短信来源")}
+            </BusyButton>
+            {help}
+          </div>
         ) : (
           <>
             <Preference
@@ -168,7 +171,6 @@ export function SmsSettings({ onConfigureAI }: { onConfigureAI?: () => void }) {
           </>
         )}
 
-        {!source && help}
         {Number(
           (access.counts as Record<string, unknown> | undefined)?.failed || 0
         ) > 0 && (
@@ -200,17 +202,17 @@ export function SmsSettings({ onConfigureAI }: { onConfigureAI?: () => void }) {
             <AlertTitle>{t("尚未配置分类 AI")}</AlertTitle>
             <AlertDescription>
               {t("配置 AI 摘要后，才能按主题过滤、识别验证码和整理服务通知。")}
-              {onConfigureAI && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="mt-3"
-                  onClick={onConfigureAI}
-                >
-                  {t("配置 AI 摘要")}
-                </Button>
-              )}
             </AlertDescription>
+            {onConfigureAI && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="connection-card-action"
+                onClick={onConfigureAI}
+              >
+                {t("配置 AI 摘要")}
+              </Button>
+            )}
           </Alert>
         )}
       </div>
@@ -224,25 +226,25 @@ export function SmsSettings({ onConfigureAI }: { onConfigureAI?: () => void }) {
                 "若同时开启系统通知采集，两个来源不能可靠关联同一条消息，可能重复提醒。ORIS 不会按相似文本误删消息；建议只保留短信来源。"
               )}
             </p>
-            <BusyButton
-              className="mt-3"
-              variant="outline"
-              size="sm"
-              busy={pending.has("sms-notification-conflict")}
-              onClick={() =>
-                void perform(
-                  "sms-notification-conflict",
-                  async () => {
-                    for (const item of notifications)
-                      await api.saveSource({ ...item, enabled: false })
-                  },
-                  t("已停用信息系统通知来源")
-                )
-              }
-            >
-              {t("停用信息系统通知来源")}
-            </BusyButton>
           </AlertDescription>
+          <BusyButton
+            className="connection-card-action"
+            variant="outline"
+            size="sm"
+            busy={pending.has("sms-notification-conflict")}
+            onClick={() =>
+              void perform(
+                "sms-notification-conflict",
+                async () => {
+                  for (const item of notifications)
+                    await api.saveSource({ ...item, enabled: false })
+                },
+                t("已停用信息系统通知来源")
+              )
+            }
+          >
+            {t("停用信息系统通知来源")}
+          </BusyButton>
         </Alert>
       )}
     </section>

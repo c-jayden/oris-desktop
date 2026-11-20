@@ -2,9 +2,16 @@
 // Keep message text hidden even if a stale snapshot still contains the playing job.
 import type { ReactNode } from "react"
 import { afterEach, expect, it, vi } from "vitest"
-import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react"
 import "@testing-library/jest-dom/vitest"
 import { previewSnapshot, type Snapshot, type Job } from "@/lib/api"
+import { SetupWizard } from "./components/oris/setup-wizard"
 import { App } from "./App"
 
 vi.mock("@/components/theme-provider", () => ({
@@ -28,11 +35,12 @@ vi.mock("@/lib/workspace", () => ({
     confirmation: null,
     refresh: vi.fn().mockResolvedValue(true),
     perform: vi.fn(),
-    saveSettings: vi.fn(),
+    saveSettings: vi.fn().mockResolvedValue(true),
     closeConfirmation: vi.fn(),
     executeConfirmation: vi.fn(),
   }),
 }))
+vi.mock("@/components/oris/setup-glow", () => ({ SetupGlow: () => null }))
 vi.mock("@/pages/inbox", () => ({ InboxPage: () => <p>Full message body</p> }))
 afterEach(cleanup)
 
@@ -100,4 +108,67 @@ it("remembers sidebar collapse without changing the current page", () => {
   expect(screen.getByRole("button", { name: "展开侧栏" })).toBeVisible()
   expect(screen.getByRole("heading", { name: "待播消息" })).toBeVisible()
   localStorage.removeItem("oris-sidebar-collapsed")
+})
+
+it("opens new setup on Permissions and allows proceeding without granting access", () => {
+  localStorage.removeItem("oris-first-run-step")
+  snapshot = {
+    ...previewSnapshot,
+    settings: { ...previewSnapshot.settings, onboarding_completed: false },
+  }
+  render(<App />)
+  expect(screen.getByRole("heading", { name: "系统权限" })).toBeVisible()
+  expect(screen.getByRole("button", { name: "下一步" })).toBeEnabled()
+})
+
+it("restores the speaking-mode step saved by the three-step guide", () => {
+  localStorage.setItem("oris-first-run-step", "1")
+  snapshot = {
+    ...previewSnapshot,
+    settings: { ...previewSnapshot.settings, onboarding_completed: false },
+  }
+  render(<App />)
+  expect(screen.getByRole("heading", { name: "选择播报模式" })).toBeVisible()
+  expect(localStorage.getItem("oris-first-run-step")).toBe("presence")
+  localStorage.removeItem("oris-first-run-step")
+})
+
+it.each([
+  ["使用个人提醒", "reminders"],
+  ["接入消息来源", "connections"],
+  ["完成引导", "inbox"],
+])("completes setup and opens %s directly", async (label, page) => {
+  localStorage.setItem("oris-first-run-step", "sources")
+  snapshot = structuredClone(previewSnapshot)
+  const navigate = vi.fn()
+  render(<SetupWizard revisiting={false} navigate={navigate} />)
+  fireEvent.click(screen.getByRole("button", { name: label }))
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith(page))
+  expect(localStorage.getItem("oris-first-run-step")).toBeNull()
+})
+
+it("waits for the full guide to fade before navigating", async () => {
+  localStorage.setItem("oris-first-run-step", "sources")
+  snapshot = structuredClone(previewSnapshot)
+  const navigate = vi.fn()
+  render(<SetupWizard revisiting={false} navigate={navigate} />)
+  const surface = screen.getByRole("main")
+  let finishFade!: () => void
+  const animate = vi.fn(() => ({
+    finished: new Promise<void>((resolve) => {
+      finishFade = resolve
+    }),
+    cancel: vi.fn(),
+  }))
+  vi.stubGlobal("matchMedia", () => ({ matches: false }))
+  try {
+    Object.defineProperty(surface, "animate", { value: animate })
+    fireEvent.click(screen.getByRole("button", { name: "完成引导" }))
+    await waitFor(() => expect(animate).toHaveBeenCalledOnce())
+    expect(navigate).not.toHaveBeenCalled()
+    finishFade()
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("inbox"))
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

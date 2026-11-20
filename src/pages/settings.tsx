@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { useWorkspace } from "@/lib/workspace"
 import { useEffect, useRef, useState } from "react"
 
+import { ShortcutSettings } from "@/components/oris/shortcut-settings"
 import { GeneralSettings } from "@/components/oris/general-settings"
 import { PresenceSettings } from "@/components/oris/presence-settings"
 import { PrivacySettings } from "@/components/oris/privacy-settings"
@@ -44,6 +45,12 @@ const sections = [
     },
   },
   {
+    id: "shortcuts",
+    get label() {
+      return t("快捷键")
+    },
+  },
+  {
     id: "privacy",
     get label() {
       return t("访问与数据")
@@ -53,9 +60,13 @@ const sections = [
 
 export function SettingsPage({
   onReturnToReview,
+  onOpenGuide,
+  guideStep,
   initialSection = "general",
   onSectionChange,
 }: {
+  guideStep?: string
+  onOpenGuide?: () => void
   onReturnToReview?: () => void
   initialSection?: string
   onSectionChange?: () => void
@@ -70,18 +81,16 @@ export function SettingsPage({
         ? "summary"
         : initialSection
   )
-  const connectionJumpUsed = useRef(false)
+  const summaryJumpUsed = useRef(false)
   useEffect(() => {
     const targetId =
-      initialSection === "connection" && section === "general"
-        ? "connection-settings-target"
-        : initialSection === "summary-review" && section === "summary"
-          ? "summary-settings-target"
-          : null
-    if (!targetId || connectionJumpUsed.current) return
+      initialSection === "summary-review" && section === "summary"
+        ? "summary-settings-target"
+        : null
+    if (!targetId || summaryJumpUsed.current) return
     const target = document.getElementById(targetId)
     const frame = requestAnimationFrame(() => {
-      connectionJumpUsed.current = true
+      summaryJumpUsed.current = true
       const scroller = target?.closest<HTMLElement>(".settings-content")
       if (target && scroller) {
         const rect = target.getBoundingClientRect(),
@@ -112,15 +121,17 @@ export function SettingsPage({
 
   const content =
     section === "voice" ? (
-      <VoiceSettings />
+      <VoiceSettings guideStep={guideStep} />
     ) : section === "summary" ? (
       <SummarySettings />
     ) : section === "presence" ? (
       <PresenceSettings />
     ) : section === "quiet" ? (
       <QuietSettings />
+    ) : section === "shortcuts" ? (
+      <ShortcutSettings />
     ) : section === "general" ? (
-      <GeneralSettings />
+      <GeneralSettings onOpenGuide={onOpenGuide} />
     ) : (
       <PrivacySettings />
     )

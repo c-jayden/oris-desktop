@@ -294,7 +294,9 @@ export function InboxPage({
             onValueChange={(value) => {
               if (value && !batchBusy) setFilter(value)
             }}
-            variant="outline"
+            variant="default"
+            className="reading-segment"
+            spacing={0}
             size="sm"
             aria-label={t("消息筛选")}
           >

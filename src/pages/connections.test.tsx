@@ -389,21 +389,19 @@ it("shows actual bound addresses and links to the single connection-settings edi
       ],
     },
   })
-  const navigate = vi.fn()
   render(
     <WorkspaceProvider>
-      <ConnectionsPage
-        initialSection="webhook"
-        onConnectionSettings={navigate}
-      />
+      <ConnectionsPage initialSection="webhook" />
     </WorkspaceProvider>
   )
   expect(await screen.findByText("http://127.0.0.1:17654")).toBeVisible()
   expect(screen.getByText("http://192.168.8.2:17654")).toBeVisible()
   expect(screen.queryByText(/http:\/\/0\.0\.0\.0/)).toBeNull()
   fireEvent.click(screen.getByRole("button", { name: "连接设置" }))
-  expect(navigate).toHaveBeenCalledTimes(1)
-  expect(screen.queryByLabelText("端口")).toBeNull()
+  expect(
+    await screen.findByRole("dialog", { name: "外部请求连接设置" })
+  ).toBeVisible()
+  expect(screen.getByLabelText("端口")).toBeVisible()
 })
 it("does not let saved mail review state override the last user-selected source tab", () => {
   const reviewResume = {

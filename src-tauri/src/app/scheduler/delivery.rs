@@ -344,7 +344,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
                 &settings.speech,
                 &job.text,
                 &settings.output_language,
-                crate::storage::secrets::get_secret("minimax")
+                crate::storage::secrets::get_secret(settings.speech.credential())
                     .ok()
                     .flatten()
                     .map(|s| crate::storage::db::token_hash(&s)),

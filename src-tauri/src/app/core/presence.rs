@@ -51,6 +51,7 @@ impl Core {
         let settings = self.settings.read().await.clone();
         let resources = self.resources.clone();
         let device_id = settings.camera_device_id.clone();
+        let action_name = action;
         let action = action.to_string();
         let capture_permit = permit.clone();
         let result = tokio::task::spawn_blocking(move || {
@@ -86,7 +87,7 @@ impl Core {
         let owner = result
             .as_ref()
             .is_ok_and(|face| matches!(face.outcome.as_str(), "owner" | "enrolled" | "updated"));
-        if applied {
+        if applied || (matches!(action_name, "enroll" | "enroll_add") && owner) {
             if let Ok(face) = &result {
                 rt.presence.enrolled = face.enrolled;
                 rt.presence.identity_samples = face.profile_count;
@@ -104,24 +105,22 @@ impl Core {
             if owner {
                 rt.presence.last_verified_at = Some(now_ms());
             }
-            if rt.presence.idle_seconds >= settings.idle_seconds as f64 {
-                if owner {
-                    returned = rt.presence.state != "present";
-                    rt.presence.state = "present".into();
-                    rt.presence_basis = "camera".into();
-                    rt.presence.reason = "摄像头确认你仍在电脑前".into();
-                    if returned {
-                        rt.returned(now_ms());
-                    }
-                } else {
-                    became_away = rt.presence.state != "away";
-                    let reason = result
-                        .as_ref()
-                        .map(|f| f.detail.as_str())
-                        .unwrap_or("摄像头暂不可用，等待键鼠活动");
-                    invalidate(&mut rt, "away", reason);
-                    rt.history.lock();
+            if owner {
+                returned = rt.presence.state != "present";
+                rt.presence.state = "present".into();
+                rt.presence_basis = "camera".into();
+                rt.presence.reason = "摄像头确认你仍在电脑前".into();
+                if returned {
+                    rt.returned(now_ms());
                 }
+            } else if rt.presence.idle_seconds >= settings.idle_seconds as f64 {
+                became_away = rt.presence.state != "away";
+                let reason = result
+                    .as_ref()
+                    .map(|f| f.detail.as_str())
+                    .unwrap_or("摄像头暂不可用，等待键鼠活动");
+                invalidate(&mut rt, "away", reason);
+                rt.history.lock();
             }
         }
         drop(rt);

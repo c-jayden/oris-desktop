@@ -91,9 +91,12 @@ fn configuration_expectation(
     let (kind, id, embedded) = match request.method.as_str() {
         "save_secret" | "remove_secret" | "secrets.set" | "secrets.remove" => (
             "credential",
-            params["name"]
-                .as_str()
-                .filter(|name| matches!(*name, "minimax" | "summary")),
+            params["name"].as_str().filter(|name| {
+                matches!(
+                    *name,
+                    "minimax" | "minimax_cn" | "minimax_global" | "minimax_custom" | "summary"
+                )
+            }),
             None,
         ),
         "save_source" => (

@@ -9,11 +9,13 @@ import { Button } from "@/components/ui/button"
 import { BusyButton, ChoiceField } from "@/components/oris/form-controls"
 
 export function CameraPanel({
+  compact = false,
   deviceId,
   authorized,
   busy,
   onDeviceChange,
 }: {
+  compact?: boolean
   deviceId: string
   authorized: boolean
   busy: boolean
@@ -164,7 +166,7 @@ export function CameraPanel({
     options.push({ value: deviceId, label: t("已选摄像头（当前未连接）") })
 
   return (
-    <div className="camera-panel">
+    <div className="camera-panel" data-compact={compact || undefined}>
       <div className="camera-preview" aria-label={t("摄像头实时预览")}>
         {image ? (
           <img src={image} alt={t("当前摄像头实时画面")} draggable={false} />
@@ -174,12 +176,20 @@ export function CameraPanel({
             <span>
               {starting || preview
                 ? t("正在等待摄像头画面…")
-                : t("点击「测试摄像头」查看画面")}
+                : compact
+                  ? t("摄像头预览")
+                  : t("点击「测试摄像头」查看画面")}
             </span>
           </div>
         )}
-        {image && (
-          <span className="camera-preview-live">{t("实时预览 · 仅本机")}</span>
+        {preview && (
+          <span
+            className="camera-preview-live"
+            role="status"
+            title={t("正在使用：{0}", [preview.device_name])}
+          >
+            {preview.device_name}
+          </span>
         )}
       </div>
       <div className="camera-panel-controls">
@@ -188,13 +198,15 @@ export function CameraPanel({
           action={
             <BusyButton
               variant="outline"
+              aria-label={t("刷新设备")}
+              title={t("刷新设备")}
               busy={loading}
               onClick={() => {
                 void loadDevices()
               }}
             >
               <RefreshCw data-icon="inline-start" />
-              {t("刷新设备")}
+              {!compact && t("刷新设备")}
             </BusyButton>
           }
           value={deviceId}
@@ -203,9 +215,6 @@ export function CameraPanel({
             void changeDevice(id)
           }}
           disabled={busy || starting || changing}
-          description={
-            preview ? t("正在使用：{0}", [preview.device_name]) : undefined
-          }
         />
         <div className="flex flex-wrap gap-2">
           {preview ? (
@@ -220,6 +229,7 @@ export function CameraPanel({
             </Button>
           ) : (
             <BusyButton
+              variant={compact ? "outline" : "default"}
               busy={starting}
               disabled={!authorized || busy || changing || !devices.length}
               onClick={() => {
@@ -231,9 +241,11 @@ export function CameraPanel({
             </BusyButton>
           )}
         </div>
-        <p className="form-hint">
-          {t("录入前请确保画面清晰且只有你一人。离开页面或锁屏后关闭预览。")}
-        </p>
+        {!compact && (
+          <p className="form-hint">
+            {t("录入前请确保画面清晰且只有你一人。离开页面或锁屏后关闭预览。")}
+          </p>
+        )}
         {error && (
           <p className="camera-error" role="alert">
             {systemText(error)}

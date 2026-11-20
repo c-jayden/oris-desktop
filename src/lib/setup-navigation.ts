@@ -60,15 +60,30 @@ export function useSetupNavigation(
   actionCompletion: Completion,
   blocked: boolean
 ) {
-  const [route, setRoute] = useState<Route>({
-    page: "inbox",
-    section: "voice",
-    key: 0,
+  const [route, setRoute] = useState<Route>(() => {
+    let page = "inbox"
+    try {
+      if (sessionStorage.getItem("oris-guide-open") === "1") page = "guide"
+    } catch {
+      /* Optional. */
+    }
+    return { page, section: "voice", key: 0 }
   })
   const navigate = (
     page: string,
     section = page === "settings" ? "general" : "voice"
-  ) => setRoute((current) => ({ page, section, key: current.key + 1 }))
+  ) => {
+    try {
+      if (page === "guide") sessionStorage.setItem("oris-guide-open", "1")
+      else {
+        sessionStorage.removeItem("oris-guide-open")
+        sessionStorage.removeItem("oris-guide-step")
+      }
+    } catch {
+      /* Optional. */
+    }
+    setRoute((current) => ({ page, section, key: current.key + 1 }))
+  }
   const startSetup = (index: number) => {
     const step = setupSteps(snapshot)[index]
     if (!step) return

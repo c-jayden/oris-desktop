@@ -139,7 +139,7 @@ it.each(["env_file", "keychain", "windows_dpapi"])(
     render(<SettingsPage initialSection="voice" />)
     expect(screen.queryByRole("button", { name: "移除保存的密钥" })).toBeNull()
     expect(screen.getByLabelText("API Key")).toBeEnabled()
-    expect(screen.getByRole("button", { name: "测试声音配置" })).toBeVisible()
+    expect(screen.getByRole("button", { name: "测试连接" })).toBeVisible()
     expect(api.removeSecret).not.toHaveBeenCalled()
     expect(api.secret).not.toHaveBeenCalled()
   }

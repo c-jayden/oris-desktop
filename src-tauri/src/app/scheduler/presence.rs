@@ -112,7 +112,7 @@ pub(super) async fn presence_loop(core: Arc<Core>) {
         .is_empty();
         let speech_ready = !settings.speech.model.trim().is_empty()
             && !settings.speech.voice_id.trim().is_empty()
-            && crate::storage::secrets::get_secret("minimax")
+            && crate::storage::secrets::get_secret(settings.speech.credential())
                 .ok()
                 .flatten()
                 .is_some();

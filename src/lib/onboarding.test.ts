@@ -75,7 +75,7 @@ describe("setup readiness", () => {
         ...base,
         jobs: [],
         onboarding: { ...base.onboarding!, sample_completed: true },
-      })[3].completed
+      })[2].completed
     ).toBe(true)
   })
 })
@@ -94,8 +94,8 @@ it("starts with speaking mode without requiring camera identity", () => {
   expect(steps.map((step) => step.id)).toEqual([
     "mode",
     "voice",
-    "sources",
     "sample",
+    "sources",
   ])
-  expect(steps.map((step) => step.completed)).toEqual([true, true, false, true])
+  expect(steps.map((step) => step.completed)).toEqual([true, true, true, false])
 })

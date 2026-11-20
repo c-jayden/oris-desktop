@@ -15,8 +15,8 @@ pub async fn synthesize(config: &SpeechSettings, text: &str) -> Result<Vec<u8>, 
     {
         return Err("MiniMax speed must be 0.5–2 and pitch must be -12–12".into());
     }
-    let secret =
-        get_secret("minimax")?.ok_or_else(|| "MiniMax API key is not configured".to_string())?;
+    let secret = get_secret(config.credential())?
+        .ok_or_else(|| "MiniMax API key is not configured".to_string())?;
     let response = request_json(
         endpoint(&config.base_url, "t2a_v2")?,
         &secret,

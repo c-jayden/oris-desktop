@@ -755,3 +755,14 @@ func orisBeginMediaDuck() -> AudioDeviceID {
 func orisEndMediaDuck(_ device: AudioDeviceID) {
   _ = duckOutput?(device, 1, nil, 0.35)
 }
+
+// Route Paste through the focused editor, leaving clipboard contents inside AppKit.
+@_cdecl("oris_paste_into_webview")
+func orisPasteIntoWebview(_ raw: UnsafeMutableRawPointer) -> Bool {
+  let view = Unmanaged<NSView>.fromOpaque(raw).takeUnretainedValue()
+  guard let window = view.window, window.isKeyWindow,
+    let editor = window.firstResponder as? NSView,
+    editor === view || editor.isDescendant(of: view)
+  else { return false }
+  return NSApp.sendAction(NSSelectorFromString("paste:"), to: nil, from: nil)
+}

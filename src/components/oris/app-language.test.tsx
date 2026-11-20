@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react"
 import "@testing-library/jest-dom/vitest"
 import { setLanguage } from "@/lib/i18n"
+import { AppLanguageSettings } from "./app-language-settings"
 import { VoiceSettings } from "./voice-settings"
 import { WorkspaceProvider } from "@/lib/workspace"
 import { api, previewSnapshot } from "@/lib/api"
@@ -89,6 +90,7 @@ it("switches the interface after saving and retains an edited audition draft", a
   })
   render(
     <WorkspaceProvider>
+      <AppLanguageSettings />
       <VoiceSettings />
     </WorkspaceProvider>
   )

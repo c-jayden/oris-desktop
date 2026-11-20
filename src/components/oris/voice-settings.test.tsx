@@ -1,3 +1,4 @@
+import { AppLanguageSettings } from "./app-language-settings"
 import { setLanguage } from "@/lib/i18n"
 // @vitest-environment jsdom
 import {
@@ -39,6 +40,7 @@ vi.mock("@/lib/workspace", () => ({
     snapshot,
     perform,
     pending: new Set(),
+    refresh: async () => true,
     saveSettings: api.settings,
   }),
 }))
@@ -54,7 +56,9 @@ vi.mock("@/lib/api", async (original) => {
       secret: vi.fn(),
       test: vi.fn(),
       sample: vi.fn(),
-      openMinimaxConsole: vi.fn().mockResolvedValue(undefined),
+      job: vi.fn().mockResolvedValue(undefined),
+      pasteIntoKeyField: vi.fn().mockResolvedValue(undefined),
+      openExternalLink: vi.fn().mockResolvedValue(undefined),
     },
   }
 })
@@ -192,12 +196,12 @@ it("serializes rapid choices and prevents tests from using an in-flight old valu
   await waitFor(() => expect(api.settings).toHaveBeenCalledTimes(1))
   await choose("输出设备", "跟随系统默认设备")
   expect(api.settings).toHaveBeenCalledTimes(1)
-  expect(screen.getByRole("button", { name: "测试声音配置" })).toBeDisabled()
+  expect(screen.getByRole("button", { name: "测试连接" })).toBeDisabled()
   finish()
   await waitFor(() => expect(api.settings).toHaveBeenCalledTimes(2))
   expect(api.settings).toHaveBeenLastCalledWith({ output_device: "default" })
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "测试声音配置" })).toBeEnabled()
+    expect(screen.getByRole("button", { name: "测试连接" })).toBeEnabled()
   )
   expect(screen.getByRole("combobox", { name: "输出设备" })).toHaveTextContent(
     "跟随系统默认设备"
@@ -209,7 +213,7 @@ it("commits keys on blur, retains failed drafts, and never treats blank input as
   const input = screen.getByLabelText("API Key")
   fireEvent.change(input, { target: { value: " fixture ' $key " } })
   expect(api.secret).not.toHaveBeenCalled()
-  expect(screen.getByRole("button", { name: "测试声音配置" })).toBeDisabled()
+  expect(screen.getByRole("button", { name: "测试连接" })).toBeDisabled()
   fireEvent.blur(input)
   expect(await screen.findByText(/密钥未保存/)).toBeVisible()
   expect(input).toHaveValue(" fixture ' $key ")
@@ -274,7 +278,7 @@ it("retains a failed parameter draft and discards it only through explicit cance
   expect(snapshot.settings.speech.model).not.toBe("pending-fixture")
   fireEvent.click(screen.getByRole("button", { name: "取消" }))
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
-  expect(screen.getByRole("button", { name: "测试声音配置" })).toBeEnabled()
+  expect(screen.getByRole("button", { name: "测试连接" })).toBeEnabled()
   expect(api.test).not.toHaveBeenCalled()
 })
 it("reloads account voices after abandoning an unconfirmed key change", async () => {
@@ -292,7 +296,10 @@ it("reloads account voices after abandoning an unconfirmed key change", async ()
 })
 it("opens audition in the shared right drawer without stacking or automatically playing", async () => {
   render(<VoiceSettings />)
-  expect(screen.getByText("语音合成由 MiniMax 提供。")).toBeVisible()
+  expect(
+    screen.getByRole("heading", { name: "MiniMax 语音服务" })
+  ).toBeVisible()
+  expect(screen.queryByLabelText("应用语言")).toBeNull()
   expect(screen.queryByLabelText("试听文本")).toBeNull()
   const trigger = screen.getByRole("button", { name: "试听一句话" })
   fireEvent.click(trigger)
@@ -338,11 +345,11 @@ it("opens only the requested console through the native bridge without changing 
   })
   expect(link).toHaveAttribute(
     "href",
-    "https://platform.minimax.cn/console/plan"
+    "https://platform.minimax.cn/console/keys"
   )
   expect(link).toHaveAttribute("rel", "noopener noreferrer")
   fireEvent.click(link)
-  await waitFor(() => expect(api.openMinimaxConsole).toHaveBeenCalledTimes(1))
+  await waitFor(() => expect(api.openExternalLink).toHaveBeenCalledTimes(1))
   expect(api.secret).not.toHaveBeenCalled()
   expect(api.test).not.toHaveBeenCalled()
 })
@@ -370,7 +377,12 @@ it("saves output language without replacing the saved voice and refreshes compat
         ]
   )
   const old = snapshot.settings.speech.voice_id
-  render(<VoiceSettings />)
+  render(
+    <>
+      <AppLanguageSettings />
+      <VoiceSettings />
+    </>
+  )
   await choose("应用语言", "English")
   await waitFor(() =>
     expect(api.settings).toHaveBeenCalledWith({ output_language: "en" })
@@ -388,7 +400,12 @@ it("saves output language without replacing the saved voice and refreshes compat
 
 it("retains a failed language choice for retry without loading an unsaved language", async () => {
   vi.mocked(api.settings).mockRejectedValueOnce(new Error("disk unavailable"))
-  render(<VoiceSettings />)
+  render(
+    <>
+      <AppLanguageSettings />
+      <VoiceSettings />
+    </>
+  )
   await choose("应用语言", "English")
   await screen.findByText(/语言未保存/)
   expect(snapshot.settings.output_language).toBe("zh")
@@ -458,4 +475,158 @@ it("saves the macOS media ducking preference", async () => {
   expect(toggle).not.toBeChecked()
   fireEvent.click(toggle)
   expect(api.settings).toHaveBeenCalledWith({ duck_other_audio: true })
+})
+
+it("stages the international account without sending the active key or changing the active endpoint", async () => {
+  render(<VoiceSettings guided onContinue={() => {}} />)
+  fireEvent.click(screen.getByRole("button", { name: "国际站" }))
+  expect(screen.getByLabelText("API Key")).toHaveValue("")
+  expect(screen.getByText("试听会消耗 MiniMax 语音用量。")).toBeVisible()
+  expect(screen.getByRole("link", { name: /MiniMax 控制台/ })).toHaveAttribute(
+    "href",
+    "https://platform.minimax.io/console/keys"
+  )
+  expect(screen.getByRole("button", { name: "播放试听" })).toBeDisabled()
+  expect(screen.getByRole("button", { name: "跳过试听" })).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "国内站" }))
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "国内站" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    )
+  )
+  expect(api.secret).not.toHaveBeenCalled()
+  expect(api.settings).not.toHaveBeenCalled()
+  expect(api.test).not.toHaveBeenCalled()
+})
+
+it.each([true, false])(
+  "only activates the staged endpoint after its connection test (success=%s)",
+  async (success) => {
+    snapshot.settings_revision = 42
+    snapshot.minimax_credentials = {
+      minimax_global: { origin: "missing", configured: false, revision: 3 },
+    }
+    if (success) vi.mocked(api.test).mockResolvedValueOnce("MP3")
+    else vi.mocked(api.test).mockRejectedValueOnce(new Error("invalid key"))
+    render(<VoiceSettings guided />)
+    fireEvent.click(screen.getByRole("button", { name: "国际站" }))
+    fireEvent.change(screen.getByLabelText("API Key"), {
+      target: { value: "fixture-only" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "播放试听" }))
+    await waitFor(() =>
+      expect(api.test).toHaveBeenCalledWith(
+        "voice_preview_global",
+        expect.any(String)
+      )
+    )
+    expect(api.secret).toHaveBeenCalledWith("minimax_global", "fixture-only", 3)
+    if (success)
+      await waitFor(() =>
+        expect(api.settings).toHaveBeenCalledWith(
+          {
+            speech: {
+              base_url: "https://api.minimax.io/v1/t2a_v2",
+              original_endpoint: "https://api.minimaxi.com/v1/t2a_v2",
+            },
+          },
+          42
+        )
+      )
+    else expect(api.settings).not.toHaveBeenCalled()
+  }
+)
+
+it("saves a pasted international key independently without testing or activating it", async () => {
+  const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard")
+  const readText = vi.fn().mockResolvedValue("fixture-paste-key")
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { readText },
+  })
+  try {
+    render(<VoiceSettings guided />)
+    fireEvent.click(screen.getByRole("button", { name: "国际站" }))
+    expect(readText).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole("button", { name: "粘贴" }))
+    await waitFor(() =>
+      expect(api.secret).toHaveBeenCalledWith(
+        "minimax_global",
+        "fixture-paste-key",
+        0
+      )
+    )
+    expect(api.settings).not.toHaveBeenCalled()
+    expect(api.test).not.toHaveBeenCalled()
+  } finally {
+    if (previous) Object.defineProperty(navigator, "clipboard", previous)
+    else Reflect.deleteProperty(navigator, "clipboard")
+  }
+})
+
+it("switches directly to a verified international account without a provider request", async () => {
+  snapshot.minimax_credentials = {
+    minimax_global: {
+      configured: true,
+      verified: true,
+      origin: "env_file",
+      revision: 4,
+    },
+  }
+  render(<VoiceSettings guided />)
+  fireEvent.click(screen.getByRole("button", { name: "国际站" }))
+  await waitFor(() => expect(api.settings).toHaveBeenCalledOnce())
+  expect(api.test).not.toHaveBeenCalled()
+  expect(api.sample).not.toHaveBeenCalled()
+  expect(api.secret).not.toHaveBeenCalled()
+})
+
+it("uses native Paste on macOS and saves the text delivered to the focused field", async () => {
+  snapshot.capabilities = { platform: "macos" }
+  render(<VoiceSettings guided />)
+  fireEvent.click(screen.getByRole("button", { name: "国际站" }))
+  const field = screen.getByLabelText("API Key")
+  fireEvent.click(screen.getByRole("button", { name: "粘贴" }))
+  expect(api.pasteIntoKeyField).toHaveBeenCalledOnce()
+  expect(field).toHaveFocus()
+  fireEvent.paste(field, {
+    clipboardData: { getData: () => "fixture-native-key" },
+  })
+  await waitFor(() =>
+    expect(api.secret).toHaveBeenCalledWith(
+      "minimax_global",
+      "fixture-native-key",
+      0
+    )
+  )
+  expect(field).toHaveValue("fixture-native-key")
+  expect(field).toHaveAttribute("type", "password")
+  expect(screen.queryByText("按回车保存")).toBeNull()
+  expect(api.test).not.toHaveBeenCalled()
+})
+
+it("plays directly even when an earlier sample is still queued", async () => {
+  snapshot.onboarding = {
+    voice_tested: true,
+    mail_tested: {},
+    sample_completed: false,
+    sample_job_id: "old-preview",
+  }
+  snapshot.jobs = [
+    { id: "old-preview", status: "queued" } as Snapshot["jobs"][number],
+  ]
+  render(<VoiceSettings guided />)
+  const play = screen.getByRole("button", { name: "播放试听" })
+  expect(play).toBeEnabled()
+  expect(screen.queryByText("这次试听")).toBeNull()
+  fireEvent.click(play)
+  await waitFor(() =>
+    expect(api.test).toHaveBeenCalledWith(
+      "voice_preview_active",
+      expect.any(String)
+    )
+  )
+  expect(api.job).toHaveBeenCalledWith("old-preview", "skip")
+  expect(api.sample).not.toHaveBeenCalled()
 })

@@ -21,7 +21,7 @@ export function QuietSettings() {
   const [merge, setMerge] = useState(snapshot.settings.merge_window_seconds)
   return (
     <>
-      <h2 className="section-heading">{t("让提醒有分寸")}</h2>
+      <h2 className="section-heading">{t("打扰规则")}</h2>
       <p className="section-description">
         {t("暂缓播报时仍会接收消息。紧急消息也遵守这些规则。")}
       </p>
@@ -60,9 +60,8 @@ export function QuietSettings() {
             {
               quiet_start: start,
               quiet_end: end,
-              merge_window_seconds: merge,
             },
-            t("播报安排已保存")
+            t("勿扰时段已保存")
           )
         }}
       >
@@ -83,6 +82,21 @@ export function QuietSettings() {
               required
             />
           </div>
+        </FieldGroup>
+        <div className="form-footer">
+          <BusyButton type="submit" busy={pending.has("settings")}>
+            {t("保存勿扰时段")}
+          </BusyButton>
+        </div>
+      </form>
+      <form
+        className="mt-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void saveSettings({ merge_window_seconds: merge })
+        }}
+      >
+        <FieldGroup>
           <NumberField
             label={t("普通消息合并等待（秒）")}
 
@@ -98,7 +112,7 @@ export function QuietSettings() {
         </FieldGroup>
         <div className="form-footer">
           <BusyButton type="submit" busy={pending.has("settings")}>
-            {t("保存打扰规则")}
+            {t("保存合并等待时间")}
           </BusyButton>
         </div>
       </form>

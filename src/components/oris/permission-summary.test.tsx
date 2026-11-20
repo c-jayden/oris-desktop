@@ -99,3 +99,19 @@ it("uses only platform-visible permissions for the compact summary", () => {
   ).toHaveLength(1)
   expect(screen.queryByText("完全磁盘访问")).toBeNull()
 })
+
+it("keeps the four guided rows stable when only the service disk probe is denied", () => {
+  state.report = {
+    ...state.report!,
+    full_disk_access: "denied",
+    full_disk_detail: "diagnostic only",
+  }
+  const { container } = render(<PermissionList platform="macos" guided />)
+  expect(container.querySelectorAll(".permission-row")).toHaveLength(4)
+  expect(container.querySelectorAll(".guided-granted")).toHaveLength(3)
+  expect(
+    screen.getByRole("button", { name: "打开完全磁盘访问设置" })
+  ).toBeEnabled()
+  expect(screen.getByText("用于通知和短信。当前后台访问受限。")).toBeVisible()
+  expect(screen.queryByText("diagnostic only")).toBeNull()
+})

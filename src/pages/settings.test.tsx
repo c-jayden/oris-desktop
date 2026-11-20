@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { StrictMode } from "react"
 import { beforeEach, afterEach, expect, it, vi } from "vitest"
 import {
   cleanup,
@@ -27,6 +26,7 @@ vi.mock("@/lib/api", async (original) => {
       outputDevices: vi.fn().mockResolvedValue([]),
       authorizeSecret: vi.fn().mockResolvedValue(undefined),
       presence: vi.fn().mockResolvedValue({ samples: 1 }),
+      verifyIdentity: vi.fn(),
     },
   }
 })
@@ -163,33 +163,19 @@ it("uses automatic window Dock visibility and preserves login startup", async ()
   expect(screen.getByRole("switch", { name: "登录时启动" })).toBeVisible()
 })
 
-it("opens general connection settings before scrolling and highlighting the exact group", async () => {
-  const original = HTMLElement.prototype.scrollTo
-  const scroll = vi.fn()
-  HTMLElement.prototype.scrollTo = scroll
-  try {
-    render(
-      <StrictMode>
-        <WorkspaceProvider>
-          <SettingsPage initialSection="connection" />
-        </WorkspaceProvider>
-      </StrictMode>
-    )
-    expect(await screen.findByLabelText("监听范围")).toBeVisible()
-    await waitFor(() =>
-      expect(scroll).toHaveBeenCalledWith(
-        expect.objectContaining({ behavior: "auto" })
-      )
-    )
-    expect(screen.getByLabelText("连接设置")).toHaveAttribute(
-      "data-highlight",
-      "true"
-    )
-  } finally {
-    HTMLElement.prototype.scrollTo = original
-  }
+it("keeps external requests out of general settings and lists shortcuts separately", async () => {
+  render(
+    <WorkspaceProvider>
+      <SettingsPage />
+    </WorkspaceProvider>
+  )
+  expect(await screen.findByLabelText("称呼")).toBeVisible()
+  expect(screen.queryByLabelText("端口")).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "快捷键" }))
+  expect(
+    await screen.findByRole("heading", { name: "全局快捷键" })
+  ).toBeVisible()
 })
-
 it("saves a valid idle threshold immediately without a save button", async () => {
   render(
     <WorkspaceProvider>
@@ -215,9 +201,6 @@ it("discards manual-save drafts on category changes and page remounts", async ()
   fireEvent.change(await screen.findByLabelText("称呼"), {
     target: { value: "Unsaved name" },
   })
-  fireEvent.change(screen.getByLabelText("端口"), {
-    target: { value: "19000" },
-  })
   fireEvent.click(screen.getByRole("button", { name: "AI 摘要" }))
   const model = screen.getByLabelText("模型")
   const savedModel = snapshot.settings.summary.model
@@ -225,9 +208,6 @@ it("discards manual-save drafts on category changes and page remounts", async ()
   fireEvent.click(screen.getByRole("button", { name: "通用" }))
   expect(screen.getByLabelText("称呼")).toHaveValue(
     snapshot.settings.salutation
-  )
-  expect(screen.getByLabelText("端口")).toHaveValue(
-    snapshot.settings.server.port
   )
   fireEvent.click(screen.getByRole("button", { name: "AI 摘要" }))
   expect(screen.getByLabelText("模型")).toHaveValue(savedModel)
@@ -254,4 +234,66 @@ it("discards manual-save drafts on category changes and page remounts", async ()
     </WorkspaceProvider>
   )
   expect(await screen.findByLabelText("模型")).toHaveValue(savedModel)
+})
+
+it("opens the audition editor from the guide without queuing speech", async () => {
+  const sample = vi.spyOn(api, "sample")
+  try {
+    render(
+      <WorkspaceProvider>
+        <SettingsPage initialSection="voice" guideStep="sample" />
+      </WorkspaceProvider>
+    )
+    expect(
+      await screen.findByRole("dialog", { name: "试听一句话" })
+    ).toBeVisible()
+    expect(sample).not.toHaveBeenCalled()
+  } finally {
+    sample.mockRestore()
+  }
+})
+
+it("reopens the guide without resetting first-run completion", async () => {
+  const openGuide = vi.fn()
+  render(
+    <WorkspaceProvider>
+      <SettingsPage onOpenGuide={openGuide} />
+    </WorkspaceProvider>
+  )
+  fireEvent.click(await screen.findByRole("button", { name: "打开配置引导" }))
+  await waitFor(() => expect(openGuide).toHaveBeenCalledOnce())
+  expect(api.settings).not.toHaveBeenCalled()
+})
+
+it("does not present a superseded camera match as current presence", async () => {
+  snapshot.settings = { ...snapshot.settings, camera_assist_enabled: true }
+  snapshot.presence = {
+    ...snapshot.presence,
+    state: "unknown",
+    identity_valid: true,
+    enrolled: true,
+    identity_storage_error: null,
+  }
+  vi.mocked(api.verifyIdentity).mockResolvedValue({
+    applied: false,
+    outcome: "owner",
+    detail: "",
+    enrolled: true,
+    elapsed_ms: 200,
+    captured_frames: 3,
+    detected_frames: 3,
+    usable_frames: 3,
+    enhanced_frames: 0,
+    profile_count: 1,
+  })
+  render(
+    <WorkspaceProvider>
+      <SettingsPage initialSection="presence" />
+    </WorkspaceProvider>
+  )
+  fireEvent.click(await screen.findByRole("button", { name: "立即核验" }))
+  expect(
+    await screen.findByText("身份匹配；在场状态已变化，请重新核验。")
+  ).toBeVisible()
+  expect(screen.queryByText("已确认你仍在电脑前。")).toBeNull()
 })

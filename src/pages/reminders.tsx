@@ -115,7 +115,7 @@ export function RemindersPage() {
       onValueChange={(value) => setView(value as typeof view)}
     >
       <div className="reminder-toolbar">
-        <TabsList variant="line" className="gap-5" aria-label={t("提醒视图")}>
+        <TabsList className="reading-segment" aria-label={t("提醒视图")}>
           {(
             [
               ["plans", t("提醒计划"), active.length],

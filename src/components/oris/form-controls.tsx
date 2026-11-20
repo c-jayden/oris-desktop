@@ -33,26 +33,37 @@ export function TextField({
   label,
   description,
   action,
+  inputAction,
   ...props
 }: ComponentProps<typeof Input> & {
   label: string
   description?: string
+  inputAction?: ReactNode
   action?: ReactNode
 }) {
   useLanguage()
 
   const generated = useId()
   const id = props.id ?? generated
+  const input = <Input {...props} id={id} />
+  const control = inputAction ? (
+    <div className="input-with-action">
+      {input}
+      {inputAction}
+    </div>
+  ) : (
+    input
+  )
   return (
     <Field data-disabled={props.disabled}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       {action ? (
         <div className="field-input-action">
-          <Input {...props} id={id} />
+          {control}
           {action}
         </div>
       ) : (
-        <Input {...props} id={id} />
+        control
       )}
       {description && <FieldDescription>{description}</FieldDescription>}
     </Field>

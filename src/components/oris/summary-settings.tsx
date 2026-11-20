@@ -91,7 +91,7 @@ export function SummarySettings() {
       tabIndex={-1}
       aria-label={t("AI摘要设置")}
     >
-      <h2 className="section-heading">{t("先整理，再告诉你")}</h2>
+      <h2 className="section-heading">{t("AI 摘要")}</h2>
       <p className="section-description">{t("连接兼容 OpenAI 的服务。")}</p>
       <form
         onSubmit={(event) => {

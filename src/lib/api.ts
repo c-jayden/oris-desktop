@@ -40,8 +40,6 @@ export type * from "./api-types"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 
-export const MINIMAX_CONSOLE_URL = "https://platform.minimax.cn/console/plan"
-
 export const desktopAvailable = () => isTauri()
 
 // Keep Tauri calls in one place so pages do not depend on the native transport.
@@ -290,6 +288,7 @@ export const api = {
   clearHistory: () => command<void>("clear_history"),
   saveSmsTopics: (source_id: string, topics: string[], revision?: number) =>
     command<Source>("save_sms_topics", { source_id, topics, revision }),
+  pasteIntoKeyField: () => command<void>("paste_into_key_field"),
   openExternalLink: (url: string) =>
     command<void>("open_external_link", { url }),
   openMinimaxConsole: () => command<void>("open_minimax_console"),

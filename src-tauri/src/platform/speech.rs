@@ -34,7 +34,7 @@ enum Command {
         Sender<Result<(), String>>,
     ),
     Pause(Sender<Result<(), String>>),
-    Resume(u64, Sender<Result<(), String>>),
+    Resume(u64, bool, Sender<Result<(), String>>),
     Stop(u64, Sender<Result<(), String>>),
     Status(Sender<Result<AudioStatus, String>>),
 }
@@ -137,16 +137,16 @@ impl AudioPlayer {
         self.request(Command::Pause)
     }
 
-    pub fn resume(&self) -> Result<(), String> {
+    pub fn resume(&self, duck_other_audio: bool) -> Result<(), String> {
         let generation = self.generation.load(Ordering::SeqCst);
-        self.resume_generation(generation)
+        self.resume_generation(generation, duck_other_audio)
     }
 
-    fn resume_generation(&self, generation: u64) -> Result<(), String> {
+    fn resume_generation(&self, generation: u64, duck_other_audio: bool) -> Result<(), String> {
         if self.muted.load(Ordering::SeqCst) {
             return Err("Audio playback is muted".into());
         }
-        let result = self.request(|reply| Command::Resume(generation, reply));
+        let result = self.request(|reply| Command::Resume(generation, duck_other_audio, reply));
         if result.is_err() {
             let _gate = self
                 .playback_gate
@@ -259,7 +259,25 @@ pub fn devices() -> Result<Vec<AudioDevice>, String> {
     Ok(devices)
 }
 
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn oris_begin_media_duck() -> u32;
+    fn oris_end_media_duck(device: u32);
+}
+
+#[cfg(target_os = "macos")]
+struct MediaDuck(u32);
+
+#[cfg(target_os = "macos")]
+impl Drop for MediaDuck {
+    fn drop(&mut self) {
+        unsafe { oris_end_media_duck(self.0) };
+    }
+}
+
 struct ActivePlayback {
+    #[cfg(target_os = "macos")]
+    duck: Option<MediaDuck>,
     // Sink must be dropped before the stream.
     sink: Sink,
     _stream: OutputStream,
@@ -303,6 +321,8 @@ fn start_playback(
     sink.set_volume(volume);
     sink.append(decoder);
     Ok(ActivePlayback {
+        #[cfg(target_os = "macos")]
+        duck: None,
         sink,
         _stream: stream,
         duration_ms,
@@ -346,7 +366,26 @@ fn audio_worker(
     playback_gate: Arc<Mutex<()>>,
 ) {
     let mut playback: Option<ActivePlayback> = None;
-    while let Ok(command) = receiver.recv() {
+    loop {
+        // Release attenuation promptly even when the scheduler is busy.
+        #[cfg(target_os = "macos")]
+        let command = if let Some(active) = playback.as_mut().filter(|p| p.duck.is_some()) {
+            if active.sink.empty() {
+                drop(active.duck.take());
+            }
+            match receiver.recv_timeout(Duration::from_millis(50)) {
+                Ok(command) => command,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            let Ok(command) = receiver.recv() else { break };
+            command
+        };
+        #[cfg(not(target_os = "macos"))]
+        let Ok(command) = receiver.recv() else {
+            break;
+        };
         match command {
             Command::Prepare(bytes, device, volume, requested_generation, reply) => {
                 if !playback_authorized(
@@ -390,16 +429,18 @@ fn audio_worker(
                 }
             }
             Command::Pause(reply) => {
-                if let Some(active) = &playback {
+                if let Some(active) = &mut playback {
                     active.sink.pause();
+                    #[cfg(target_os = "macos")]
+                    drop(active.duck.take());
                 }
                 let _ = reply.send(Ok(()));
             }
-            Command::Resume(requested_generation, reply) => {
+            Command::Resume(requested_generation, _duck_other_audio, reply) => {
                 let _gate = playback_gate
                     .lock()
                     .unwrap_or_else(|error| error.into_inner());
-                let result = match &playback {
+                let result = match &mut playback {
                     Some(active)
                         if active.generation == requested_generation
                             && playback_authorized(
@@ -408,6 +449,13 @@ fn audio_worker(
                                 muted.load(Ordering::SeqCst),
                             ) =>
                     {
+                        #[cfg(target_os = "macos")]
+                        if _duck_other_audio && active.duck.is_none() && !active.sink.empty() {
+                            let device = unsafe { oris_begin_media_duck() };
+                            if device != 0 {
+                                active.duck = Some(MediaDuck(device));
+                            }
+                        }
                         active.sink.play();
                         Ok(())
                     }
@@ -451,7 +499,7 @@ fn audio_worker(
                     continue;
                 }
                 let status = playback
-                    .as_ref()
+                    .as_mut()
                     .map_or_else(AudioStatus::default, |active| {
                         let finished = active.sink.empty();
                         let paused = active.sink.is_paused() && !finished;
@@ -493,7 +541,7 @@ mod tests {
         assert!(other.muted.load(Ordering::SeqCst));
         assert!(matches!(receiver.try_recv(), Ok(Command::Stop(8, _))));
         assert!(other.prepare(vec![1], None, 1.0).is_err());
-        assert!(other.resume().is_err());
+        assert!(other.resume(false).is_err());
         assert!(receiver.try_recv().is_err());
 
         other.set_muted(false);

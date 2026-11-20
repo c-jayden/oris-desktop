@@ -126,6 +126,7 @@ pub struct Settings {
     // Legacy serialized fields retained for upgrades; neither affects presence or speech.
     pub identity_ttl_seconds: u64,
     pub away_poll_seconds: u64,
+    pub duck_other_audio: bool,
     pub output_device: String,
     pub camera_device_id: String,
     pub onboarding_completed: bool,
@@ -157,6 +158,7 @@ impl Default for Settings {
             idle_seconds: 120,
             identity_ttl_seconds: 300,
             away_poll_seconds: 60,
+            duck_other_audio: false,
             output_device: "default".into(),
             camera_device_id: "default".into(),
             onboarding_completed: false,

@@ -35,7 +35,12 @@ const perform = vi.fn(async (_key: string, task: () => Promise<unknown>) => {
   }
 })
 vi.mock("@/lib/workspace", () => ({
-  useWorkspace: () => ({ snapshot, perform, pending: new Set() }),
+  useWorkspace: () => ({
+    snapshot,
+    perform,
+    pending: new Set(),
+    saveSettings: api.settings,
+  }),
 }))
 vi.mock("@/lib/api", async (original) => {
   const actual = await original<typeof import("@/lib/api")>()
@@ -444,4 +449,13 @@ it("chains rapid key drafts from its own confirmed revision without adopting ano
     expect(api.secret).toHaveBeenLastCalledWith("minimax", "second-fixture", 8)
   )
   await waitFor(() => expect(input).toHaveValue(""))
+})
+
+it("saves the macOS media ducking preference", async () => {
+  snapshot.capabilities = { platform: "macos" }
+  render(<VoiceSettings />)
+  const toggle = screen.getByRole("switch", { name: "播报时降低其他媒体音量" })
+  expect(toggle).not.toBeChecked()
+  fireEvent.click(toggle)
+  expect(api.settings).toHaveBeenCalledWith({ duck_other_audio: true })
 })

@@ -729,3 +729,29 @@ public func orisSessionSetActions(_ callback: (@convention(c) (Int32) -> Void)?)
   }
   if Thread.isMainThread { install() } else { DispatchQueue.main.async(execute: install) }
 }
+
+// CoreAudio tracks the attenuation request per client and output device.
+private typealias DuckOutput = @convention(c) (
+  AudioDeviceID, Float32, UnsafePointer<AudioTimeStamp>?, Float32
+) -> OSStatus
+private let duckOutput: DuckOutput? = {
+  guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "AudioDeviceDuck")
+  else { return nil }
+  return unsafeBitCast(symbol, to: DuckOutput.self)
+}()
+
+@_cdecl("oris_begin_media_duck")
+func orisBeginMediaDuck() -> AudioDeviceID {
+  guard let duckOutput,
+    let device = audioUInt32(AudioObjectID(kAudioObjectSystemObject),
+      selector: kAudioHardwarePropertyDefaultOutputDevice).value,
+    device != kAudioObjectUnknown,
+    duckOutput(device, 0.25, nil, 0.15) == noErr
+  else { return kAudioObjectUnknown }
+  return device
+}
+
+@_cdecl("oris_end_media_duck")
+func orisEndMediaDuck(_ device: AudioDeviceID) {
+  _ = duckOutput?(device, 1, nil, 0.35)
+}

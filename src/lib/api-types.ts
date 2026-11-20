@@ -113,6 +113,7 @@ export interface Settings {
   idle_seconds: number
   identity_ttl_seconds: number
   away_poll_seconds: number
+  duck_other_audio?: boolean
   output_device: string
   camera_device_id: string
   onboarding_completed: boolean

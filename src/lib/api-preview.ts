@@ -32,6 +32,7 @@ export const defaultSettings: Settings = {
   idle_seconds: 120,
   identity_ttl_seconds: 300,
   away_poll_seconds: 60,
+  duck_other_audio: false,
   output_device: "default",
   camera_device_id: "default",
   onboarding_completed: false,

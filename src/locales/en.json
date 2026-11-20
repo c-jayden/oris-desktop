@@ -365,6 +365,8 @@
   "当前音色不符合“有描述且符合所选语言”条件，请重新选择；原设置未改动。": "Choose a described voice in the selected language. Your previous selection is preserved.",
   "先生": "Sir",
   "保存未完成，请重试。": "Save incomplete. Please retry.",
+  "播报时降低其他媒体音量": "Lower other media during announcements",
+  "播报期间调低系统默认输出设备上的音乐和视频音量，暂停或结束后恢复。": "Lower music and video on the system default output while ORIS speaks. Volume returns when speech pauses or ends.",
   "跟随系统默认设备": "Use the system default device",
   "已选设备（暂未检测到）": "Saved device (not currently detected)",
   "让 ORIS 用熟悉的声音说话": "Give ORIS a familiar voice",

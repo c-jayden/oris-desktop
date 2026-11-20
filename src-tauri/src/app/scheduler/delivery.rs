@@ -175,7 +175,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
                     Ok(())
                 })
                 .await?;
-            if let Err(error) = core.player.resume() {
+            if let Err(error) = core.player.resume(settings.duck_other_audio) {
                 drop(rt);
                 fail_active(core, &id, active_generation, error).await?;
                 return Ok(());
@@ -534,7 +534,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
                 Ok(())
             })
             .await?;
-        if let Err(error) = core.player.resume() {
+        if let Err(error) = core.player.resume(settings.duck_other_audio) {
             drop(rt);
             fail_active(core, &job.id, generation, error).await?;
             return Ok(());

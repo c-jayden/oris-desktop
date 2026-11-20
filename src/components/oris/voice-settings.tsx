@@ -14,7 +14,7 @@ import { errorText, sampleGreeting } from "@/lib/presentation"
 import { VoicePicker } from "./voice-picker"
 import { VoiceParameters } from "./voice-parameters"
 import { SampleStatus } from "./sample-status"
-import { BusyButton, ChoiceField, TextField } from "./form-controls"
+import { BusyButton, ChoiceField, Preference, TextField } from "./form-controls"
 import { Button } from "@/components/ui/button"
 import {
   Sheet,
@@ -33,7 +33,7 @@ type SaveKind = "voice" | "output" | "key" | "parameters"
 export function VoiceSettings() {
   useLanguage()
 
-  const { snapshot, perform, pending } = useWorkspace()
+  const { snapshot, perform, pending, saveSettings } = useWorkspace()
   const [voice, setVoice] = useState(snapshot.settings.speech.voice_id)
   const [output, setOutput] = useState(snapshot.settings.output_device)
   const [secret, setSecret] = useState("")
@@ -256,6 +256,19 @@ export function VoiceSettings() {
               )
             }}
           />
+          {snapshot.capabilities?.platform === "macos" && (
+            <Preference
+              label={t("播报时降低其他媒体音量")}
+              description={t(
+                "播报期间调低系统默认输出设备上的音乐和视频音量，暂停或结束后恢复。"
+              )}
+              checked={snapshot.settings.duck_other_audio ?? false}
+              disabled={pending.has("settings")}
+              onChange={(value) =>
+                void saveSettings({ duck_other_audio: value })
+              }
+            />
+          )}
           {deviceError && (
             <p className="form-hint text-destructive" role="alert">
               {t("设备列表未能读取：")}

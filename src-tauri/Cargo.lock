@@ -2919,7 +2919,6 @@ dependencies = [
  "reqwest 0.12.28",
  "rodio",
  "rusqlite",
- "security-framework",
  "serde",
  "serde_json",
  "sha2",
@@ -2930,7 +2929,6 @@ dependencies = [
  "tokio",
  "toml 1.1.6+spec-1.1.0",
  "tower",
- "tower-http",
  "tray-icon",
  "uuid",
  "windows 0.61.3",
@@ -4827,12 +4825,10 @@ dependencies = [
  "futures-util",
  "http",
  "http-body",
- "http-body-util",
  "pin-project-lite",
  "tower",
  "tower-layer",
  "tower-service",
- "tracing",
  "url",
 ]
 

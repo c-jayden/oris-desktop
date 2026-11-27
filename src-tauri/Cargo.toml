@@ -35,7 +35,6 @@ tauri = { version = "2.11.6", features = ["tray-icon"], optional = true }
 tauri-plugin-log = { version = "2", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "process", "io-util"] }
 axum = "0.8"
-tower-http = { version = "0.6", features = ["limit", "trace"] }
 rusqlite = { version = "0.32", features = ["bundled", "backup"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rodio = { version = "0.20.1", default-features = false, features = ["mp3", "wav"] }
@@ -59,9 +58,6 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 global-hotkey = "0.8.0"
 tray-icon = { version = "0.24.2", default-features = false }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-security-framework = "3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-future = "=0.2.1"

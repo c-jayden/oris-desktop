@@ -31,7 +31,6 @@ function captionLine(text: string, start: number, extraHold = 0) {
 }
 const progressKey = "oris-first-run-step"
 const steps = ["permissions", "voice", "presence", "sources"] as const
-const titles = ["权限", "声音", "播报模式", "提醒与消息"] as const
 
 export function SetupWizard({
   revisiting: alreadyCompleted,
@@ -42,7 +41,7 @@ export function SetupWizard({
   onFinishingChange?: (finishing: boolean) => void
   navigate: (page: string) => void
 }) {
-  const revisiting = useRef(alreadyCompleted).current
+  const [revisiting] = useState(alreadyCompleted)
   const { pending, saveSettings, snapshot } = useWorkspace()
   const { error: permissionError, pendingAction } = usePermissions()
   const modeReady = speakingModeReady(snapshot)
@@ -68,11 +67,12 @@ export function SetupWizard({
       !window.matchMedia("(prefers-reduced-motion: reduce)").matches
   )
   const [caption, setCaption] = useState("")
-  const resumeStep = useRef(step).current
+  const [resumeStep] = useState(step)
+  const titles = [t("权限"), t("声音"), t("播报模式"), t("提醒与消息")]
   const greeting = resumeStep > 0 ? t("欢迎回来") : t("你好，我是 ORIS")
   const message =
     resumeStep > 0
-      ? t("接着上次的进度，继续配置{0}", [t(titles[resumeStep])])
+      ? t("接着上次的进度，继续配置{0}", [titles[resumeStep]])
       : t("你离开时，消息会留到你回来")
   const lines = useMemo(() => {
     const first = captionLine(greeting, 520, 120)
@@ -287,9 +287,12 @@ export function SetupWizard({
             </div>
             <ol className="setup-steps" aria-label={t("配置步骤")}>
               {titles.map((name, i) => (
-                <li key={name} aria-current={i === step ? "step" : undefined}>
+                <li
+                  key={steps[i]}
+                  aria-current={i === step ? "step" : undefined}
+                >
                   <span>{String(i + 1).padStart(2, "0")}</span>
-                  {t(name)}
+                  {name}
                 </li>
               ))}
             </ol>
@@ -311,14 +314,14 @@ export function SetupWizard({
             key={step}
           >
             <h1 ref={title} tabIndex={-1}>
-              {t(
+              {
                 [
-                  "系统权限",
-                  "连接 MiniMax",
-                  "选择播报模式",
-                  "设置提醒或接入消息",
+                  t("系统权限"),
+                  t("连接 MiniMax"),
+                  t("选择播报模式"),
+                  t("设置提醒或接入消息"),
                 ][step]
-              )}
+              }
             </h1>
             {step === 0 ? (
               <>

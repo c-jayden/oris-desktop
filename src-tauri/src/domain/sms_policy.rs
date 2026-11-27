@@ -319,4 +319,26 @@ mod tests {
         ));
         assert!(parse(&raw, &message("你好")).is_err());
     }
+    #[test]
+    fn semantic_exclusion_accepts_omitted_nulls_and_cjk_spacing() {
+        let m = message("【测试服务】验证码： 482916，5分钟内有效。");
+        let topics = vec!["活动推广".into()];
+        let omitted = json!({"exclusion": {"exclude": false}}).to_string();
+        assert!(!semantic_excluded(&omitted, &m, &topics).unwrap());
+        let raw = json!({
+            "category": "low",
+            "summary": "登录验证码",
+            "reason": "验证码",
+            "evidence": "验证码：482916",
+            "deadline": null,
+            "purpose": {"kind": "verification_code", "evidence": "验证码：482916", "substantive_notice": false},
+            "verification": {"code": "482916", "evidence": "验证码：482916", "valid_for_seconds": 300, "expiry_evidence": "5分钟内有效"}
+        })
+        .to_string();
+        let parsed = parse(&raw, &m).unwrap();
+        assert!(matches!(
+            decide(&m, &parsed, m.received_at + 1000),
+            Decision::Code(_)
+        ));
+    }
 }

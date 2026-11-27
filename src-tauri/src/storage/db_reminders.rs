@@ -436,4 +436,49 @@ mod edit_tests {
         assert_eq!(repeated.revision, resumed.revision);
         assert_eq!(repeated.next_at, resumed.next_at);
     }
+    #[tokio::test]
+    async fn emit_reminders_skips_disabled_sources_without_starving_enabled() {
+        use crate::domain::reminders::{End, PlanInput, Schedule};
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("oris.sqlite")).unwrap();
+        let mut disabled = Source {
+            revision: 0,
+            id: "disabled-source".into(),
+            name: "Disabled".into(),
+            kind: "webhook".into(),
+            enabled: true,
+            sensitivity: "normal".into(),
+            summary_enabled: false,
+            token_hint: None,
+            config: json!({}),
+            created_at: 0,
+        };
+        db.save_source(&disabled, None).await.unwrap();
+        let now = chrono::DateTime::parse_from_rfc3339("2026-11-15T10:00:00+08:00")
+            .unwrap()
+            .timestamp_millis();
+        let batch = Batch {
+            version: 1,
+            batch_id: "disabled-source-test".into(),
+            anchors: Default::default(),
+            plans: vec![PlanInput {
+                key: "p1".into(),
+                title: "Disabled".into(),
+                text: "Disabled".into(),
+                schedule: Schedule::Once {
+                    at: "2026-11-15T09:59:00+08:00".into(),
+                },
+                end: End::default(),
+            }],
+        };
+        db.create_reminder_batch(disabled.id.clone(), batch, now - 120_000)
+            .await
+            .unwrap();
+        disabled.enabled = false;
+        db.save_source(&disabled, None).await.unwrap();
+        assert_eq!(db.emit_reminders(now).await.unwrap(), 0);
+        disabled.enabled = true;
+        db.save_source(&disabled, None).await.unwrap();
+        assert_eq!(db.emit_reminders(now).await.unwrap(), 1);
+    }
 }

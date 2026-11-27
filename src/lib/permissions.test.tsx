@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest"
 import { act, cleanup, render } from "@testing-library/react"
 import { api } from "./api"
-import { PermissionsProvider } from "./permissions"
+import { PermissionsProvider, usePermissions } from "./permissions"
 vi.mock("./api", async (original) => {
   const actual = await original<typeof import("./api")>()
   return {
@@ -54,6 +54,29 @@ it("refreshes on startup and foreground with deduplication and no permission req
   cleanup()
   await act(async () => {
     await vi.advanceTimersByTimeAsync(60000)
+  })
+  expect(api.permissions).toHaveBeenCalledTimes(2)
+})
+
+it("bypasses the 2s cooldown on explicit refresh", async () => {
+  vi.useFakeTimers()
+  let refreshFn: (() => Promise<boolean>) | null = null
+  function Probe() {
+    const { refresh } = usePermissions()
+    refreshFn = refresh
+    return null
+  }
+  render(
+    <PermissionsProvider>
+      <Probe />
+    </PermissionsProvider>
+  )
+  await act(async () => {
+    await Promise.resolve()
+  })
+  expect(api.permissions).toHaveBeenCalledTimes(1)
+  await act(async () => {
+    await refreshFn?.()
   })
   expect(api.permissions).toHaveBeenCalledTimes(2)
 })

@@ -310,4 +310,17 @@ mod tests {
             Some(stamp("2026-03-09T02:30:00-04:00").unwrap())
         );
     }
+    #[test]
+    fn null_end_and_single_digit_daily_hour_are_accepted() {
+        let plan: PlanInput = serde_json::from_str(
+            r#"{"key":"morning","title":"早间提醒","text":"早间提醒","schedule":{"kind":"daily","timezone":"Asia/Shanghai","starts_on":"2026-11-15","times":["9:00"]},"end":null}"#,
+        )
+        .unwrap();
+        assert_eq!(plan.end, End::default());
+        assert_eq!(
+            plan.next(stamp("2026-11-15T08:00:00+08:00").unwrap(), 0)
+                .unwrap(),
+            Some(stamp("2026-11-15T09:00:00+08:00").unwrap())
+        );
+    }
 }

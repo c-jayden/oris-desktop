@@ -155,3 +155,25 @@ fn freshness_expiry_forwarding_and_missing_dates_fail_closed() {
     code = candidate("482916", &mail.body);
     assert!(fresh_code(&mail, &code, now()).is_none());
 }
+
+#[test]
+fn duration_parsing_and_null_flags_handle_cjk_hours_and_mixed_units() {
+    assert_eq!(duration_seconds("五分钟内有效"), Some(300));
+    assert_eq!(duration_seconds("半小时内有效"), Some(1_800));
+    assert_eq!(duration_seconds("2个小时内有效"), Some(7_200));
+    assert_eq!(duration_seconds("valid for 10 min"), Some(600));
+    let mixed = message("一天内最多发送3次，验证码：482916，5分钟内有效。");
+    let mut c = candidate("482916", "验证码：482916");
+    c.valid_for_seconds = Some(300);
+    c.expiry_evidence = Some("一天内最多发送3次，验证码：482916，5分钟内有效。".into());
+    assert!(fresh_code(&mixed, &c, now()).is_some());
+    let parsed_purpose: Purpose = serde_json::from_str(
+        r#"{"kind":"verification_code","evidence":"验证码","substantive_notice":null}"#,
+    )
+    .unwrap();
+    assert!(!parsed_purpose.substantive_notice);
+    let parsed_code: CodeCandidate =
+        serde_json::from_str(r#"{"code":"482916","evidence":"验证码 482916","expired":null}"#)
+            .unwrap();
+    assert!(!parsed_code.expired);
+}

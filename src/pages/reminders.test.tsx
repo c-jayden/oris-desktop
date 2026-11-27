@@ -268,3 +268,18 @@ it("keeps default speech following the edited title", async () => {
   await waitFor(() => expect(api.updateReminderPlan).toHaveBeenCalledOnce())
   expect(vi.mocked(api.updateReminderPlan).mock.calls[0][1].text).toBe("After")
 })
+
+it("shows a localized validation error instead of throwing on cleared reminder time", async () => {
+  render(<RemindersPage />)
+  await screen.findByText("让要记住的事，按时出现")
+  fireEvent.click(screen.getByRole("button", { name: "新建提醒" }))
+  fireEvent.change(screen.getByLabelText("提醒什么"), {
+    target: { value: "Check date validation" },
+  })
+  fireEvent.change(screen.getByLabelText("开始时间"), {
+    target: { value: "" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "预览计划" }))
+  expect(await screen.findByText("请填写有效的提醒时间")).toBeVisible()
+  expect(api.previewReminderBatch).not.toHaveBeenCalled()
+})

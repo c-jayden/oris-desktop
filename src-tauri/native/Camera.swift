@@ -80,6 +80,7 @@ private final class CameraFrames: NSObject, AVCaptureVideoDataOutputSampleBuffer
       let base = CVPixelBufferGetBaseAddress(buffer)
     else { return }
     let stride = CVPixelBufferGetBytesPerRow(buffer)
+    guard stride >= width * 4 else { return }
     var bytes = Data(count: width * height * 4)
     bytes.withUnsafeMutableBytes { storage in
       guard let target = storage.baseAddress else { return }
@@ -174,7 +175,8 @@ final class OrisCamera {
     guard !orisCameraSessionBlocked() else { return -8 }
     guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return -1 }
     if let session = session, session.isRunning,
-      id == "default" || id == currentDevice?.uniqueID
+      (id == "default" && currentDevice?.uniqueID == AVCaptureDevice.default(for: .video)?.uniqueID)
+        || id == currentDevice?.uniqueID
     {
       return 0
     }
@@ -302,6 +304,9 @@ final class OrisCamera {
       defer {
         state.lock()
         activeBurstFrames = nil
+        if previewToken != nil {
+          heartbeat = ProcessInfo.processInfo.systemUptime
+        }
         state.unlock()
         if !previewActive { stopSession() }
       }

@@ -363,8 +363,9 @@ final class OrisCodeAlerts {
   private let blocked: () -> Bool
   private let now: () -> Int64
   private let showWindows: Bool
+  private let automaticallyTick: Bool
   private var pending: [OrisCodeAlert] = []
-  private var seen = Set<String>()
+  private var seen: [String: Int64] = [:]
   private var current: OrisCodeAlert?
   private var timer: Timer?
   private var screenObserver: NSObjectProtocol?
@@ -384,26 +385,39 @@ final class OrisCodeAlerts {
     self.blocked = blocked
     self.now = now
     self.showWindows = showWindows
+    self.automaticallyTick = automaticallyTick
     screenObserver = NotificationCenter.default.addObserver(
       forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
     ) { [weak self] _ in self?.reposition() }
-    if automaticallyTick {
-      timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-        self?.pulse()
-      }
+  }
+  private func startTimerIfNeeded() {
+    guard automaticallyTick, timer == nil, current != nil || !pending.isEmpty else { return }
+    timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+      self?.pulse()
     }
   }
+  private func stopTimerIfIdle() {
+    guard current == nil && pending.isEmpty else { return }
+    timer?.invalidate()
+    timer = nil
+  }
+  private func pruneSeen(_ currentNow: Int64) {
+    seen = seen.filter { $0.value > currentNow }
+  }
   @discardableResult func enqueue(_ alert: OrisCodeAlert) -> Bool {
-    guard Thread.isMainThread, !blocked(), orisCodeAllowed(alert), alert.expires_at > now(),
-      alert.expires_at <= now() + 301_000, !seen.contains(alert.id),
+    let currentNow = now()
+    pruneSeen(currentNow)
+    guard Thread.isMainThread, !blocked(), orisCodeAllowed(alert), alert.expires_at > currentNow,
+      alert.expires_at <= currentNow + 301_000, seen[alert.id] == nil,
       (4...10).contains(alert.code.utf8.count),
       alert.code.utf8.allSatisfy({
         (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
       })
     else { return false }
-    seen.insert(alert.id)
+    seen[alert.id] = alert.expires_at
     pending.append(alert)
     if current == nil { showNext() } else { updateCount() }
+    startTimerIfNeeded()
     return true
   }
   func refreshLanguage() {
@@ -499,6 +513,7 @@ final class OrisCodeAlerts {
     panel = nil
     current = nil
     showNext()
+    stopTimerIfIdle()
   }
   func block() {
     pending.removeAll()
@@ -508,17 +523,21 @@ final class OrisCodeAlerts {
     view = nil
     panel = nil
     current = nil
+    stopTimerIfIdle()
   }
   func pulse() {
+    let currentNow = now()
+    pruneSeen(currentNow)
     if blocked() {
       block()
       return
     }
-    pending.removeAll(where: { $0.expires_at <= now() || !orisCodeAllowed($0) })
-    if let current, current.expires_at <= now() || !orisCodeAllowed(current) {
+    pending.removeAll(where: { $0.expires_at <= currentNow || !orisCodeAllowed($0) })
+    if let current, current.expires_at <= currentNow || !orisCodeAllowed(current) {
       dismiss()
     } else {
       updateCount()
+      stopTimerIfIdle()
     }
   }
 }

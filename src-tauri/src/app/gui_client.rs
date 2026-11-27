@@ -12,7 +12,7 @@ use std::{
 };
 use tauri::{Emitter, Manager};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct WindowState {
     pub visible: bool,
     pub focused: bool,
@@ -48,17 +48,21 @@ impl GuiClient {
             subscription_changed: tokio::sync::Notify::new(),
         })
     }
-    pub fn window(&self, state: WindowState) {
-        *self
+    pub fn window(&self, state: WindowState) -> bool {
+        let mut current = self
             .window
             .lock()
-            .unwrap_or_else(|error| error.into_inner()) = state;
+            .unwrap_or_else(|error| error.into_inner());
+        let changed = *current != state;
+        *current = state;
+        drop(current);
         if !state.visible || state.minimized {
             self.preview
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .take();
         }
+        changed
     }
     async fn connection(&self) -> Result<Arc<SharedClient>, String> {
         let mut current = self.connection.lock().await;
@@ -108,9 +112,12 @@ impl GuiClient {
     ) -> Result<Value, String> {
         // Establish the invalidation watermark before the initial state query.
         if method == "get_snapshot" && !self.subscribed.load(Ordering::SeqCst) {
-            let _ =
-                tokio::time::timeout(Duration::from_secs(3), self.subscription_changed.notified())
-                    .await;
+            let notified = self.subscription_changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if !self.subscribed.load(Ordering::SeqCst) {
+                let _ = tokio::time::timeout(Duration::from_secs(3), notified).await;
+            }
             if !self.subscribed.load(Ordering::SeqCst) {
                 return Err(
                     "Service subscription unavailable; start the background service explicitly"

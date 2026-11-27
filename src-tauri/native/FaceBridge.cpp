@@ -94,8 +94,8 @@ extern "C" int oris_face_embedding(const unsigned char *bgra, int width,
     if (metrics)
         std::fill(metrics, metrics + 4, 0.0f);
     try {
-        if (!bgra || !embedding || width <= 0 || height <= 0 || width > 1920 ||
-            height > 1920)
+        if (!bgra || !embedding || !detector_path || !recognizer_path ||
+            width <= 0 || height <= 0 || width > 1920 || height > 1920)
             throw std::runtime_error("Invalid camera frame dimensions");
         // Model instances are reused across calls, so detection and embedding extraction share a lock.
         static std::mutex mutex;
@@ -103,7 +103,7 @@ extern "C" int oris_face_embedding(const unsigned char *bgra, int width,
         static cv::Ptr<cv::FaceDetectorYN> detector;
         static cv::Ptr<cv::FaceRecognizerSF> recognizer;
         static std::string detectorPath, recognizerPath;
-        if (!detector || detectorPath != detector_path ||
+        if (!detector || !recognizer || detectorPath != detector_path ||
             recognizerPath != recognizer_path) {
 #ifdef _WIN32
             detector = cv::FaceDetectorYN::create(

@@ -194,14 +194,16 @@ pub fn run() {
                     event,
                     tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
                 );
-                client.window(WindowState {
+                let changed = client.window(WindowState {
                     visible: !closing && window.is_visible().unwrap_or(false),
                     focused: !closing && window.is_focused().unwrap_or(false),
                     minimized: window.is_minimized().unwrap_or(true),
                 });
-                tauri::async_runtime::spawn(async move {
-                    let _ = client.heartbeat().await;
-                });
+                if changed {
+                    tauri::async_runtime::spawn(async move {
+                        let _ = client.heartbeat().await;
+                    });
+                }
             }
         })
         .build(application_context());

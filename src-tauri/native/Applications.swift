@@ -9,7 +9,7 @@ struct OrisApplication: Encodable {
 }
 
 private func appIcon(_ url: URL) -> String? {
-  let render = { () -> String? in
+  let renderBitmap = { () -> NSBitmapImageRep? in
     let icon = NSWorkspace.shared.icon(forFile: url.path)
     guard
       let bitmap = NSBitmapImageRep(
@@ -24,11 +24,12 @@ private func appIcon(_ url: URL) -> String? {
     icon.draw(
       in: NSRect(x: 0, y: 0, width: 64, height: 64), from: .zero,
       operation: .copy, fraction: 1)
-    guard let png = bitmap.representation(using: .png, properties: [:]) else { return nil }
-    return "data:image/png;base64," + png.base64EncodedString()
+    return bitmap
   }
-  // AppKit drawing stays on the main thread; directory enumeration stays off it.
-  return Thread.isMainThread ? render() : DispatchQueue.main.sync(execute: render)
+  // AppKit drawing stays on the main thread; PNG encoding and base64 run off it.
+  let bitmap = Thread.isMainThread ? renderBitmap() : DispatchQueue.main.sync(execute: renderBitmap)
+  guard let png = bitmap?.representation(using: .png, properties: [:]) else { return nil }
+  return "data:image/png;base64," + png.base64EncodedString()
 }
 
 // ORIS currently has a Chinese UI. Read that localization explicitly rather than
@@ -95,8 +96,19 @@ func orisApplicationList(roots: [URL], includeIcons: Bool = true) -> [OrisApplic
   return apps.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
 }
 
+private let appListCacheLock = NSLock()
+private var appListCacheJSON: String?
+private var appListCacheAt: TimeInterval = 0
+
 @_cdecl("oris_installed_applications")
 public func orisInstalledApplications() -> UnsafeMutablePointer<CChar>? {
+  let now = ProcessInfo.processInfo.systemUptime
+  appListCacheLock.lock()
+  if let cached = appListCacheJSON, now - appListCacheAt < 30 {
+    appListCacheLock.unlock()
+    return strdup(cached)
+  }
+  appListCacheLock.unlock()
   let roots = [
     URL(fileURLWithPath: "/Applications"), URL(fileURLWithPath: "/System/Applications"),
     FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications"),
@@ -104,5 +116,9 @@ public func orisInstalledApplications() -> UnsafeMutablePointer<CChar>? {
   let apps = orisApplicationList(roots: roots)
   guard let data = try? JSONEncoder().encode(apps), let json = String(data: data, encoding: .utf8)
   else { return nil }
+  appListCacheLock.lock()
+  appListCacheJSON = json
+  appListCacheAt = ProcessInfo.processInfo.systemUptime
+  appListCacheLock.unlock()
   return strdup(json)
 }

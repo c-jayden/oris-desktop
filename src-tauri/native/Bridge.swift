@@ -498,6 +498,12 @@ public func orisNotificationsEnable(_ enabled: Int32) {
       installAXObserver()
       snapshotBanners()
     } else {
+      if let previous = axObserver {
+        CFRunLoopRemoveSource(
+          CFRunLoopGetMain(), AXObserverGetRunLoopSource(previous), .commonModes)
+        axObserver = nil
+        axPID = 0
+      }
       withState { banners.removeAll() }
       activeBannerSignatures.removeAll()
     }

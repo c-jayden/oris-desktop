@@ -87,6 +87,16 @@ export function InboxPage({
     media.addEventListener("change", update)
     return () => media.removeEventListener("change", update)
   }, [])
+  const trimmedQuery = query.trim()
+  const [debouncedQuery, setDebouncedQuery] = useState(trimmedQuery)
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setDebouncedQuery(trimmedQuery),
+      trimmedQuery ? 200 : 0
+    )
+    return () => window.clearTimeout(timer)
+  }, [trimmedQuery])
+  const activeSearch = trimmedQuery ? debouncedQuery : ""
   // Desktop lists are paged by the Service; preview data uses the same filters locally.
   const remote = snapshot.query_contract === "paged-v1"
   const page = useMessagePages(
@@ -94,7 +104,7 @@ export function InboxPage({
       view: history ? "history" : (filter as "pending" | "unhandled" | "all"),
       archived: history ? archiveFilter === "archived" : false,
       source_id: sourceFilter === "all" ? undefined : sourceFilter,
-      search: query.trim() || undefined,
+      search: activeSearch || undefined,
     },
     remote && ready && !snapshot.history_lock.locked,
     contentVersion ?? 0

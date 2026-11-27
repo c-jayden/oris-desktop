@@ -98,9 +98,24 @@ export function ReminderEditor({
     generating ||
     pending.has("reminder-preview") ||
     pending.has("reminder-create")
+  const parseIso = (value: string, label: string) => {
+    const parsed = new Date(value)
+    if (!value.trim() || Number.isNaN(parsed.getTime())) throw new Error(label)
+    return parsed.toISOString()
+  }
   const build = (): ReminderBatch => {
+    if (repeat === "interval" && (!Number.isInteger(interval) || interval < 1))
+      throw new Error(t("请输入大于 0 的整数间隔"))
+    if (
+      repeat !== "once" &&
+      (end === "count" || end === "both") &&
+      (!Number.isInteger(count) || count < 1)
+    )
+      throw new Error(t("总次数必须为大于 0 的整数"))
     if (plan && (end === "count" || end === "both") && count <= plan.emitted)
       throw new Error(t("总次数必须大于已安排的 {0} 次", [plan.emitted]))
+    if (repeat === "daily" && !/^\d{4}-\d{2}-\d{2}/.test(at))
+      throw new Error(t("请填写有效的开始日期"))
     const schedule: ReminderSchedule =
       repeat === "daily"
         ? {
@@ -112,10 +127,10 @@ export function ReminderEditor({
         : repeat === "interval"
           ? {
               kind: "interval",
-              start_at: new Date(at).toISOString(),
+              start_at: parseIso(at, t("请填写有效的开始时间")),
               every_minutes: interval * Number(unit),
             }
-          : { kind: "once", at: new Date(at).toISOString() }
+          : { kind: "once", at: parseIso(at, t("请填写有效的提醒时间")) }
     return {
       version: 1,
       batch_id: batchId,
@@ -129,11 +144,11 @@ export function ReminderEditor({
             repeat === "once"
               ? undefined
               : end === "both"
-                ? { count, until: new Date(until).toISOString() }
+                ? { count, until: parseIso(until, t("请填写有效的结束时间")) }
                 : end === "count"
                   ? { count }
                   : end === "until"
-                    ? { until: new Date(until).toISOString() }
+                    ? { until: parseIso(until, t("请填写有效的结束时间")) }
                     : undefined,
         },
       ],
@@ -159,7 +174,6 @@ export function ReminderEditor({
           } else setPreview(await api.previewReminderBatch(build()))
         } catch (error) {
           setError(errorText(error))
-          throw error
         }
       }
     )
@@ -180,7 +194,6 @@ export function ReminderEditor({
         onClose()
       } catch (error) {
         setError(errorText(error))
-        throw error
       }
     })
   }

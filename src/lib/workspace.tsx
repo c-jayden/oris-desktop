@@ -344,7 +344,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
                 },
               })
             )
-          const refreshed = await refresh(scope)
+          const refreshed = await refresh(scope, false)
           if (
             message &&
             refreshed &&

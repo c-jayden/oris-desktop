@@ -71,17 +71,21 @@ export function AppPicker({
     [apps]
   )
   const normalizedQuery = normalizeAppQuery(query)
-  const choices = indexedApps
-    .map(({ app, terms }) => ({
-      app,
-      rank: appMatchRank(terms, normalizedQuery),
-    }))
-    .filter(({ rank }) => Number.isFinite(rank))
-    .sort(
-      (a, b) =>
-        a.rank - b.rank || a.app.name.localeCompare(b.app.name, appLocale())
-    )
-    .map(({ app }) => app)
+  const choices = useMemo(
+    () =>
+      indexedApps
+        .map(({ app, terms }) => ({
+          app,
+          rank: appMatchRank(terms, normalizedQuery),
+        }))
+        .filter(({ rank }) => Number.isFinite(rank))
+        .sort(
+          (a, b) =>
+            a.rank - b.rank || a.app.name.localeCompare(b.app.name, appLocale())
+        )
+        .map(({ app }) => app),
+    [indexedApps, normalizedQuery]
+  )
   return (
     <div className="app-picker">
       <p className="text-sm font-medium">{t("选择应用")}</p>

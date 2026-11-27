@@ -62,56 +62,66 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
     Promise.resolve(false)
   )
   // Share one active permission request so refresh events cannot return out of order.
-  const checkPermissions = useCallback((): Promise<boolean> => {
-    if (preview) return Promise.resolve(false)
-    if (inFlight.current) return inFlight.current
-    const remaining = 2000 - (Date.now() - lastCheck.current)
-    if (remaining > 0) {
-      if (!trailing.current)
-        trailing.current = setTimeout(() => {
+  const checkPermissions = useCallback(
+    (force = false): Promise<boolean> => {
+      if (preview) return Promise.resolve(false)
+      if (inFlight.current) return inFlight.current
+      if (force) {
+        if (trailing.current) {
+          clearTimeout(trailing.current)
           trailing.current = null
-          if (mounted.current) void checkAgain.current()
-        }, remaining)
-      return Promise.resolve(lastGranted.current)
-    }
-    lastCheck.current = Date.now()
-    if (mounted.current) setChecking(true)
-    const task = (async () => {
-      try {
-        const [next] = await Promise.all([
-          api.permissions(),
-          Promise.allSettled([api.recheckNotifications(), api.recheckSms()]),
-        ])
-        if (!mounted.current) return false
-        const granted = allPermissionsGranted(next)
-        lastGranted.current = granted
-        setReport(next)
-        setError(null)
-        // Already-granted permissions may pass at startup. A missing permission closes the gate.
-        if (initialCheck.current || !granted)
-          setAccepted(granted && initialCheck.current)
-        initialCheck.current = false
-        return granted
-      } catch (failure) {
-        if (mounted.current) {
-          // A failed check must not leave an old approved result on screen.
-          setReport(null)
-          setAccepted(false)
-          setError(t("无法读取系统授权状态：{0}", [errorText(failure)]))
         }
-        initialCheck.current = false
-        return false
-      } finally {
-        inFlight.current = null
-        if (mounted.current) {
-          setChecking(false)
-          setChecked(true)
+      } else {
+        const remaining = 2000 - (Date.now() - lastCheck.current)
+        if (remaining > 0) {
+          if (!trailing.current)
+            trailing.current = setTimeout(() => {
+              trailing.current = null
+              if (mounted.current) void checkAgain.current()
+            }, remaining)
+          return Promise.resolve(lastGranted.current)
         }
       }
-    })()
-    inFlight.current = task
-    return task
-  }, [preview])
+      lastCheck.current = Date.now()
+      if (mounted.current) setChecking(true)
+      const task = (async () => {
+        try {
+          const [next] = await Promise.all([
+            api.permissions(),
+            Promise.allSettled([api.recheckNotifications(), api.recheckSms()]),
+          ])
+          if (!mounted.current) return false
+          const granted = allPermissionsGranted(next)
+          lastGranted.current = granted
+          setReport(next)
+          setError(null)
+          // Already-granted permissions may pass at startup. A missing permission closes the gate.
+          if (initialCheck.current || !granted)
+            setAccepted(granted && initialCheck.current)
+          initialCheck.current = false
+          return granted
+        } catch (failure) {
+          if (mounted.current) {
+            // A failed check must not leave an old approved result on screen.
+            setReport(null)
+            setAccepted(false)
+            setError(t("无法读取系统授权状态：{0}", [errorText(failure)]))
+          }
+          initialCheck.current = false
+          return false
+        } finally {
+          inFlight.current = null
+          if (mounted.current) {
+            setChecking(false)
+            setChecked(true)
+          }
+        }
+      })()
+      inFlight.current = task
+      return task
+    },
+    [preview]
+  )
   useEffect(() => {
     checkAgain.current = checkPermissions
   }, [checkPermissions])
@@ -149,7 +159,7 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
     if (preview) return false
     setRefreshing(true)
     try {
-      return await checkPermissions()
+      return await checkPermissions(true)
     } finally {
       if (mounted.current) setRefreshing(false)
     }
@@ -167,7 +177,7 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
           await api.presence("open_accessibility_settings")
         if (action === "request_input_monitoring")
           await api.presence("open_input_monitoring_settings")
-        await checkPermissions()
+        await checkPermissions(true)
       } catch (failure) {
         if (mounted.current) setError(errorText(failure))
       } finally {
@@ -181,7 +191,7 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
     if (preview) return
     setEntering(true)
     try {
-      const granted = await checkPermissions()
+      const granted = await checkPermissions(true)
       if (mounted.current) setAccepted(granted)
     } finally {
       if (mounted.current) setEntering(false)

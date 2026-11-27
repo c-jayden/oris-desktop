@@ -83,26 +83,33 @@ export function MailReview({
       if (alive.current && current === sequence.current) setError(errorText(e))
     }
   }, [])
-  useEffect(() => {
-    alive.current = true
-    queueMicrotask(() => {
-      if (alive.current) void refresh()
-    })
-    const timer = setInterval(() => void refresh(), 2500)
-    return () => {
-      alive.current = false
-      clearInterval(timer)
-    }
-  }, [refresh])
-  useEffect(() => {
-    onOpenChange?.(open || detailsOpen)
-  }, [open, detailsOpen, onOpenChange])
   const pending = useRef<{
     configure?: ReviewDraft
     details?: MailReviewRun
   } | null>(null)
   const current = visibleReviewTask(runs)
-  const active = current && ["running", "queued"].includes(current.state)
+  const active = Boolean(
+    current && ["running", "queued"].includes(current.state)
+  )
+  useEffect(() => {
+    alive.current = true
+    queueMicrotask(() => {
+      if (alive.current) void refresh()
+    })
+    return () => {
+      alive.current = false
+    }
+  }, [refresh])
+  useEffect(() => {
+    if (!active) return
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void refresh()
+    }, 2500)
+    return () => clearInterval(timer)
+  }, [active, refresh])
+  useEffect(() => {
+    onOpenChange?.(open || detailsOpen)
+  }, [open, detailsOpen, onOpenChange])
   const showDetails = (run: MailReviewRun) => {
     if (hasStartedReview(run)) {
       detailOrigin.current =

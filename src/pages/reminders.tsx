@@ -39,8 +39,9 @@ import { scheduleLabel, type ReminderPlan } from "@/lib/reminders"
 
 export function RemindersPage() {
   useLanguage()
-  const { perform, pending, confirm } = useWorkspace()
+  const { perform, pending, confirm, contentVersion } = useWorkspace()
   const mounted = useRef(false)
+  const loadSeq = useRef(0)
   const [plans, setPlans] = useState<ReminderPlan[]>([])
   const [now, setNow] = useState(() => Date.now())
   const [jobs, setJobs] = useState<Job[]>([])
@@ -49,29 +50,42 @@ export function RemindersPage() {
   const [editor, setEditor] = useState<"manual" | "ai" | null>(null)
   const [editingPlan, setEditingPlan] = useState<ReminderPlan | null>(null)
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     try {
       const [plans, jobs] = desktopAvailable()
         ? await Promise.all([api.reminderPlans(), api.reminders()])
         : [[], []]
-      if (!mounted.current) return
+      if (!mounted.current || seq !== loadSeq.current) return
       setNow(Date.now())
       setPlans(plans)
       setJobs(jobs)
       setError("")
     } catch (error) {
-      if (mounted.current) setError(String(error))
+      if (mounted.current && seq === loadSeq.current) setError(String(error))
     }
   }, [])
   useEffect(() => {
     mounted.current = true
     const initial = setTimeout(() => void load(), 0)
-    const timer = setInterval(() => void load(), 5000)
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load()
+    }
+    document.addEventListener("visibilitychange", onVisible)
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void load()
+    }, 5000)
     return () => {
       mounted.current = false
       clearTimeout(initial)
+      document.removeEventListener("visibilitychange", onVisible)
       clearInterval(timer)
     }
   }, [load])
+  useEffect(() => {
+    if (!contentVersion) return
+    const timer = setTimeout(() => void load(), 0)
+    return () => clearTimeout(timer)
+  }, [contentVersion, load])
   const active = plans.filter(
     (plan) => !plan.cancelled && plan.next_at !== null
   )

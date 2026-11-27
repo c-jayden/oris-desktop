@@ -1,5 +1,11 @@
 {
   "身份匹配；在场状态已变化，请重新核验。": "Identity matched. Presence changed during verification. Please verify again.",
+  "请输入大于 0 的整数间隔": "Enter a whole-number interval greater than 0.",
+  "总次数必须为大于 0 的整数": "Total count must be a whole number greater than 0.",
+  "请填写有效的开始日期": "Enter a valid start date.",
+  "请填写有效的开始时间": "Enter a valid start time.",
+  "请填写有效的提醒时间": "Enter a valid reminder time.",
+  "请填写有效的结束时间": "Enter a valid end time.",
   "为调用方创建来源并获取访问令牌。": "Create a source to get an access token for your integration.",
   "用于通知和短信。当前后台访问受限。": "For notifications and SMS. Service access is restricted.",
   "后台访问受限": "Service access restricted",

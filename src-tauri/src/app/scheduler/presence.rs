@@ -100,7 +100,11 @@ pub(super) async fn presence_loop(core: Arc<Core>) {
             .unwrap_or(f64::INFINITY);
         let now = Instant::now();
         let profile = native::identity_profile_status();
-        let candidates = core.db.camera_candidates().await.unwrap_or_default();
+        let candidates = if settings.camera_assist_enabled {
+            core.db.camera_candidates().await.unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let focused = core.host.main_window_focused();
         let summary_ready = services::review_missing(
             &settings.summary,
@@ -118,6 +122,22 @@ pub(super) async fn presence_loop(core: Arc<Core>) {
                 .is_some();
         let mut rt = core.runtime.lock().await;
         let previous_state = rt.presence.state.clone();
+        let previous_reason = rt.presence.reason.clone();
+        let previous_basis = rt.presence_basis.clone();
+        let previous_camera_permission = rt.presence.camera_permission.clone();
+        let previous_accessibility = rt.presence.accessibility.clone();
+        let previous_input_monitoring = rt.presence.input_monitoring.clone();
+        let previous_preview = rt.camera.preview_active;
+        let previous_camera_busy = rt.presence.camera_busy;
+        let previous_output_muted = rt.presence.output_muted;
+        let previous_mic_busy = rt.presence.microphone_busy;
+        let previous_mic_status = rt.presence.microphone_status.clone();
+        let previous_enrolled = rt.presence.enrolled;
+        let previous_samples = rt.presence.identity_samples;
+        let previous_identity_err = rt.presence.identity_storage_error.clone();
+        let previous_focused = rt.window_focused;
+        let previous_has_work = rt.camera.has_work;
+        let previous_auto_allowed = rt.camera.auto_allowed;
         let was_locked = rt.presence.locked;
         let input_changed =
             !locked && idle + 0.1 < previous_idle + now.duration_since(previous_tick).as_secs_f64();
@@ -215,6 +235,24 @@ pub(super) async fn presence_loop(core: Arc<Core>) {
         if !crate::app::live_sms::code_allowed(&settings, &rt) {
             native::set_sms_codes_allowed(false);
         }
+        let runtime_delta = rt.presence.state != previous_state
+            || rt.presence.reason != previous_reason
+            || rt.presence_basis != previous_basis
+            || rt.presence.locked != was_locked
+            || rt.presence.camera_permission != previous_camera_permission
+            || rt.presence.accessibility != previous_accessibility
+            || rt.presence.input_monitoring != previous_input_monitoring
+            || rt.camera.preview_active != previous_preview
+            || rt.presence.camera_busy != previous_camera_busy
+            || rt.presence.output_muted != previous_output_muted
+            || rt.presence.microphone_busy != previous_mic_busy
+            || rt.presence.microphone_status != previous_mic_status
+            || rt.presence.enrolled != previous_enrolled
+            || rt.presence.identity_samples != previous_samples
+            || rt.presence.identity_storage_error != previous_identity_err
+            || rt.window_focused != previous_focused
+            || rt.camera.has_work != previous_has_work
+            || rt.camera.auto_allowed != previous_auto_allowed;
         drop(rt);
         previous_idle = idle;
         previous_tick = now;
@@ -233,7 +271,9 @@ pub(super) async fn presence_loop(core: Arc<Core>) {
                 let _ = c.verify_automatic().await;
             });
         }
-        core.runtime_changed();
+        if runtime_delta || blocked || returned {
+            core.runtime_changed();
+        }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(1)) => {},
             _ = core.refresh_changed.notified() => {},

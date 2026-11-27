@@ -63,14 +63,13 @@ pub(super) async fn request_json_detailed(
     max_bytes: usize,
 ) -> Result<Value, SummaryFailure> {
     let started = Instant::now();
-    let request_bytes = serde_json::to_vec(&payload)
-        .map_err(|_| {
-            SummaryFailure::new(
-                FailureKind::Configuration,
-                "Could not encode provider request",
-            )
-        })?
-        .len();
+    let body_bytes = serde_json::to_vec(&payload).map_err(|_| {
+        SummaryFailure::new(
+            FailureKind::Configuration,
+            "Could not encode provider request",
+        )
+    })?;
+    let request_bytes = body_bytes.len();
     let trace = SUMMARY_ATTEMPT
         .try_with(Clone::clone)
         .unwrap_or_else(|_| "unscoped".into());
@@ -106,7 +105,8 @@ pub(super) async fn request_json_detailed(
     let mut response = client
         .post(endpoint)
         .bearer_auth(secret)
-        .json(&payload)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body_bytes)
         .send()
         .await
         .map_err(|error| transport(error, "response_headers"))?;

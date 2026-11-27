@@ -80,7 +80,8 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
                         .await
                     {
                         Ok(key) => key,
-                        Err(_) => {
+                        Err(err) => {
+                            log::warn!("MAIL_CACHE_FAILED source={id} reason={err}");
                             ingest_failed = true;
                             break;
                         }
@@ -91,7 +92,8 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
                     .await
                     {
                         Ok(value) => value,
-                        Err(_) => {
+                        Err(err) => {
+                            log::warn!("MAIL_CLASSIFY_FAILED source={id} reason={err}");
                             ingest_failed = true;
                             break;
                         }
@@ -116,11 +118,8 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
                         event_id: Some(format!("{fingerprint}:{validity}:{}", message.uid)),
                         ..Default::default()
                     };
-                    if core
-                        .ingest(source.clone(), input, "event", None)
-                        .await
-                        .is_err()
-                    {
+                    if let Err(err) = core.ingest(source.clone(), input, "event", None).await {
+                        log::warn!("MAIL_INGEST_FAILED source={id} reason={err}");
                         ingest_failed = true;
                         break;
                     }
@@ -168,14 +167,27 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
                 }
                 core.finish_refresh(id, status, warning, observed_epoch)
                     .await;
-                let _ = mail::wait_for_change(
+                if let Err(err) = mail::wait_for_change(
                     &cfg,
                     60,
                     core.mail_interrupts.clone(),
                     core.refresh_epoch.clone(),
                     observed_epoch,
                 )
-                .await;
+                .await
+                {
+                    log::warn!("MAIL_IDLE_WAIT_FAILED source={id} reason={err}");
+                    let wake = core.refresh_changed.notified();
+                    tokio::pin!(wake);
+                    wake.as_mut().enable();
+                    if core.refresh_epoch.load(Ordering::SeqCst) == observed_epoch {
+                        tokio::select! {
+                            _ = wake => {},
+                            _ = tokio::time::sleep(Duration::from_secs(backoff)) => {},
+                        }
+                    }
+                    backoff = (backoff * 2).min(60);
+                }
             }
             Err(e) => {
                 core.runtime

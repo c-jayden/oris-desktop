@@ -154,7 +154,12 @@ impl Database {
     pub async fn emit_reminders(&self, now: i64) -> Result<usize, String> {
         self.call(move|c|{
             let tx=c.transaction().map_err(error)?;
-            let plans:Vec<Plan>=list_json(&tx,&format!("SELECT data FROM reminder_plans WHERE json_extract(data,'$.paused')=0 AND json_extract(data,'$.cancelled')=0 AND json_extract(data,'$.next_at')<={now} LIMIT 100"))?;
+            let plans: Vec<Plan> = list_json(
+                &tx,
+                &format!(
+                    "SELECT r.data FROM reminder_plans r JOIN sources s ON s.id = json_extract(r.data,'$.source_id') WHERE json_extract(s.data,'$.enabled')=1 AND json_extract(r.data,'$.paused')=0 AND json_extract(r.data,'$.cancelled')=0 AND json_extract(r.data,'$.next_at')<={now} LIMIT 100"
+                ),
+            )?;
             let mut count=0;
             for mut plan in plans {
                 let Some(scheduled)=plan.next_at else{continue};

@@ -427,20 +427,24 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         drop(rt);
         core.changed();
         let cached = core.db.speech_audio(&job.id, &part.key).await?;
-        let cached = if let Some(audio) = cached {
-            if rodio::Decoder::new_mp3(std::io::Cursor::new(audio.clone())).is_ok() {
-                Some(audio)
-            } else {
-                core.db.discard_speech_audio(&job.id, &part.key).await?;
-                None
+        let mut prepared = None;
+        if let Some(audio) = cached {
+            let player = core.player.clone();
+            let device = settings.output_device.clone();
+            let volume = settings.speech.volume;
+            match tokio::task::spawn_blocking(move || player.prepare(audio, Some(device), volume))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|result| result)
+            {
+                Ok(ok) => prepared = Some(ok),
+                Err(_) => {
+                    core.db.discard_speech_audio(&job.id, &part.key).await?;
+                }
             }
-        } else {
-            None
-        };
-        let audio = if let Some(audio) = cached {
-            audio
-        } else {
-            match services::synthesize(&settings.speech, &part.text).await {
+        }
+        if prepared.is_none() {
+            let audio = match services::synthesize(&settings.speech, &part.text).await {
                 Ok(audio) => {
                     if let Err(error) = core
                         .db
@@ -456,25 +460,25 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
                     fail_active(core, &job.id, generation, error).await?;
                     return Ok(());
                 }
+            };
+            {
+                let rt = core.runtime.lock().await;
+                if rt.generation != generation || rt.playback.job_id.as_deref() != Some(&job.id) {
+                    return Ok(());
+                }
             }
-        };
-        {
-            let rt = core.runtime.lock().await;
-            if rt.generation != generation || rt.playback.job_id.as_deref() != Some(&job.id) {
+            let player = core.player.clone();
+            let device = settings.output_device.clone();
+            let volume = settings.speech.volume;
+            let result =
+                tokio::task::spawn_blocking(move || player.prepare(audio, Some(device), volume))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|result| result);
+            if let Err(error) = result {
+                fail_active(core, &job.id, generation, error).await?;
                 return Ok(());
             }
-        }
-        let player = core.player.clone();
-        let device = settings.output_device.clone();
-        let volume = settings.speech.volume;
-        let prepared =
-            tokio::task::spawn_blocking(move || player.prepare(audio, Some(device), volume))
-                .await
-                .map_err(|e| e.to_string())
-                .and_then(|result| result);
-        if let Err(error) = prepared {
-            fail_active(core, &job.id, generation, error).await?;
-            return Ok(());
         }
         if job.kind == "briefing" && !core.db.validate_briefing(&job.id).await? {
             core.stop_if_active(&job.id).await?;
@@ -500,14 +504,12 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
             .source(&job.source_id)
             .await
             .is_ok_and(|source| source_allows_speech(&source, &latest.kind));
+        let sys = native::snapshot();
         let reason = if latest.text != job.text || latest.output_language != job.output_language {
             Some("播报内容已更新，等待重新准备".into())
-        } else if native::snapshot()["output_muted"]
-            .as_bool()
-            .unwrap_or(false)
-        {
+        } else if sys["output_muted"].as_bool().unwrap_or(false) {
             Some("系统或播报音量已静音，等待恢复声音".into())
-        } else if native::snapshot()["locked"].as_bool().unwrap_or(true) {
+        } else if sys["locked"].as_bool().unwrap_or(true) {
             Some("电脑已锁屏或休眠".into())
         } else {
             gate(&settings, &rt, &latest, false)

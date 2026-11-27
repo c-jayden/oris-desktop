@@ -246,15 +246,19 @@ async fn tick(core: &Arc<Core>, source: &Source) -> Result<(), String> {
                     {
                         let id = format!("sms:{}:{}", source.id, token_hash(&message.guid));
                         let sender = sms_policy::source_label(&message);
-                        let _ = core.host.dispatch(Box::new(move || {
-                            let _ = native::show_code_alert(
+                        if let Err(error) = core.host.dispatch(Box::new(move || {
+                            if let Err(err) = native::show_code_alert(
                                 &id,
                                 &sender,
                                 "登录或身份验证",
                                 &code.code,
                                 code.expires_at,
-                            );
-                        }));
+                            ) {
+                                log::warn!("LIVE_SMS_CODE_ALERT_FAILED reason={err}");
+                            }
+                        })) {
+                            log::warn!("LIVE_SMS_CODE_ALERT_DISPATCH_FAILED reason={error}");
+                        }
                     }
                 }
             }

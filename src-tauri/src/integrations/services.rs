@@ -252,9 +252,10 @@ fn parse_summary(
     allowed_ids: &HashSet<String>,
     require_all: bool,
 ) -> Result<SummaryResult, String> {
-    let parsed: SummaryResponse = serde_json::from_str(content).map_err(|_| {
-        "Summary response did not contain the required summary and source IDs".to_string()
-    })?;
+    let parsed: SummaryResponse =
+        serde_json::from_str(crate::domain::content::model_json_text(content)).map_err(|_| {
+            "Summary response did not contain the required summary and source IDs".to_string()
+        })?;
     let cleaned = crate::domain::spoken::clean_summary(&parsed.summary);
     let summary = cleaned.as_str();
     if summary.is_empty() || summary.chars().count() > 1_200 {

@@ -3,11 +3,19 @@ use super::mail_review::Analysis;
 use crate::integrations::mail::MailMessage;
 use serde::{Deserialize, Serialize};
 
+fn null_as_false<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<bool>::deserialize(deserializer)?.unwrap_or(false))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Purpose {
     pub kind: String,
     pub evidence: String,
+    #[serde(default, deserialize_with = "null_as_false")]
     pub substantive_notice: bool,
 }
 
@@ -191,7 +199,7 @@ pub struct CodeCandidate {
     pub valid_for_seconds: Option<u64>,
     #[serde(default)]
     pub expiry_evidence: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_false")]
     pub expired: bool,
 }
 impl std::fmt::Debug for CodeCandidate {
@@ -449,28 +457,97 @@ pub fn valid_code_identity(message: &MailMessage, candidate: &CodeCandidate) -> 
         *token != code && code_shaped(token) && semantic_code_at(&text, *at, token.len())
     })
 }
+fn chinese_number(text: &str) -> Option<u64> {
+    let trimmed = text.trim_end();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let digits: String = trimmed
+        .chars()
+        .rev()
+        .take_while(|c| "零〇一二两三四五六七八九十".contains(*c))
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    if digits.is_empty() {
+        return None;
+    }
+    let digit = |c: char| match c {
+        '零' | '〇' => Some(0_u64),
+        '一' => Some(1),
+        '二' | '两' => Some(2),
+        '三' => Some(3),
+        '四' => Some(4),
+        '五' => Some(5),
+        '六' => Some(6),
+        '七' => Some(7),
+        '八' => Some(8),
+        '九' => Some(9),
+        _ => None,
+    };
+    let chars: Vec<char> = digits.chars().collect();
+    match chars.as_slice() {
+        ['十'] => Some(10),
+        ['十', b] => digit(*b).map(|v| 10 + v),
+        [a, '十'] => digit(*a).map(|v| v * 10),
+        [a, '十', b] => Some(digit(*a)? * 10 + digit(*b)?),
+        [a] => digit(*a),
+        _ => None,
+    }
+}
+
 fn duration_seconds(evidence: &str) -> Option<u64> {
     let lower = evidence.to_lowercase();
     for (unit, multiplier) in [
+        ("天", 86_400_u64),
+        ("days", 86_400),
+        ("day", 86_400),
+        ("小时", 3_600),
+        ("hours", 3_600),
+        ("hour", 3_600),
+        ("hrs", 3_600),
+        ("hr", 3_600),
         ("分钟", 60),
         ("minutes", 60),
         ("minute", 60),
         ("mins", 60),
+        ("min", 60),
         ("seconds", 1),
         ("second", 1),
+        ("secs", 1),
+        ("sec", 1),
         ("秒", 1),
     ] {
-        if let Some(at) = lower.find(unit) {
-            let digits = lower[..at]
-                .trim_end()
+        let ascii_unit = unit.is_ascii();
+        for (at, _) in lower.match_indices(unit) {
+            let after = &lower[at + unit.len()..];
+            if ascii_unit && after.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                continue;
+            }
+            let prefix = lower[..at].trim_end();
+            if unit == "小时" && prefix.ends_with('半') {
+                return Some(1_800);
+            }
+            let digits: String = prefix
                 .chars()
                 .rev()
                 .take_while(|c| c.is_ascii_digit())
                 .collect::<String>()
                 .chars()
                 .rev()
-                .collect::<String>();
-            if let Ok(value) = digits.parse::<u64>() {
+                .collect();
+            let parsed = if !digits.is_empty() {
+                let before_digits = &prefix[..prefix.len() - digits.len()];
+                if ascii_unit && before_digits.ends_with(|c: char| c.is_ascii_alphabetic()) {
+                    None
+                } else {
+                    digits.parse::<u64>().ok()
+                }
+            } else {
+                chinese_number(prefix)
+            };
+            if let Some(value) = parsed {
                 if value > 0 && value <= 3600 {
                     return value.checked_mul(multiplier);
                 }
@@ -546,18 +623,19 @@ pub fn fresh_code(
         }
     }
     if let Some(value) = &candidate.expires_at {
-        if !raw.contains(value) {
+        if match_source_quote(&raw, value).is_none() {
             return None;
         }
         expires = expires.min(
-            chrono::DateTime::parse_from_rfc3339(value)
+            chrono::DateTime::parse_from_rfc3339(value.trim())
                 .ok()?
                 .timestamp_millis(),
         );
     }
     if let Some(seconds) = candidate.valid_for_seconds {
         let evidence = candidate.expiry_evidence.as_ref()?;
-        if !raw.contains(evidence) || duration_seconds(evidence) != Some(seconds) {
+        let matched = match_source_quote(&raw, evidence)?;
+        if duration_seconds(matched) != Some(seconds) {
             return None;
         }
         expires = expires.min(sent.checked_add(i64::try_from(seconds).ok()?.checked_mul(1000)?)?);

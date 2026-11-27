@@ -200,8 +200,10 @@ async fn analyze_mail_once(
     crate::domain::spoken::validate_length(&result.summary, language, 1).map_err(E::content)?;
     if headers
         && (result.deadline.is_some()
-            || (!message.subject.contains(&result.evidence)
-                && !message.from.contains(&result.evidence)))
+            || (crate::domain::mail_policy::match_source_quote(&message.subject, &result.evidence)
+                .is_none()
+                && crate::domain::mail_policy::match_source_quote(&message.from, &result.evidence)
+                    .is_none()))
     {
         return Err(E::content("仅标题分析不能包含正文证据或截止时间"));
     }
@@ -230,6 +232,18 @@ pub async fn analyze_sms(
     message: &crate::platform::sms::Message,
     topics: &[String],
 ) -> Result<Option<crate::domain::mail_review::Analysis>, MailAnalysisError> {
+    match analyze_sms_once(config, language, message, topics).await {
+        Err(error) if error.content => analyze_sms_once(config, language, message, topics).await,
+        result => result,
+    }
+}
+
+async fn analyze_sms_once(
+    config: &SummarySettings,
+    language: &str,
+    message: &crate::platform::sms::Message,
+    topics: &[String],
+) -> Result<Option<crate::domain::mail_review::Analysis>, MailAnalysisError> {
     use MailAnalysisError as E;
     if config.model.trim().is_empty() {
         return Err(E::service("请先配置分类AI模型"));
@@ -248,8 +262,24 @@ pub async fn analyze_sms(
         "{instructions} {}",
         crate::domain::spoken::language_policy(language)
     );
-    let input=json!({"ignored_topics":topics,"sender_unverified":message.sender,"service":message.service,"received_at":message.received_at,"body":message.body}).to_string();
-    let response=request_json(endpoint(&config.base_url,"chat/completions").map_err(E::service)?,&secret,json!({"model":config.model,"stream":false,"messages":[{"role":"system","content":instructions},{"role":"user","content":input}]}),MAX_SUMMARY_RESPONSE_BYTES).await.map_err(E::service)?;
+    let input = json!({
+        "ignored_topics": topics,
+        "sender_unverified": message.sender,
+        "service": message.service,
+        "received_at": message.received_at,
+        "body": message.body
+    });
+    let mut payload = content_payload(config, instructions, &input, true);
+    payload["max_tokens"] = json!((config.context_tokens / 2).clamp(512, 2048));
+    let response = request_json_detailed(
+        client().map_err(E::service)?,
+        endpoint(&config.base_url, "chat/completions").map_err(E::service)?,
+        &secret,
+        payload,
+        MAX_SUMMARY_RESPONSE_BYTES,
+    )
+    .await
+    .map_err(E::provider)?;
     let choice = response
         .pointer("/choices/0")
         .ok_or_else(|| E::service("AI服务未返回结果"))?;
@@ -273,7 +303,7 @@ pub async fn analyze_sms(
     }
     result.output_language = language.into();
     result.summary = crate::domain::spoken::clean_summary(&result.summary);
-    crate::domain::spoken::validate_length(&result.summary, language, 1).map_err(E::service)?;
+    crate::domain::spoken::validate_length(&result.summary, language, 1).map_err(E::content)?;
     Ok(Some(result))
 }
 
@@ -319,7 +349,8 @@ pub async fn localize_mail(
         .pointer("/message/content")
         .and_then(Value::as_str)
         .ok_or_else(|| E::content("语言整理没有文本"))?;
-    let prose: Prose = serde_json::from_str(content).map_err(|_| E::content("语言整理格式无效"))?;
+    let prose: Prose = serde_json::from_str(crate::domain::content::model_json_text(content))
+        .map_err(|_| E::content("语言整理格式无效"))?;
     if prose.summary.trim().is_empty()
         || prose.reason.trim().is_empty()
         || prose.reason.chars().count() > 800

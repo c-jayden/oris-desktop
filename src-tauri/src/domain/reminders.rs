@@ -26,6 +26,13 @@ pub struct End {
     pub count: Option<u32>,
     pub until: Option<String>,
 }
+fn null_as_default_end<'de, D>(deserializer: D) -> Result<End, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<End>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanInput {
@@ -33,7 +40,7 @@ pub struct PlanInput {
     pub title: String,
     pub text: String,
     pub schedule: Schedule,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default_end")]
     pub end: End,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -65,7 +72,7 @@ fn stamp(value: &str) -> Result<i64, String> {
         .map_err(|_| "时间需要包含日期、时刻和时区，例如 2026-11-14T08:00:00+08:00".into())
 }
 fn time(value: &str) -> Result<NaiveTime, String> {
-    if value.len() != 5 {
+    if !(4..=5).contains(&value.len()) || !value.contains(':') {
         return Err("每日时刻请使用 HH:mm 格式".into());
     }
     NaiveTime::parse_from_str(value, "%H:%M").map_err(|_| "每日时刻无效".into())

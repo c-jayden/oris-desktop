@@ -46,8 +46,11 @@ pub fn semantic_excluded(
         .as_bool()
         .ok_or("短信主题判断缺少结果")?;
     if !excluded {
-        if decision.get("topic") != Some(&serde_json::Value::Null)
-            || decision.get("evidence") != Some(&serde_json::Value::Null)
+        if !matches!(decision.get("topic"), None | Some(serde_json::Value::Null))
+            || !matches!(
+                decision.get("evidence"),
+                None | Some(serde_json::Value::Null)
+            )
         {
             return Err("短信主题保留判断不完整".into());
         }
@@ -58,7 +61,9 @@ pub fn semantic_excluded(
         .as_str()
         .filter(|v| !v.trim().is_empty())
         .ok_or("短信主题判断缺少正文证据")?;
-    if !topics.iter().any(|t| t == topic) || !message.body.contains(evidence) {
+    if !topics.iter().any(|t| t == topic)
+        || mail_policy::match_source_quote(&message.body, evidence).is_none()
+    {
         return Err("短信主题判断与原文或配置不符".into());
     }
     Ok(true)
@@ -127,11 +132,11 @@ pub fn parse(content: &str, message: &Message) -> Result<Analysis, String> {
         object.remove("exclusion");
     }
     let result = parse_analysis(&value.to_string(), &evidence(message))?;
-    if !message.body.contains(&result.evidence)
+    if mail_policy::match_source_quote(&message.body, &result.evidence).is_none()
         || result
             .purpose
             .as_ref()
-            .is_none_or(|p| !message.body.contains(&p.evidence))
+            .is_none_or(|p| mail_policy::match_source_quote(&message.body, &p.evidence).is_none())
     {
         return Err("短信分类缺少正文证据".into());
     }

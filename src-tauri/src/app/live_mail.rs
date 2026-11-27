@@ -85,14 +85,25 @@ pub async fn classify(
             _ => Delivery::Ordinary,
         });
     }
-    if message.body.len() > 12_000 {
-        core.db.finish_live_mail(key, "ordinary", None).await?;
-        return Ok(Delivery::Ordinary);
-    }
+    let analysis_message = if message.body.len() > 12_000 {
+        let mut end = 12_000;
+        while end > 0 && !message.body.is_char_boundary(end) {
+            end -= 1;
+        }
+        let mut bounded = message.clone();
+        bounded.body = message.body[..end].to_owned();
+        std::borrow::Cow::Owned(bounded)
+    } else {
+        std::borrow::Cow::Borrowed(message)
+    };
     let settings = core.settings.read().await.clone();
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(20),
-        services::analyze_mail(&settings.summary, &settings.output_language, message),
+        services::analyze_mail(
+            &settings.summary,
+            &settings.output_language,
+            &analysis_message,
+        ),
     )
     .await;
     let analysis = match result {
@@ -161,15 +172,19 @@ pub async fn classify(
                     let id = key.to_owned();
                     let sender = message.from.chars().take(160).collect::<String>();
                     let subject = message.subject.chars().take(160).collect::<String>();
-                    let _ = core.host.dispatch(Box::new(move || {
-                        let _ = crate::platform::native::show_code_alert(
+                    if let Err(error) = core.host.dispatch(Box::new(move || {
+                        if let Err(err) = crate::platform::native::show_code_alert(
                             &id,
                             &sender,
                             &subject,
                             &code.code,
                             code.expires_at,
-                        );
-                    }));
+                        ) {
+                            log::warn!("LIVE_MAIL_CODE_ALERT_FAILED reason={err}");
+                        }
+                    })) {
+                        log::warn!("LIVE_MAIL_CODE_ALERT_DISPATCH_FAILED reason={error}");
+                    }
                 }
                 #[cfg(not(target_os = "macos"))]
                 {

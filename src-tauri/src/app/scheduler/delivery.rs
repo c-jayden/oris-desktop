@@ -429,6 +429,12 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         let cached = core.db.speech_audio(&job.id, &part.key).await?;
         let mut prepared = None;
         if let Some(audio) = cached {
+            {
+                let rt = core.runtime.lock().await;
+                if rt.generation != generation || rt.playback.job_id.as_deref() != Some(&job.id) {
+                    return Ok(());
+                }
+            }
             let player = core.player.clone();
             let device = settings.output_device.clone();
             let volume = settings.speech.volume;
@@ -438,8 +444,12 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
                 .and_then(|result| result)
             {
                 Ok(ok) => prepared = Some(ok),
-                Err(_) => {
+                Err(error) if error.contains("invalid MP3") => {
                     core.db.discard_speech_audio(&job.id, &part.key).await?;
+                }
+                Err(error) => {
+                    fail_active(core, &job.id, generation, error).await?;
+                    return Ok(());
                 }
             }
         }

@@ -148,12 +148,15 @@ pub fn parse_analysis(content: &str, message: &MailMessage) -> Result<Analysis, 
     if let Some(exact) = matched_evidence {
         result.evidence = exact;
     }
-    if result.deadline.as_ref().is_some_and(|d| {
-        d.trim().is_empty()
-            || d.chars().count() > 120
-            || !format!("{}\n{}", message.subject, message.body).contains(d)
-    }) {
-        return Err("AI截止时间没有原文依据，可重试".into());
+    if let Some(d) = result.deadline.clone() {
+        let subject_body = format!("{}\n{}", message.subject, message.body);
+        let matched = super::mail_policy::match_source_quote(&subject_body, &d);
+        if d.trim().is_empty() || d.chars().count() > 120 || matched.is_none() {
+            return Err("AI截止时间没有原文依据，可重试".into());
+        }
+        if let Some(exact) = matched {
+            result.deadline = Some(exact.to_owned());
+        }
     }
     if let Some(purpose) = &mut result.purpose {
         let matched_purpose_evidence =

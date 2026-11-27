@@ -497,18 +497,11 @@ fn chinese_number(text: &str) -> Option<u64> {
     }
 }
 
-fn duration_seconds(evidence: &str) -> Option<u64> {
+fn all_duration_seconds(evidence: &str) -> Vec<u64> {
     let lower = evidence.to_lowercase();
+    let mut found = Vec::new();
     for (unit, multiplier) in [
-        ("天", 86_400_u64),
-        ("days", 86_400),
-        ("day", 86_400),
-        ("小时", 3_600),
-        ("hours", 3_600),
-        ("hour", 3_600),
-        ("hrs", 3_600),
-        ("hr", 3_600),
-        ("分钟", 60),
+        ("分钟", 60_u64),
         ("minutes", 60),
         ("minute", 60),
         ("mins", 60),
@@ -518,6 +511,14 @@ fn duration_seconds(evidence: &str) -> Option<u64> {
         ("secs", 1),
         ("sec", 1),
         ("秒", 1),
+        ("小时", 3_600),
+        ("hours", 3_600),
+        ("hour", 3_600),
+        ("hrs", 3_600),
+        ("hr", 3_600),
+        ("天", 86_400),
+        ("days", 86_400),
+        ("day", 86_400),
     ] {
         let ascii_unit = unit.is_ascii();
         for (at, _) in lower.match_indices(unit) {
@@ -525,10 +526,16 @@ fn duration_seconds(evidence: &str) -> Option<u64> {
             if ascii_unit && after.starts_with(|c: char| c.is_ascii_alphabetic()) {
                 continue;
             }
-            let prefix = lower[..at].trim_end();
-            if unit == "小时" && prefix.ends_with('半') {
-                return Some(1_800);
+            let raw_prefix = lower[..at].trim_end();
+            if unit == "小时" && raw_prefix.ends_with('半') {
+                found.push(1_800);
+                continue;
             }
+            let prefix = if unit == "小时" {
+                raw_prefix.trim_end_matches('个').trim_end()
+            } else {
+                raw_prefix
+            };
             let digits: String = prefix
                 .chars()
                 .rev()
@@ -549,12 +556,18 @@ fn duration_seconds(evidence: &str) -> Option<u64> {
             };
             if let Some(value) = parsed {
                 if value > 0 && value <= 3600 {
-                    return value.checked_mul(multiplier);
+                    if let Some(secs) = value.checked_mul(multiplier) {
+                        found.push(secs);
+                    }
                 }
             }
         }
     }
-    None
+    found
+}
+
+fn duration_seconds(evidence: &str) -> Option<u64> {
+    all_duration_seconds(evidence).into_iter().next()
 }
 pub fn fresh_code(
     message: &MailMessage,
@@ -635,7 +648,7 @@ pub fn fresh_code(
     if let Some(seconds) = candidate.valid_for_seconds {
         let evidence = candidate.expiry_evidence.as_ref()?;
         let matched = match_source_quote(&raw, evidence)?;
-        if duration_seconds(matched) != Some(seconds) {
+        if !all_duration_seconds(matched).contains(&seconds) {
             return None;
         }
         expires = expires.min(sent.checked_add(i64::try_from(seconds).ok()?.checked_mul(1000)?)?);

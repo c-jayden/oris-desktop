@@ -33,6 +33,7 @@ pub(super) async fn mail_manager(core: Arc<Core>) {
 // Resume from the last saved email ID. Retry failed reads without losing the saved position.
 async fn mail_worker(core: Arc<Core>, id: &str) {
     let mut backoff = 5u64;
+    let mut idle_backoff = 5u64;
     loop {
         let observed_epoch = core.refresh_epoch.load(Ordering::SeqCst);
 
@@ -167,7 +168,7 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
                 }
                 core.finish_refresh(id, status, warning, observed_epoch)
                     .await;
-                if let Err(err) = mail::wait_for_change(
+                match mail::wait_for_change(
                     &cfg,
                     60,
                     core.mail_interrupts.clone(),
@@ -176,17 +177,22 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
                 )
                 .await
                 {
-                    log::warn!("MAIL_IDLE_WAIT_FAILED source={id} reason={err}");
-                    let wake = core.refresh_changed.notified();
-                    tokio::pin!(wake);
-                    wake.as_mut().enable();
-                    if core.refresh_epoch.load(Ordering::SeqCst) == observed_epoch {
-                        tokio::select! {
-                            _ = wake => {},
-                            _ = tokio::time::sleep(Duration::from_secs(backoff)) => {},
-                        }
+                    Ok(_) => {
+                        idle_backoff = 5;
                     }
-                    backoff = (backoff * 2).min(60);
+                    Err(err) => {
+                        log::warn!("MAIL_IDLE_WAIT_FAILED source={id} reason={err}");
+                        let wake = core.refresh_changed.notified();
+                        tokio::pin!(wake);
+                        wake.as_mut().enable();
+                        if core.refresh_epoch.load(Ordering::SeqCst) == observed_epoch {
+                            tokio::select! {
+                                _ = wake => {},
+                                _ = tokio::time::sleep(Duration::from_secs(idle_backoff)) => {},
+                            }
+                        }
+                        idle_backoff = (idle_backoff * 2).min(60);
+                    }
                 }
             }
             Err(e) => {

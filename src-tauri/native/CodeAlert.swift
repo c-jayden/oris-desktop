@@ -405,9 +405,10 @@ final class OrisCodeAlerts {
     seen = seen.filter { $0.value > currentNow }
   }
   @discardableResult func enqueue(_ alert: OrisCodeAlert) -> Bool {
+    guard Thread.isMainThread else { return false }
     let currentNow = now()
     pruneSeen(currentNow)
-    guard Thread.isMainThread, !blocked(), orisCodeAllowed(alert), alert.expires_at > currentNow,
+    guard !blocked(), orisCodeAllowed(alert), alert.expires_at > currentNow,
       alert.expires_at <= currentNow + 301_000, seen[alert.id] == nil,
       (4...10).contains(alert.code.utf8.count),
       alert.code.utf8.allSatisfy({

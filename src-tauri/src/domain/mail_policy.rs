@@ -577,9 +577,7 @@ pub fn fresh_code(
         }
     }
     if let Some(value) = &candidate.expires_at {
-        if match_source_quote(&raw, value).is_none() {
-            return None;
-        }
+        match_source_quote(&raw, value)?;
         expires = expires.min(
             chrono::DateTime::parse_from_rfc3339(value.trim())
                 .ok()?

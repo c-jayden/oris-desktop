@@ -58,7 +58,7 @@ impl Core {
         }
         {
             let slot = self.preview.lock().await;
-            if !slot.as_ref().is_some_and(|(current, _)| *current == id) {
+            if slot.as_ref().is_none_or(|(current, _)| *current != id) {
                 return Err("试听已停止".into());
             }
             player.resume(settings.duck_other_audio)?;
@@ -67,12 +67,12 @@ impl Core {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             if self.is_stopping()
                 || self.runtime.lock().await.muted
-                || !self
+                || self
                     .preview
                     .lock()
                     .await
                     .as_ref()
-                    .is_some_and(|(current, _)| *current == id)
+                    .is_none_or(|(current, _)| *current != id)
             {
                 player.stop_now();
                 return Err("试听已停止".into());

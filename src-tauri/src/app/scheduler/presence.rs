@@ -125,8 +125,8 @@ pub(super) async fn presence_loop(core: Arc<Core>) {
         let previous_reason = rt.presence.reason.clone();
         let previous_basis = rt.presence_basis.clone();
         let previous_camera_permission = rt.presence.camera_permission.clone();
-        let previous_accessibility = rt.presence.accessibility.clone();
-        let previous_input_monitoring = rt.presence.input_monitoring.clone();
+        let previous_accessibility = rt.presence.accessibility;
+        let previous_input_monitoring = rt.presence.input_monitoring;
         let previous_preview = rt.camera.preview_active;
         let previous_camera_busy = rt.presence.camera_busy;
         let previous_output_muted = rt.presence.output_muted;

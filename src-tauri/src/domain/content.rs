@@ -1,5 +1,70 @@
 // Content-processing models and pure rules for chunking, evidence coverage and speech segments.
 use serde::{Deserialize, Serialize};
+
+pub(crate) fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+// Match formatting-only whitespace changes (including around CJK punctuation)
+// while resolving back to exact original UTF-8 bytes in `source`.
+pub(crate) fn match_source_quote<'a>(source: &'a str, quote: &str) -> Option<&'a str> {
+    let trimmed = quote.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(start) = source.find(quote) {
+        return source.get(start..start + quote.len());
+    }
+    if let Some(start) = source.find(trimmed) {
+        return source.get(start..start + trimmed.len());
+    }
+    fn cjk_punct(ch: char) -> bool {
+        matches!(
+            ch,
+            '：' | '，' | '。' | '；' | '！' | '？' | '（' | '）' | '【' | '】' | '、'
+        )
+    }
+    fn normalized(text: &str) -> (String, Vec<usize>) {
+        let chars: Vec<(usize, char)> = text.char_indices().collect();
+        let mut output = String::new();
+        let mut offsets = Vec::new();
+        let mut index = 0;
+        while index < chars.len() {
+            let (start, ch) = chars[index];
+            if ch.is_whitespace() {
+                let prev_cjk = output.chars().last().is_some_and(cjk_punct);
+                let mut next = index + 1;
+                while next < chars.len() && chars[next].1.is_whitespace() {
+                    next += 1;
+                }
+                let next_cjk = chars.get(next).is_some_and(|(_, c)| cjk_punct(*c));
+                if !output.is_empty() && next < chars.len() && !prev_cjk && !next_cjk {
+                    output.push(' ');
+                    offsets.push(start);
+                }
+                index = next;
+            } else {
+                output.push(ch);
+                offsets.extend((0..ch.len_utf8()).map(|i| start + i));
+                index += 1;
+            }
+        }
+        offsets.push(text.len());
+        (output, offsets)
+    }
+    let (haystack, offsets) = normalized(source);
+    let (needle, _) = normalized(trimmed);
+    if needle.is_empty() {
+        return None;
+    }
+    let start = haystack.find(&needle)?;
+    source.get(offsets[start]..offsets[start + needle.len()])
+}
+
 pub const POLICY_VERSION: &str = "content-v2-fast";
 pub const CHUNK_BYTES: usize = 4000;
 pub const MAX_CHUNKS: usize = 64;

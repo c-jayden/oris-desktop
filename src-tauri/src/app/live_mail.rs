@@ -9,6 +9,27 @@ use crate::{
 };
 use std::sync::Arc;
 
+#[cfg(target_os = "macos")]
+pub(crate) fn dispatch_code_alert(
+    core: &Arc<Core>,
+    tag: &'static str,
+    id: String,
+    sender: String,
+    subject: String,
+    code: String,
+    expires_at: i64,
+) {
+    if let Err(error) = core.host.dispatch(Box::new(move || {
+        if let Err(err) =
+            crate::platform::native::show_code_alert(&id, &sender, &subject, &code, expires_at)
+        {
+            log::warn!("{tag}_CODE_ALERT_FAILED reason={err}");
+        }
+    })) {
+        log::warn!("{tag}_CODE_ALERT_DISPATCH_FAILED reason={error}");
+    }
+}
+
 pub enum Delivery {
     Ordinary,
     Notice(String, String),
@@ -169,22 +190,15 @@ pub async fn classify(
             if let Some(code) = code {
                 #[cfg(target_os = "macos")]
                 {
-                    let id = key.to_owned();
-                    let sender = message.from.chars().take(160).collect::<String>();
-                    let subject = message.subject.chars().take(160).collect::<String>();
-                    if let Err(error) = core.host.dispatch(Box::new(move || {
-                        if let Err(err) = crate::platform::native::show_code_alert(
-                            &id,
-                            &sender,
-                            &subject,
-                            &code.code,
-                            code.expires_at,
-                        ) {
-                            log::warn!("LIVE_MAIL_CODE_ALERT_FAILED reason={err}");
-                        }
-                    })) {
-                        log::warn!("LIVE_MAIL_CODE_ALERT_DISPATCH_FAILED reason={error}");
-                    }
+                    dispatch_code_alert(
+                        core,
+                        "LIVE_MAIL",
+                        key.to_owned(),
+                        message.from.chars().take(160).collect(),
+                        message.subject.chars().take(160).collect(),
+                        code.code,
+                        code.expires_at,
+                    );
                 }
                 #[cfg(not(target_os = "macos"))]
                 {

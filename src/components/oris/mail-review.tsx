@@ -18,6 +18,7 @@ import {
   visibleReviewTask,
 } from "@/lib/review-task"
 import { useLanguage } from "@/lib/use-language"
+import { useVisiblePoll } from "@/lib/use-visible-poll"
 import { History, X } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
@@ -100,13 +101,8 @@ export function MailReview({
       alive.current = false
     }
   }, [refresh])
-  useEffect(() => {
-    if (!active) return
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void refresh()
-    }, 2500)
-    return () => clearInterval(timer)
-  }, [active, refresh])
+  const pollRefresh = useCallback(() => void refresh(), [refresh])
+  useVisiblePoll(pollRefresh, 2500, active)
   useEffect(() => {
     onOpenChange?.(open || detailsOpen)
   }, [open, detailsOpen, onOpenChange])

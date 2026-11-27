@@ -26,13 +26,6 @@ pub struct End {
     pub count: Option<u32>,
     pub until: Option<String>,
 }
-fn null_as_default_end<'de, D>(deserializer: D) -> Result<End, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(Option::<End>::deserialize(deserializer)?.unwrap_or_default())
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanInput {
@@ -40,7 +33,7 @@ pub struct PlanInput {
     pub title: String,
     pub text: String,
     pub schedule: Schedule,
-    #[serde(default, deserialize_with = "null_as_default_end")]
+    #[serde(default, deserialize_with = "super::content::null_as_default")]
     pub end: End,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]

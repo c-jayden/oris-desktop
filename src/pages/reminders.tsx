@@ -35,6 +35,7 @@ import { api, desktopAvailable, type Job } from "@/lib/api"
 import { t, appLocale } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
 import { useWorkspace } from "@/lib/workspace"
+import { useVisiblePoll } from "@/lib/use-visible-poll"
 import { scheduleLabel, type ReminderPlan } from "@/lib/reminders"
 
 export function RemindersPage() {
@@ -67,20 +68,13 @@ export function RemindersPage() {
   useEffect(() => {
     mounted.current = true
     const initial = setTimeout(() => void load(), 0)
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void load()
-    }
-    document.addEventListener("visibilitychange", onVisible)
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void load()
-    }, 5000)
     return () => {
       mounted.current = false
       clearTimeout(initial)
-      document.removeEventListener("visibilitychange", onVisible)
-      clearInterval(timer)
     }
   }, [load])
+  const pollLoad = useCallback(() => void load(), [load])
+  useVisiblePoll(pollLoad, 5000, true, true)
   useEffect(() => {
     if (!contentVersion) return
     const timer = setTimeout(() => void load(), 0)

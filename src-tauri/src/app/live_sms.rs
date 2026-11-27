@@ -244,21 +244,15 @@ async fn tick(core: &Arc<Core>, source: &Source) -> Result<(), String> {
                 if allowed {
                     #[cfg(target_os = "macos")]
                     {
-                        let id = format!("sms:{}:{}", source.id, token_hash(&message.guid));
-                        let sender = sms_policy::source_label(&message);
-                        if let Err(error) = core.host.dispatch(Box::new(move || {
-                            if let Err(err) = native::show_code_alert(
-                                &id,
-                                &sender,
-                                "登录或身份验证",
-                                &code.code,
-                                code.expires_at,
-                            ) {
-                                log::warn!("LIVE_SMS_CODE_ALERT_FAILED reason={err}");
-                            }
-                        })) {
-                            log::warn!("LIVE_SMS_CODE_ALERT_DISPATCH_FAILED reason={error}");
-                        }
+                        crate::app::live_mail::dispatch_code_alert(
+                            core,
+                            "LIVE_SMS",
+                            format!("sms:{}:{}", source.id, token_hash(&message.guid)),
+                            sms_policy::source_label(&message),
+                            "登录或身份验证".into(),
+                            code.code,
+                            code.expires_at,
+                        );
                     }
                 }
             }

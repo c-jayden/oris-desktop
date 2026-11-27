@@ -122,16 +122,31 @@ pub fn parse_analysis(content: &str, message: &MailMessage) -> Result<Analysis, 
         result.category = "low".into();
     }
 
+    let pure_verified_code = result.purpose.as_ref().is_some_and(|purpose| {
+        purpose.kind == "verification_code"
+            && !purpose.substantive_notice
+            && !super::mail_policy::substantive_notice(&input)
+    }) && result
+        .verification
+        .as_ref()
+        .is_some_and(|code| super::mail_policy::valid_code_identity(message, code));
+
+    let matched_evidence =
+        super::mail_policy::match_source_quote(&input, &result.evidence).map(str::to_owned);
     if !["action", "important", "low"].contains(&result.category.as_str())
         || result.summary.trim().is_empty()
         || result.summary.chars().count() > 800
         || result.reason.trim().is_empty()
         || result.reason.chars().count() > 800
-        || result.evidence.trim().is_empty()
-        || result.evidence.chars().count() > 600
-        || !input.contains(&result.evidence)
+        || (!pure_verified_code
+            && (result.evidence.trim().is_empty()
+                || result.evidence.chars().count() > 600
+                || matched_evidence.is_none()))
     {
         return Err("AI结果缺少可核验的原文依据，可重试".into());
+    }
+    if let Some(exact) = matched_evidence {
+        result.evidence = exact;
     }
     if result.deadline.as_ref().is_some_and(|d| {
         d.trim().is_empty()
@@ -140,7 +155,9 @@ pub fn parse_analysis(content: &str, message: &MailMessage) -> Result<Analysis, 
     }) {
         return Err("AI截止时间没有原文依据，可重试".into());
     }
-    if let Some(purpose) = &result.purpose {
+    if let Some(purpose) = &mut result.purpose {
+        let matched_purpose_evidence =
+            super::mail_policy::match_source_quote(&input, &purpose.evidence).map(str::to_owned);
         if ![
             "account",
             "business",
@@ -150,10 +167,13 @@ pub fn parse_analysis(content: &str, message: &MailMessage) -> Result<Analysis, 
             "uncertain",
         ]
         .contains(&purpose.kind.as_str())
-            || purpose.evidence.trim().is_empty()
-            || !input.contains(&purpose.evidence)
+            || (!pure_verified_code
+                && (purpose.evidence.trim().is_empty() || matched_purpose_evidence.is_none()))
         {
             return Err("AI邮件类型缺少原文依据，可重试".into());
+        }
+        if let Some(exact) = matched_purpose_evidence {
+            purpose.evidence = exact;
         }
     }
     if let Some(purpose) = &mut result.purpose {
@@ -282,5 +302,58 @@ mod tests {
         let mut false_evidence = value;
         false_evidence["purpose"]["evidence"] = "Invented".into();
         assert!(parse_analysis(&false_evidence.to_string(), &mail).is_err());
+    }
+    #[test]
+    fn verification_code_tolerates_cjk_spacing_and_omitted_presentation_body() {
+        let mail = MailMessage {
+            uid: 112,
+            subject: "UCloud账户更换绑定邮箱".into(),
+            from: "UCloud云计算团队 <system@notification.ucloud.cn>".into(),
+            date: "Fri, 27 Nov 2026 18:00:11 +0800".into(),
+            body: "user@example.com： 您好，您正在更换绑定邮箱！新邮箱验证码： 263369 如有问题请联系 usupport@ucloud.cn。".into(),
+        };
+        let reply = serde_json::json!({
+            "category": "action",
+            "summary": "正在更换绑定邮箱，需要验证码。",
+            "reason": "一次性邮箱验证码。",
+            "evidence": "新邮箱验证码：***",
+            "deadline": null,
+            "purpose": {
+                "kind": "verification_code",
+                "evidence": "更换绑定邮箱验证码",
+                "substantive_notice": false
+            },
+            "verification": {
+                "code": "263369",
+                "evidence": "新邮箱验证码：263369",
+                "expires_at": null,
+                "valid_for_seconds": null,
+                "expiry_evidence": null,
+                "expired": false
+            },
+            "presentation": {
+                "title": "UCloud账户更换绑定邮箱",
+                "sender": "UCloud云计算团队 <system@notification.ucloud.cn>"
+            }
+        });
+        let parsed = parse_analysis(&reply.to_string(), &mail).expect("valid verification code");
+        assert_eq!(parsed.category, "low");
+        assert_eq!(
+            parsed.purpose.as_ref().map(|p| p.kind.as_str()),
+            Some("verification_code")
+        );
+        assert_eq!(
+            parsed.verification.as_ref().map(|v| v.code.as_str()),
+            Some("263369")
+        );
+        assert_eq!(
+            parsed.presentation.as_ref().map(|p| p.body.as_str()),
+            Some("")
+        );
+        // A fabricated code must still be rejected even with normalized whitespace.
+        let mut fake = reply;
+        fake["verification"]["code"] = "999999".into();
+        fake["verification"]["evidence"] = "新邮箱验证码：999999".into();
+        assert!(parse_analysis(&fake.to_string(), &mail).is_err());
     }
 }

@@ -175,12 +175,26 @@ async fn analyze_mail_once(
         result.summary = "A verification code notification; not a regular action item.".into();
         result.reason="One-time authentication information. Only a fresh, valid code can trigger a separate notification.".into();
     }
-    let presentation = result
-        .presentation
-        .as_ref()
-        .ok_or_else(|| E::content("AI未返回标题与发件人译文"))?;
-    validate_mail_presentation(presentation, &message.subject, &message.from, "")
-        .map_err(E::content)?;
+    if crate::domain::mail_policy::is_verification(&result) {
+        let valid_presentation = result.presentation.as_ref().is_some_and(|presentation| {
+            validate_mail_presentation(presentation, &message.subject, &message.from, "").is_ok()
+        });
+        if !valid_presentation {
+            result.presentation = Some(crate::domain::model::MailPresentation {
+                event_id: String::new(),
+                title: message.subject.clone(),
+                sender: message.from.clone(),
+                body: String::new(),
+            });
+        }
+    } else {
+        let presentation = result
+            .presentation
+            .as_ref()
+            .ok_or_else(|| E::content("AI未返回标题与发件人译文"))?;
+        validate_mail_presentation(presentation, &message.subject, &message.from, "")
+            .map_err(E::content)?;
+    }
     result.output_language = language.into();
     result.summary = crate::domain::spoken::clean_summary(&result.summary);
     crate::domain::spoken::validate_length(&result.summary, language, 1).map_err(E::content)?;

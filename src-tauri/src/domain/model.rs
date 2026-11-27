@@ -236,6 +236,7 @@ pub struct MailPresentation {
     pub event_id: String,
     pub title: String,
     pub sender: String,
+    #[serde(default)]
     pub body: String,
 }
 

@@ -357,6 +357,60 @@ fn semantic_code_at(text: &str, at: usize, length: usize) -> bool {
         .filter_map(|cue| right.find(cue))
         .any(|position| reverse_link(&right[..position]))
 }
+pub(crate) fn match_source_quote<'a>(source: &'a str, quote: &str) -> Option<&'a str> {
+    let trimmed = quote.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(start) = source.find(quote) {
+        return source.get(start..start + quote.len());
+    }
+    if let Some(start) = source.find(trimmed) {
+        return source.get(start..start + trimmed.len());
+    }
+    fn cjk_punct(ch: char) -> bool {
+        matches!(
+            ch,
+            '：' | '，' | '。' | '；' | '！' | '？' | '（' | '）' | '【' | '】' | '、'
+        )
+    }
+    fn normalized(text: &str) -> (String, Vec<usize>) {
+        let chars: Vec<(usize, char)> = text.char_indices().collect();
+        let mut output = String::new();
+        let mut offsets = Vec::new();
+        let mut index = 0;
+        while index < chars.len() {
+            let (start, ch) = chars[index];
+            if ch.is_whitespace() {
+                let prev_cjk = output.chars().last().is_some_and(cjk_punct);
+                let mut next = index + 1;
+                while next < chars.len() && chars[next].1.is_whitespace() {
+                    next += 1;
+                }
+                let next_cjk = chars.get(next).is_some_and(|(_, c)| cjk_punct(*c));
+                if !output.is_empty() && next < chars.len() && !prev_cjk && !next_cjk {
+                    output.push(' ');
+                    offsets.push(start);
+                }
+                index = next;
+            } else {
+                output.push(ch);
+                offsets.extend((0..ch.len_utf8()).map(|i| start + i));
+                index += 1;
+            }
+        }
+        offsets.push(text.len());
+        (output, offsets)
+    }
+    let (haystack, offsets) = normalized(source);
+    let (needle, _) = normalized(trimmed);
+    if needle.is_empty() {
+        return None;
+    }
+    let start = haystack.find(&needle)?;
+    source.get(offsets[start]..offsets[start + needle.len()])
+}
+
 pub fn valid_code_identity(message: &MailMessage, candidate: &CodeCandidate) -> bool {
     let code = &candidate.code;
     if !(4..=10).contains(&code.len())
@@ -370,12 +424,15 @@ pub fn valid_code_identity(message: &MailMessage, candidate: &CodeCandidate) -> 
     }
     let text = format!("{}\n{}", message.subject, message.body);
     let evidence = &candidate.evidence;
-    if evidence.is_empty() || evidence.chars().count() > 400 || !text.contains(evidence) {
+    if evidence.is_empty() || evidence.chars().count() > 400 {
         return false;
     }
-    if !ascii_tokens(evidence)
+    let Some(matched_evidence) = match_source_quote(&text, evidence) else {
+        return false;
+    };
+    if !ascii_tokens(matched_evidence)
         .iter()
-        .any(|(at, token)| *token == code && semantic_code_at(evidence, *at, code.len()))
+        .any(|(at, token)| *token == code && semantic_code_at(matched_evidence, *at, code.len()))
     {
         return false;
     }

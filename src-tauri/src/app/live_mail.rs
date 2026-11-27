@@ -97,7 +97,19 @@ pub async fn classify(
     .await;
     let analysis = match result {
         Ok(Ok(analysis)) => Some(analysis),
-        _ => None,
+        Ok(Err(error)) => {
+            log::warn!(
+                "LIVE_MAIL_CLASSIFICATION_FAILED category={} content={} reason={}",
+                crate::app::diagnostics::category(&error.message),
+                error.content,
+                error.message
+            );
+            None
+        }
+        Err(_) => {
+            log::warn!("LIVE_MAIL_CLASSIFICATION_FAILED category=timeout content=false");
+            None
+        }
     };
     let current = core.db.source(&source.id).await?;
     let current_config: MailConfig =

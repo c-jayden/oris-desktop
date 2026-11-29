@@ -1,0 +1,360 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      releaseName:
+        description: "Optional release name. Defaults to ORIS Desktop v{version}."
+        required: false
+        type: string
+      draft:
+        description: "Create the GitHub Release as a draft."
+        required: false
+        default: true
+        type: boolean
+      prerelease:
+        description: "Mark the GitHub Release as a prerelease."
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Validate Version
+    runs-on: ubuntu-latest
+    outputs:
+      app_version: ${{ steps.meta.outputs.app_version }}
+      tag_name: ${{ steps.meta.outputs.tag_name }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate versions
+        id: meta
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const tauri = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8'));
+          const cargo = fs.readFileSync('src-tauri/Cargo.toml', 'utf8');
+          const cargoVersion = cargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+
+          if (tauri.version !== pkg.version || cargoVersion !== pkg.version) {
+            throw new Error(`Version mismatch: package.json=${pkg.version}, tauri.conf.json=${tauri.version}, Cargo.toml=${cargoVersion}`);
+          }
+          const tagName = `v${pkg.version}`;
+          if (process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF_NAME !== tagName) {
+            throw new Error(`Tag ${process.env.GITHUB_REF_NAME} does not match ${tagName}`);
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `app_version=${pkg.version}\ntag_name=${tagName}\n`);
+          NODE
+
+  macos:
+    name: Build macOS (Apple Silicon)
+    needs: prepare
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install OpenCV 4
+        run: brew install opencv@4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install & Build
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "15.0"
+        run: |
+          export ORIS_OPENCV_PREFIX="$(brew --prefix opencv@4)"
+          pnpm install --frozen-lockfile
+          pnpm build
+          pnpm tauri build --features isolated-release --bundles dmg,app
+
+      - name: Collect macOS assets
+        shell: bash
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.app_version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release-assets
+          prefix="ORIS-Desktop_${APP_VERSION}_macos_arm64"
+          dmg="$(find src-tauri/target -path '*/bundle/dmg/*.dmg' | head -n1)"
+          if [ -z "$dmg" ]; then
+            echo "::error::macOS DMG was not found."
+            exit 1
+          fi
+          cp "$dmg" "dist/release-assets/${prefix}.dmg"
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: oris-assets-macos
+          path: dist/release-assets/*
+          if-no-files-found: error
+
+  windows:
+    name: Build Windows x64
+    needs: prepare
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache OpenCV 4.12.0
+        id: opencv-cache
+        uses: actions/cache@v4
+        with:
+          path: C:\opencv
+          key: oris-opencv-4.12.0-windows-x64
+
+      - name: Download OpenCV 4.12.0
+        if: steps.opencv-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/opencv/opencv/releases/download/4.12.0/opencv-4.12.0-windows.exe" -OutFile opencv.exe
+          7z x opencv.exe -oC:\ -y | Out-Null
+          Remove-Item opencv.exe
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install & Build
+        shell: pwsh
+        env:
+          ORIS_OPENCV_PREFIX: C:\opencv\build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          pnpm tauri build --features isolated-release --bundles nsis
+
+      - name: Collect Windows assets
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.app_version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "dist/release-assets" | Out-Null
+          $prefix = "ORIS-Desktop_${env:APP_VERSION}_windows_x64"
+          $nsis = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "*.exe" |
+            Where-Object { $_.FullName -match "\\bundle\\nsis\\" } | Select-Object -First 1
+          if (-not $nsis) { throw "Windows NSIS installer was not found." }
+          Copy-Item $nsis.FullName "dist/release-assets/${prefix}_setup.exe"
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: oris-assets-windows
+          path: dist/release-assets/*
+          if-no-files-found: error
+
+  linux:
+    name: Build Linux x64
+    needs: prepare
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux Tauri & Audio dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libasound2-dev \
+            pkg-config \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install & Build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          pnpm tauri build --features isolated-release --bundles deb,appimage
+
+      - name: Collect Linux assets
+        shell: bash
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.app_version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release-assets
+          prefix="ORIS-Desktop_${APP_VERSION}_linux_x64"
+          appimage="$(find src-tauri/target -path '*/bundle/appimage/*.AppImage' | head -n1)"
+          deb="$(find src-tauri/target -path '*/bundle/deb/*.deb' | head -n1)"
+          if [ -z "$appimage" ] || [ -z "$deb" ]; then
+            echo "::error::Linux bundle artifacts were not found."
+            exit 1
+          fi
+          cp "$appimage" "dist/release-assets/${prefix}.AppImage"
+          cp "$deb" "dist/release-assets/${prefix}.deb"
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: oris-assets-linux
+          path: dist/release-assets/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [prepare, macos, windows, linux]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: oris-assets-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Generate checksums & release notes
+        shell: bash
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.app_version }}
+          TAG_NAME: ${{ needs.prepare.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+
+          node <<'NODE'
+          const fs = require('node:fs');
+          const version = process.env.APP_VERSION;
+          const tag = process.env.TAG_NAME;
+          const repo = process.env.GITHUB_REPOSITORY;
+
+          let changelog = '';
+          if (fs.existsSync('CHANGELOG.md')) {
+            const lines = fs.readFileSync('CHANGELOG.md', 'utf8').split(/\r?\n/);
+            let capturing = false;
+            const buf = [];
+            for (const line of lines) {
+              if (/^##\s+/.test(line)) {
+                if (capturing) break;
+                const re = new RegExp(`^##\\s+\\[?v?${version.replace(/\./g, '\\.')}\\]?(?:\\b|\\s|$)`);
+                if (re.test(line)) capturing = true;
+                continue;
+              }
+              if (capturing) buf.push(line);
+            }
+            changelog = buf.join('\n').trim();
+          }
+          if (!changelog) {
+            changelog = '- 本次更新内容见 [CHANGELOG.md](./CHANGELOG.md)。';
+          }
+
+          const base = `https://github.com/${repo}/releases/download/${tag}`;
+          const body = [
+            `## ORIS Desktop ${tag}`,
+            '',
+            changelog,
+            '',
+            '---',
+            '',
+            '### 📦 下载安装',
+            '',
+            '| 平台 | 架构 | 安装包 | 说明 |',
+            '| :--- | :--- | :--- | :--- |',
+            `| **macOS** | Apple Silicon (arm64) | [\`DMG 安装包\`](${base}/ORIS-Desktop_${version}_macos_arm64.dmg) | 完整支持（服务守护、在位感知、通知、摄像头、TTS） |`,
+            `| **Windows** | x64 | [\`EXE 安装包\`](${base}/ORIS-Desktop_${version}_windows_x64_setup.exe) | 含原生窗口/托盘/通知适配器（待真机全面验收） |`,
+            `| **Linux** | x64 | [\`AppImage\`](${base}/ORIS-Desktop_${version}_linux_x64.AppImage) · [\`DEB\`](${base}/ORIS-Desktop_${version}_linux_x64.deb) | 核心桌面端 + 邮件/API/TTS（不含 OS 原生摄像头与系统通知捕获） |`,
+            '',
+            '> [!NOTE]',
+            `> - **完整性校验**：下载包校验值见 [\`SHA256SUMS.txt\`](${base}/SHA256SUMS.txt)。`,
+            '> - **首次运行提示**：安装包暂未配置商业代码签名；macOS 请在「系统设置 → 隐私与安全性」放行，Windows 请点「仍要运行」，Linux AppImage 请先 `chmod +x`。',
+            '',
+          ].join('\n');
+
+          fs.writeFileSync('release-body.md', body, 'utf8');
+          NODE
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ needs.prepare.outputs.tag_name }}
+          RELEASE_NAME_INPUT: ${{ inputs.releaseName }}
+          RELEASE_DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.draft }}
+          RELEASE_PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease }}
+        run: |
+          releaseName="${RELEASE_NAME_INPUT:-ORIS Desktop ${TAG_NAME}}"
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release edit "$TAG_NAME" --title "$releaseName" --notes-file release-body.md
+          else
+            args=(release create "$TAG_NAME" --title "$releaseName" --notes-file release-body.md)
+            if [ "$RELEASE_DRAFT" = "true" ]; then args+=(--draft); fi
+            if [ "$RELEASE_PRERELEASE" = "true" ]; then args+=(--prerelease); fi
+            gh "${args[@]}"
+          fi
+          gh release upload "$TAG_NAME" release-assets/* --clobber

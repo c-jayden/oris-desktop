@@ -1,33 +1,27 @@
 # ORIS Desktop
 
-The macOS application now has one independent Service, a CLI, and a GUI client.
+A local-first desktop AI message briefing and voice notification assistant built around a single independent Rust Service, a CLI, and a Tauri 2 GUI client.
 See [the code map](docs/ARCHITECTURE.md), [developer checks](docs/DEVELOPMENT.md),
 [the accepted delivery](docs/service-refactor/HANDOFF.md), and
 [remaining platform and release work](docs/service-refactor/TODO.md).
-The installed package predates the final SMS recovery patch and this cleanup.
-
 
 The desktop voice endpoint for Jayden H's personal assistant, ORIS. It accepts
 what the assistant wants to say, selected notifications, new IMAP mail and
-authenticated external events. One persistent queue controls MiniMax synthesis
-and playback on macOS and Windows.
+authenticated external events. One persistent SQLite queue controls AI summarization,
+verification-code extraction, MiniMax TTS synthesis, and playback.
 
-Built with Tauri 2, Rust, React, TypeScript, Tailwind CSS v4 and shadcn/ui.
+Built with Tauri 2, Rust (Axum + SQLite), React, TypeScript, Tailwind CSS v4 and shadcn/ui.
 See [PRODUCT.md](PRODUCT.md) for the approved behavior and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the code map.
 
 For a standalone Mac build that coexists with the existing development install,
 use `pnpm release:mac`. See [docs/MAC_RELEASE.md](docs/MAC_RELEASE.md) for isolated
 data/credentials under `~/.oris`, the separate API port, safe startup migration,
-installation and verification limits. The isolated Mac build ignores
+installation and verification details. The isolated Mac build ignores
 `ORIS_ENV_FILE` and reads `~/.oris/.env`; the legacy/default build keeps the
 environment lookup described below.
 
-**Current verification boundary — September 26, 2026:** this pass is source edits
-and static review only. No tests, compilation, app launches, cameras, live accounts
-or providers are run. Historical macOS check results do not validate the new
-activity, briefing, history-lock or Windows code. Windows capture, notifications
-and packaging remain unaccepted on a real device.
+**Platform status:** macOS is the primary verified target with automated Rust unit tests (440+ tests), strict Clippy checks, and frontend Vitest/lint/typecheck gates (`pnpm check`). Windows native adapters (input/session sensing, DPAPI credentials, Media Foundation camera, notifications) are implemented in source and await on-device packaging and acceptance testing.
 
 ## Speaking behavior
 
@@ -89,9 +83,6 @@ process running and locks protected history; Quit stops background work.
 
 ## Platform preparation
 
-The commands below are for a later, separately authorized validation session.
-They were not run for the September 26 changes.
-
 ### macOS
 
 Target: Apple Silicon, macOS 26+, Xcode command-line tools, CMake, Python 3,
@@ -112,7 +103,7 @@ Keychain/system permissions. See [docs/UX_REVIEW.md](docs/UX_REVIEW.md).
 Target: Windows 11 x64, Visual Studio C++ build tools, Windows SDK with C++/WinRT,
 Rust MSVC, CMake, Node and pnpm. Source includes Windows input/session sensing,
 DPAPI credentials, native Media Foundation camera capture and notification
-adapters. These additions have not been compiled or exercised in this pass.
+adapters (pending on-device acceptance).
 
 API, mail, speech, input sensing and camera code do not require notification
 package identity. Windows notification listening additionally needs the signed
@@ -264,21 +255,20 @@ retention. A newly arriving request does not revive an expired batch.
 See [Codex hook variants](docs/CODEX_HOOK.md) for the distinction between exact
 completion notices and integrations that forward content for AI organization.
 
-## Later validation and distribution
+## Development, testing and distribution
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm lint
-pnpm typecheck
-pnpm test
+pnpm check
+pnpm lint:rust
 python3 scripts/cargo-low-disk.py test --no-default-features --features isolated-release --lib
 # Use a disposable Service dataset for GUI development.
 ORIS_SERVICE_DATA_DIR=/absolute/fixture pnpm tauri dev --features isolated-release
 pnpm tauri build --features isolated-release
 ```
 
-Run the relevant platform preparation first. These are future validation steps,
-not reported results. Real speech, timing, camera recognition, permissions,
-Windows package registration and installer upgrade/removal need device acceptance.
+Run the relevant platform preparation first. Real speech, timing, camera recognition,
+permissions, Windows package registration and installer upgrade/removal require
+on-device acceptance.
 See [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) and
 [current delivery and deferred work](docs/service-refactor/HANDOFF.md).

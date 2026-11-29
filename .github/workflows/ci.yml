@@ -32,6 +32,10 @@ jobs:
           - windows-latest
 
     steps:
+      - name: Configure LF line endings on Windows
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -64,6 +68,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Configure LF line endings on Windows
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -106,6 +114,10 @@ jobs:
     runs-on: macos-latest
 
     steps:
+      - name: Configure LF line endings on Windows
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -123,8 +135,6 @@ jobs:
           workspaces: src-tauri
 
       - name: Test & Clippy (macOS)
-        env:
-          MACOSX_DEPLOYMENT_TARGET: "15.0"
         run: |
           export ORIS_OPENCV_PREFIX="$(brew --prefix opencv@4)"
           cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --features isolated-release --lib
@@ -135,6 +145,10 @@ jobs:
     runs-on: windows-latest
 
     steps:
+      - name: Configure LF line endings on Windows
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
       - name: Checkout
         uses: actions/checkout@v4
 

@@ -204,7 +204,7 @@ fn build_windows() {
     let mut bridge = cc::Build::new();
     bridge
         .cpp(true)
-        .std("c++17")
+        .std("c++20")
         .flag("/EHsc")
         .flag("/utf-8")
         .flag("/permissive-")

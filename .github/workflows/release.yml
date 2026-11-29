@@ -90,8 +90,6 @@ jobs:
           workspaces: src-tauri
 
       - name: Install & Build
-        env:
-          MACOSX_DEPLOYMENT_TARGET: "15.0"
         run: |
           export ORIS_OPENCV_PREFIX="$(brew --prefix opencv@4)"
           pnpm install --frozen-lockfile

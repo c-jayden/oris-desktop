@@ -32,7 +32,10 @@ pub(crate) mod recovery;
 #[cfg(all(windows, feature = "isolated-release"))]
 pub(crate) use crate::platform::windows_files as private_files;
 
-#[cfg(all(any(windows, test), feature = "isolated-release"))]
+#[cfg(all(
+    any(windows, all(test, target_os = "macos")),
+    feature = "isolated-release"
+))]
 pub(crate) mod windows_import;
 
 #[cfg(all(windows, feature = "isolated-release"))]

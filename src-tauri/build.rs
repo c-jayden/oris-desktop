@@ -156,18 +156,22 @@ fn build_windows() {
         include.join("opencv2/core.hpp").is_file(),
         "Windows OpenCV headers are missing"
     );
-    let libdir = prefix.join("x64/vc17/lib");
-    let libdir = if libdir.is_dir() {
-        libdir
-    } else {
-        prefix.join("lib")
-    };
-    let bindir = prefix.join("x64/vc17/bin");
-    let bindir = if bindir.is_dir() {
-        bindir
-    } else {
-        prefix.join("bin")
-    };
+    let libdir = [
+        prefix.join("x64/vc17/lib"),
+        prefix.join("x64/vc16/lib"),
+        prefix.join("lib"),
+    ]
+    .into_iter()
+    .find(|dir| dir.is_dir())
+    .unwrap_or_else(|| prefix.join("lib"));
+    let bindir = [
+        prefix.join("x64/vc17/bin"),
+        prefix.join("x64/vc16/bin"),
+        prefix.join("bin"),
+    ]
+    .into_iter()
+    .find(|dir| dir.is_dir())
+    .unwrap_or_else(|| prefix.join("bin"));
     let resources = manifest.join("resources/native-windows");
     std::fs::create_dir_all(&resources).expect("Could not prepare native runtime resources");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
@@ -223,11 +227,19 @@ fn build_windows() {
     println!("cargo:rerun-if-changed=native/WindowsSupport.h");
     bridge.compile("oris_windows_native");
     println!("cargo:rustc-link-search=native={}", libdir.display());
+    if libdir.join("opencv_world4120.lib").is_file() {
+        println!("cargo:rustc-link-lib=opencv_world4120");
+    } else {
+        for library in [
+            "opencv_core4120",
+            "opencv_imgproc4120",
+            "opencv_dnn4120",
+            "opencv_objdetect4120",
+        ] {
+            println!("cargo:rustc-link-lib={library}");
+        }
+    }
     for library in [
-        "opencv_core4120",
-        "opencv_imgproc4120",
-        "opencv_dnn4120",
-        "opencv_objdetect4120",
         "user32",
         "wtsapi32",
         "crypt32",

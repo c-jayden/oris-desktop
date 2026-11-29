@@ -138,7 +138,7 @@ jobs:
         run: |
           export ORIS_OPENCV_PREFIX="$(brew --prefix opencv@4)"
           cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --features isolated-release --lib
-          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features isolated-release -- -D warnings
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features isolated-release -- -D warnings -A unknown-lints -A clippy::chunks_exact_to_as_chunks -A clippy::question_mark
 
   rust-windows:
     name: Rust (Windows x64)

@@ -142,6 +142,9 @@ jobs:
           7z x opencv.exe -oC:\ -y | Out-Null
           Remove-Item opencv.exe
 
+      - name: Setup MSVC developer environment (rc.exe & Windows SDK)
+        uses: ilammy/msvc-dev-cmd@v1
+
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
 

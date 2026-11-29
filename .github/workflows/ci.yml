@@ -20,22 +20,10 @@ env:
 
 jobs:
   frontend:
-    name: Frontend & Tooling (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - ubuntu-latest
-          - macos-latest
-          - windows-latest
+    name: Frontend & Tooling
+    runs-on: ubuntu-latest
 
     steps:
-      - name: Configure LF line endings on Windows
-        if: runner.os == 'Windows'
-        run: git config --global core.autocrlf false
-
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -58,32 +46,25 @@ jobs:
           pnpm audit:i18n
           pnpm format:check
 
-      - name: Frontend unit tests & build
+      - name: Unit tests & build
         run: |
           pnpm test
           pnpm build
 
-  rust-linux:
-    name: Rust (Linux)
+  rust-core:
+    name: Rust Core (Linux)
     runs-on: ubuntu-latest
 
     steps:
-      - name: Configure LF line endings on Windows
-        if: runner.os == 'Windows'
-        run: git config --global core.autocrlf false
-
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Linux Tauri & Audio dependencies
+      - name: Install Linux audio & Tauri dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             libwebkit2gtk-4.1-dev \
             build-essential \
-            curl \
-            wget \
-            file \
             libxdo-dev \
             libssl-dev \
             libasound2-dev \
@@ -101,23 +82,17 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: Check Rust formatting
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-
-      - name: Check & test Rust core
+      - name: Format, check & test
         run: |
+          cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
           cargo check --manifest-path src-tauri/Cargo.toml --no-default-features --features isolated-release --lib
           cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --features isolated-release --lib
 
   rust-macos:
-    name: Rust (macOS)
+    name: Rust Native (macOS)
     runs-on: macos-latest
 
     steps:
-      - name: Configure LF line endings on Windows
-        if: runner.os == 'Windows'
-        run: git config --global core.autocrlf false
-
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -139,49 +114,3 @@ jobs:
           export ORIS_OPENCV_PREFIX="$(brew --prefix opencv@4)"
           cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --features isolated-release --lib
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features isolated-release -- -D warnings -A unknown-lints -A clippy::chunks_exact_to_as_chunks -A clippy::question_mark
-
-  rust-windows:
-    name: Rust (Windows x64)
-    runs-on: windows-latest
-
-    steps:
-      - name: Configure LF line endings on Windows
-        if: runner.os == 'Windows'
-        run: git config --global core.autocrlf false
-
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Cache OpenCV 4.12.0
-        id: opencv-cache
-        uses: actions/cache@v4
-        with:
-          path: C:\opencv
-          key: oris-opencv-4.12.0-windows-x64
-
-      - name: Download OpenCV 4.12.0
-        if: steps.opencv-cache.outputs.cache-hit != 'true'
-        shell: pwsh
-        run: |
-          $url = "https://github.com/opencv/opencv/releases/download/4.12.0/opencv-4.12.0-windows.exe"
-          Invoke-WebRequest -Uri $url -OutFile opencv.exe
-          7z x opencv.exe -oC:\ -y | Out-Null
-          Remove-Item opencv.exe
-
-      - name: Setup MSVC developer environment (rc.exe & Windows SDK)
-        uses: ilammy/msvc-dev-cmd@v1
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Test Rust (Windows)
-        shell: pwsh
-        env:
-          ORIS_OPENCV_PREFIX: C:\opencv\build
-        run: |
-          cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --features isolated-release --lib

@@ -1,12 +1,12 @@
 # 更新日志
 
-本文件记录 **ORIS Desktop** 的重要版本变更。发版前在顶部新增 `## <版本号>` 小节，GitHub Release 工作流会自动提取对应版本说明。
+本文件记录 **ORIS Desktop** 的重要版本变更。
 
 ## [Unreleased]
 
 ### ⚡ 优化
-- 新增 Windows / macOS / Linux 三平台 CI 检查工作流（前端校验 + Rust 核心单测与 Clippy）。
-- 新增三平台自动化 GitHub Release 发布流与清爽表格版发布说明（含 `SHA256SUMS.txt` 校验）。
+- 新增轻量化 GitHub Actions CI（前端全套门禁 + Linux 核心单测 + macOS 原生桥与 Clippy 校验）。
+- 补齐跨平台源码兼容细节（Linux `storage` 条件编译、Windows MSVC C++20 协程与 OpenCV 4.12 合并库链接、`.gitattributes` 统一换行符）。
 
 ## 0.1.0 - 2026-11-29
 

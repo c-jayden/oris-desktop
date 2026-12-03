@@ -22,7 +22,10 @@ import { errorText, sampleGreeting } from "@/lib/presentation"
 import { VoicePicker } from "./voice-picker"
 import { VoiceParameters } from "./voice-parameters"
 import { getTtsProvider } from "./tts-providers/registry"
-import { OutputCaptionControls } from "./tts-providers/output-caption-controls"
+import {
+  OutputCaptionControls,
+  SpeechProviderSelector,
+} from "./tts-providers/output-caption-controls"
 import { AuditionSheet } from "./tts-providers/audition-sheet"
 import { MinimaxKeyField } from "./tts-providers/minimax-key-field"
 import {
@@ -440,6 +443,356 @@ function VoiceSettingsForm({
     setEditorMounted(false)
     ;(sheetOrigin.current ?? serviceHeading.current)?.focus()
   }
+  const providerBody = (
+    <>
+      {customProviderPanel ?? (
+        <>
+          <div className="voice-provider-controls">
+            <div
+              className="minimax-sites"
+              role="group"
+              aria-label={t("账号站点")}
+            >
+              <span>{t("账号站点")}</span>
+              {(
+                [
+                  "cn",
+                  "global",
+                  ...(originalSite === "custom" || activeSite === "custom"
+                    ? ["custom"]
+                    : []),
+                ] as MiniMaxSite[]
+              ).map((option) => (
+                <button
+                  type="button"
+                  key={option}
+                  aria-pressed={option === site}
+                  disabled={
+                    endpointOverride ||
+                    saving > 0 ||
+                    Boolean(secret.trim()) ||
+                    pending.has("test-minimax") ||
+                    pending.has("minimax-site") ||
+                    previewing
+                  }
+                  onClick={() => void chooseSite(option)}
+                >
+                  {t(
+                    option === "cn"
+                      ? "国内站"
+                      : option === "global"
+                        ? "国际站"
+                        : "自定义"
+                  )}
+                </button>
+              ))}
+            </div>
+            {!switching && !guided && (
+              <div
+                className="minimax-sites"
+                role="group"
+                aria-label={t("播报语言档位")}
+              >
+                <span>{t("语言档位")}</span>
+                {(["zh", "en"] as const).map((lang) => (
+                  <button
+                    type="button"
+                    key={lang}
+                    aria-pressed={editingLang === lang}
+                    disabled={saving > 0 || pending.has("test-minimax")}
+                    onClick={() =>
+                      setSelectedProfileLang(
+                        lang === activeLanguage ? null : lang
+                      )
+                    }
+                  >
+                    {lang === "zh" ? t("中文") : "English"}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {endpointOverride && (
+            <p className="form-hint">
+              {t("站点由 ORIS_MINIMAX_BASE_URL 指定。")}
+            </p>
+          )}
+          {!switching && !guided && (
+            <>
+              <VoicePicker
+                language={editingLang}
+                key={`${editingLang}:${snapshot.settings.speech.base_url}:${origin}:${configured}:${voiceRevision}`}
+                value={voice}
+                onChange={(value) => {
+                  setVoice(value)
+                  void enqueue("voice", () =>
+                    editingLang === activeLanguage
+                      ? api.settings({ speech: { voice_id: value } })
+                      : api.settings({
+                          speech: {
+                            profiles: {
+                              [editingLang]: {
+                                ...editingProfile,
+                                voice_id: value,
+                              },
+                            },
+                          },
+                        })
+                  )
+                }}
+                configured={configured}
+                addressChanged={false}
+                disabled={
+                  saving > 0 ||
+                  pending.has("app-language") ||
+                  pending.has("test-minimax") ||
+                  !!secret.trim() ||
+                  !!errors.key
+                }
+              />
+              <div className="voice-profile-meta">
+                <span>
+                  {t("{0}参数：语速 {1} · 音调 {2}", [
+                    editingLang === "zh" ? t("中文") : "English",
+                    editingProfile.speed,
+                    editingProfile.pitch,
+                  ])}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-haspopup="dialog"
+                  aria-expanded={open && panel === "parameters"}
+                  disabled={saving > 0 || pending.has("test-minimax")}
+                  onClick={(event) => {
+                    sheetOrigin.current = event.currentTarget
+                    setPanel("parameters")
+                    changeOpen(true)
+                  }}
+                >
+                  <SlidersHorizontal data-icon="inline-start" />
+                  {t("声音参数")}
+                </Button>
+              </div>
+            </>
+          )}
+          <MinimaxKeyField
+            site={site}
+            switching={switching}
+            guided={guided}
+            externalKey={externalKey}
+            destination={destination}
+            canRestore={targetSlot === "minimax"}
+            origin={origin}
+            configured={configured}
+            hasConfiguration={Boolean(snapshot.configuration)}
+            platform={
+              typeof snapshot.capabilities?.platform === "string"
+                ? snapshot.capabilities.platform
+                : undefined
+            }
+            consoleLink={consoleLink}
+            value={switching ? candidateKey : secret}
+            secret={secret}
+            hasPasted={pasted}
+            pasteHint={pasteHint}
+            saving={saving > 0}
+            busyTest={pending.has("test-minimax")}
+            busySite={pending.has("minimax-site")}
+            busySiteKey={pending.has("minimax-site-key")}
+            busyConsole={pending.has("minimax-console")}
+            busyAuthorize={pending.has("secret:minimax")}
+            onSetPasteHint={setPasteHint}
+            onEditKey={editKey}
+            onSaveKey={saveKey}
+            onSaveCandidate={(next) => void saveCandidate(next)}
+            onOpenConsole={() =>
+              void perform("minimax-console", () =>
+                api.openExternalLink(consoleLink)
+              )
+            }
+            onAuthorize={() => {
+              void perform("secret:minimax", () =>
+                api.authorizeSecret("minimax")
+              ).then((ok) => {
+                if (ok) setVoiceRevision((n) => n + 1)
+              })
+            }}
+          />
+        </>
+      )}
+      {(guided || activeProvider === "minimax") && (
+        <>
+          {switching ? (
+            <div className="form-footer">
+              <BusyButton
+                busy={pending.has("minimax-site")}
+                disabled={!previewing && !candidateKey.trim() && !configured}
+                onClick={() =>
+                  guided ? void playPreview(true) : void switchSite()
+                }
+              >
+                {guided
+                  ? previewing
+                    ? t("停止试听")
+                    : t("播放试听")
+                  : t("测试连接")}
+              </BusyButton>
+              {guided && onContinue && (
+                <Button
+                  variant="ghost"
+                  disabled={pending.size > 0}
+                  onClick={async () => {
+                    if (await saveCandidate()) onContinue()
+                  }}
+                >
+                  {continueLabel}
+                </Button>
+              )}
+            </div>
+          ) : (
+            <>
+              <VoiceSaveStatus
+                saving={saving > 0}
+                hasPasted={pasted}
+                errors={errors}
+                onRetry={(kind) => {
+                  if (kind === "key") saveKey()
+                  else if (kind === "voice")
+                    void enqueue("voice", () =>
+                      editingLang === activeLanguage
+                        ? api.settings({ speech: { voice_id: voice } })
+                        : api.settings({
+                            speech: {
+                              profiles: {
+                                [editingLang]: {
+                                  ...editingProfile,
+                                  voice_id: voice,
+                                },
+                              },
+                            },
+                          })
+                    )
+                  else
+                    void enqueue("output", () =>
+                      api.settings({ output_device: output })
+                    )
+                }}
+                onDiscard={() => {
+                  setVoiceDrafts({})
+                  setOutput(snapshot.settings.output_device)
+                  secretDraft.current = ""
+                  keyRevision.current = Math.max(
+                    keyRevision.current,
+                    activeRevision
+                  )
+                  setSecret("")
+                  setPasted(false)
+                  updateErrors({})
+                  setVoiceRevision((n) => n + 1)
+                }}
+              />
+              <div className="form-footer">
+                <BusyButton
+                  variant={guided ? "default" : "outline"}
+                  busy={pending.has("test-minimax")}
+                  disabled={blocked || open || !configured}
+                  onClick={() => {
+                    if (
+                      savingCount.current ||
+                      secretDraft.current.trim() ||
+                      Object.keys(errorsRef.current).length
+                    )
+                      return
+                    if (guided) {
+                      void playPreview()
+                      return
+                    }
+                    void perform(
+                      "test-minimax",
+                      () => api.test("minimax"),
+                      t("声音配置测试通过")
+                    )
+                  }}
+                >
+                  {guided
+                    ? previewing
+                      ? t("停止试听")
+                      : t("播放试听")
+                    : t("测试连接")}
+                </BusyButton>
+                {!guided && (
+                  <Button
+                    variant="ghost"
+                    aria-haspopup="dialog"
+                    aria-expanded={open && panel === "audition"}
+                    disabled={saving > 0 || pending.has("test-minimax")}
+                    onClick={(event) => {
+                      sheetOrigin.current = event.currentTarget
+                      setPanel("audition")
+                      changeOpen(true)
+                    }}
+                  >
+                    {t("试听一句话")}
+                  </Button>
+                )}
+                {guided && onContinue && (
+                  <Button
+                    variant="ghost"
+                    disabled={pending.size > 0 || saving > 0}
+                    onClick={onContinue}
+                  >
+                    {continueLabel}
+                  </Button>
+                )}
+                {blocked && !open && !pasted && (
+                  <p className="form-hint">{t("请先完成保存，再测试。")}</p>
+                )}
+              </div>
+            </>
+          )}
+          <p className="form-hint">
+            {guided
+              ? t("试听会消耗 MiniMax 语音用量。")
+              : t("测试会消耗 MiniMax 语音用量。")}
+          </p>
+          {!switching &&
+            (guided || activeProvider === "minimax") &&
+            editorMounted &&
+            panel === "audition" && (
+              <AuditionSheet
+                sample={sample}
+                onSampleChange={setSample}
+                configured={configured}
+                blocked={blocked}
+                sampleActive={Boolean(sampleActive)}
+                busy={pending.has("sample")}
+                onConfigureMiniMax={() => {
+                  sheetOrigin.current = null
+                  changeOpen(false)
+                }}
+                onClose={() => changeOpen(false)}
+                onClosed={closed}
+                onSubmit={() => {
+                  if (
+                    savingCount.current ||
+                    secretDraft.current.trim() ||
+                    Object.keys(errorsRef.current).length
+                  )
+                    return
+                  void perform(
+                    "sample",
+                    () => api.sample(sample.trim()),
+                    t("试听已加入队列")
+                  )
+                }}
+              />
+            )}
+        </>
+      )}
+    </>
+  )
   return (
     <Sheet open={open} onOpenChange={changeOpen}>
       <section className="voice-settings" data-guided={guided || undefined}>
@@ -472,407 +825,56 @@ function VoiceSettingsForm({
             closed={closed}
           />
         )}
-        <FieldGroup>
-          {!guided && (
-            <>
-              <OutputCaptionControls
-                output={output}
-                outputOptions={outputOptions}
-                onOutputChange={(value) => {
-                  setOutput(value)
-                  void enqueue("output", () =>
-                    api.settings({ output_device: value })
-                  )
-                }}
-                deviceError={deviceError}
-                platform={
-                  typeof snapshot.capabilities?.platform === "string"
-                    ? snapshot.capabilities.platform
-                    : undefined
-                }
-                duckOtherAudio={snapshot.settings.duck_other_audio ?? false}
-                requireHeadphones={
-                  snapshot.settings.require_headphones ?? false
-                }
-                captionMode={captionMode}
-                activeProvider={activeProvider}
-                busySettings={pending.has("settings")}
-                busyOutput={pending.has("test-minimax")}
-                busyProvider={saving > 0 || pending.has("test-minimax")}
-                onSaveSettings={(patch) => void saveSettings(patch)}
-              />
-              {activeProvider === "minimax" && (
-                <div className="voice-settings-heading voice-provider-heading">
-                  <h3
-                    className="section-heading"
-                    ref={serviceHeading}
-                    tabIndex={-1}
-                  >
-                    {t("MiniMax 语音服务")}
-                  </h3>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    aria-haspopup="dialog"
-                    aria-expanded={open && panel === "parameters"}
-                    disabled={saving > 0 || pending.has("test-minimax")}
-                    onClick={(event) => {
-                      sheetOrigin.current = event.currentTarget
-                      setPanel("parameters")
-                      changeOpen(true)
-                    }}
-                  >
-                    <SlidersHorizontal data-icon="inline-start" />
-                    {t("声音参数")}
-                  </Button>
-                </div>
-              )}
-            </>
-          )}
-          {customProviderPanel ?? (
-            <>
-              <div
-                className="minimax-sites"
-                role="group"
-                aria-label={t("账号站点")}
-              >
-                <span>{t("账号站点")}</span>
-                {(
-                  [
-                    "cn",
-                    "global",
-                    ...(originalSite === "custom" || activeSite === "custom"
-                      ? ["custom"]
-                      : []),
-                  ] as MiniMaxSite[]
-                ).map((option) => (
-                  <button
-                    type="button"
-                    key={option}
-                    aria-pressed={option === site}
-                    disabled={
-                      endpointOverride ||
-                      saving > 0 ||
-                      Boolean(secret.trim()) ||
-                      pending.has("test-minimax") ||
-                      pending.has("minimax-site") ||
-                      previewing
-                    }
-                    onClick={() => void chooseSite(option)}
-                  >
-                    {t(
-                      option === "cn"
-                        ? "国内站"
-                        : option === "global"
-                          ? "国际站"
-                          : "自定义"
-                    )}
-                  </button>
-                ))}
-              </div>
-              {endpointOverride && (
-                <p className="form-hint">
-                  {t("站点由 ORIS_MINIMAX_BASE_URL 指定。")}
-                </p>
-              )}
-              {!switching && !guided && (
-                <>
-                  <div className="voice-lang-bar">
-                    <div
-                      className="minimax-sites"
-                      role="group"
-                      aria-label={t("播报语言档位")}
-                    >
-                      <span>{t("语言档位")}</span>
-                      {(["zh", "en"] as const).map((lang) => (
-                        <button
-                          type="button"
-                          key={lang}
-                          aria-pressed={editingLang === lang}
-                          disabled={saving > 0 || pending.has("test-minimax")}
-                          onClick={() =>
-                            setSelectedProfileLang(
-                              lang === activeLanguage ? null : lang
-                            )
-                          }
-                        >
-                          {lang === "zh" ? t("中文") : "English"}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <VoicePicker
-                    language={editingLang}
-                    key={`${editingLang}:${snapshot.settings.speech.base_url}:${origin}:${configured}:${voiceRevision}`}
-                    value={voice}
-                    onChange={(value) => {
-                      setVoice(value)
-                      void enqueue("voice", () =>
-                        editingLang === activeLanguage
-                          ? api.settings({ speech: { voice_id: value } })
-                          : api.settings({
-                              speech: {
-                                profiles: {
-                                  [editingLang]: {
-                                    ...editingProfile,
-                                    voice_id: value,
-                                  },
-                                },
-                              },
-                            })
-                      )
-                    }}
-                    configured={configured}
-                    addressChanged={false}
-                    disabled={
-                      saving > 0 ||
-                      pending.has("app-language") ||
-                      pending.has("test-minimax") ||
-                      !!secret.trim() ||
-                      !!errors.key
-                    }
-                  />
-                  <div className="voice-profile-meta">
-                    <span>
-                      {t("{0}参数：语速 {1} · 音调 {2}", [
-                        editingLang === "zh" ? t("中文") : "English",
-                        editingProfile.speed,
-                        editingProfile.pitch,
-                      ])}
-                    </span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={saving > 0 || pending.has("test-minimax")}
-                      onClick={(event) => {
-                        sheetOrigin.current = event.currentTarget
-                        setPanel("parameters")
-                        changeOpen(true)
-                      }}
-                    >
-                      {t("调整语速与音调")}
-                    </Button>
-                  </div>
-                </>
-              )}
-              <MinimaxKeyField
-                site={site}
-                switching={switching}
-                guided={guided}
-                externalKey={externalKey}
-                destination={destination}
-                canRestore={targetSlot === "minimax"}
-                origin={origin}
-                configured={configured}
-                hasConfiguration={Boolean(snapshot.configuration)}
-                platform={
-                  typeof snapshot.capabilities?.platform === "string"
-                    ? snapshot.capabilities.platform
-                    : undefined
-                }
-                consoleLink={consoleLink}
-                value={switching ? candidateKey : secret}
-                secret={secret}
-                hasPasted={pasted}
-                pasteHint={pasteHint}
-                saving={saving > 0}
-                busyTest={pending.has("test-minimax")}
-                busySite={pending.has("minimax-site")}
-                busySiteKey={pending.has("minimax-site-key")}
-                busyConsole={pending.has("minimax-console")}
-                busyAuthorize={pending.has("secret:minimax")}
-                onSetPasteHint={setPasteHint}
-                onEditKey={editKey}
-                onSaveKey={saveKey}
-                onSaveCandidate={(next) => void saveCandidate(next)}
-                onOpenConsole={() =>
-                  void perform("minimax-console", () =>
-                    api.openExternalLink(consoleLink)
-                  )
-                }
-                onAuthorize={() => {
-                  void perform("secret:minimax", () =>
-                    api.authorizeSecret("minimax")
-                  ).then((ok) => {
-                    if (ok) setVoiceRevision((n) => n + 1)
-                  })
-                }}
-              />
-            </>
-          )}
-        </FieldGroup>
-        {(guided || activeProvider === "minimax") && (
-          <>
-            {switching ? (
-              <div className="form-footer">
-                <BusyButton
-                  busy={pending.has("minimax-site")}
-                  disabled={!previewing && !candidateKey.trim() && !configured}
-                  onClick={() =>
-                    guided ? void playPreview(true) : void switchSite()
-                  }
+        {guided ? (
+          <FieldGroup>{providerBody}</FieldGroup>
+        ) : (
+          <div className="settings-group-stack">
+            <OutputCaptionControls
+              output={output}
+              outputOptions={outputOptions}
+              onOutputChange={(value) => {
+                setOutput(value)
+                void enqueue("output", () =>
+                  api.settings({ output_device: value })
+                )
+              }}
+              deviceError={deviceError}
+              platform={
+                typeof snapshot.capabilities?.platform === "string"
+                  ? snapshot.capabilities.platform
+                  : undefined
+              }
+              duckOtherAudio={snapshot.settings.duck_other_audio ?? false}
+              requireHeadphones={snapshot.settings.require_headphones ?? false}
+              captionMode={captionMode}
+              busySettings={pending.has("settings")}
+              busyOutput={pending.has("test-minimax")}
+              onSaveSettings={(patch) => void saveSettings(patch)}
+            />
+            <div className="settings-group-card">
+              <div className="settings-group-header">
+                <h3
+                  className="settings-group-title"
+                  ref={serviceHeading}
+                  tabIndex={-1}
                 >
-                  {guided
-                    ? previewing
-                      ? t("停止试听")
-                      : t("播放试听")
-                    : t("测试连接")}
-                </BusyButton>
-                {guided && onContinue && (
-                  <Button
-                    variant="ghost"
-                    disabled={pending.size > 0}
-                    onClick={async () => {
-                      if (await saveCandidate()) onContinue()
-                    }}
-                  >
-                    {continueLabel}
-                  </Button>
-                )}
-              </div>
-            ) : (
-              <>
-                <VoiceSaveStatus
-                  saving={saving > 0}
-                  hasPasted={pasted}
-                  errors={errors}
-                  onRetry={(kind) => {
-                    if (kind === "key") saveKey()
-                    else if (kind === "voice")
-                      void enqueue("voice", () =>
-                        editingLang === activeLanguage
-                          ? api.settings({ speech: { voice_id: voice } })
-                          : api.settings({
-                              speech: {
-                                profiles: {
-                                  [editingLang]: {
-                                    ...editingProfile,
-                                    voice_id: voice,
-                                  },
-                                },
-                              },
-                            })
-                      )
-                    else
-                      void enqueue("output", () =>
-                        api.settings({ output_device: output })
-                      )
-                  }}
-                  onDiscard={() => {
-                    setVoiceDrafts({})
-                    setOutput(snapshot.settings.output_device)
-                    secretDraft.current = ""
-                    keyRevision.current = Math.max(
-                      keyRevision.current,
-                      activeRevision
-                    )
-                    setSecret("")
-                    setPasted(false)
-                    updateErrors({})
-                    setVoiceRevision((n) => n + 1)
-                  }}
+                  {t("语音合成服务")}
+                </h3>
+                <SpeechProviderSelector
+                  activeProvider={activeProvider}
+                  disabled={
+                    pending.has("settings") ||
+                    saving > 0 ||
+                    pending.has("test-minimax")
+                  }
+                  onSelect={(provider) =>
+                    void saveSettings({ speech: { provider } })
+                  }
                 />
-                <div className="form-footer">
-                  <BusyButton
-                    variant={guided ? "default" : "outline"}
-                    busy={pending.has("test-minimax")}
-                    disabled={blocked || open || !configured}
-                    onClick={() => {
-                      if (
-                        savingCount.current ||
-                        secretDraft.current.trim() ||
-                        Object.keys(errorsRef.current).length
-                      )
-                        return
-                      if (guided) {
-                        void playPreview()
-                        return
-                      }
-                      void perform(
-                        "test-minimax",
-                        () => api.test("minimax"),
-                        t("声音配置测试通过")
-                      )
-                    }}
-                  >
-                    {guided
-                      ? previewing
-                        ? t("停止试听")
-                        : t("播放试听")
-                      : t("测试连接")}
-                  </BusyButton>
-                  {guided && onContinue && (
-                    <Button
-                      variant="ghost"
-                      disabled={pending.size > 0 || saving > 0}
-                      onClick={onContinue}
-                    >
-                      {continueLabel}
-                    </Button>
-                  )}
-                  {blocked && !open && !pasted && (
-                    <p className="form-hint">{t("请先完成保存，再测试。")}</p>
-                  )}
-                </div>
-              </>
-            )}
-            <p className="form-hint mt-2">
-              {guided
-                ? t("试听会消耗 MiniMax 语音用量。")
-                : t("测试会消耗 MiniMax 语音用量。")}
-            </p>
-            {!switching && (guided || activeProvider === "minimax") && (
-              <>
-                {!guided && (
-                  <div className="voice-audition">
-                    <Button
-                      variant="ghost"
-                      aria-haspopup="dialog"
-                      aria-expanded={open && panel === "audition"}
-                      disabled={saving > 0 || pending.has("test-minimax")}
-                      onClick={(event) => {
-                        sheetOrigin.current = event.currentTarget
-                        setPanel("audition")
-                        changeOpen(true)
-                      }}
-                    >
-                      {t("试听一句话")}
-                    </Button>
-                  </div>
-                )}
-                {editorMounted && panel === "audition" && (
-                  <AuditionSheet
-                    sample={sample}
-                    onSampleChange={setSample}
-                    configured={configured}
-                    blocked={blocked}
-                    sampleActive={Boolean(sampleActive)}
-                    busy={pending.has("sample")}
-                    onConfigureMiniMax={() => {
-                      sheetOrigin.current = null
-                      changeOpen(false)
-                    }}
-                    onClose={() => changeOpen(false)}
-                    onClosed={closed}
-                    onSubmit={() => {
-                      if (
-                        savingCount.current ||
-                        secretDraft.current.trim() ||
-                        Object.keys(errorsRef.current).length
-                      )
-                        return
-                      void perform(
-                        "sample",
-                        () => api.sample(sample.trim()),
-                        t("试听已加入队列")
-                      )
-                    }}
-                  />
-                )}
-              </>
-            )}
-          </>
+              </div>
+              <FieldGroup>{providerBody}</FieldGroup>
+            </div>
+          </div>
         )}
       </section>
     </Sheet>

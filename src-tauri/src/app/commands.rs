@@ -715,3 +715,17 @@ pub async fn paste_into_key_field(window: tauri::WebviewWindow) -> Result<(), St
     let _ = window;
     Err("Paste unavailable".into())
 }
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_dock_preference(app: tauri::AppHandle, show_in_dock: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::Manager;
+        if let Some(policy) = app.try_state::<Arc<crate::desktop::DockPolicy>>() {
+            policy.set_show_when_closed(show_in_dock, &app);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, show_in_dock);
+    Ok(())
+}

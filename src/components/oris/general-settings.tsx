@@ -75,7 +75,9 @@ export function GeneralSettings({ onOpenGuide }: { onOpenGuide?: () => void }) {
         {snapshot.capabilities?.platform === "macos" && (
           <Preference
             label={t("在 Dock 中显示")}
-            description={t("关闭后仍可从菜单栏打开 ORIS。")}
+            description={t(
+              "关闭后，打开主窗口时仍会在 Dock 显示，关闭窗口隐藏到菜单栏后自动从 Dock 隐藏。"
+            )}
             checked={snapshot.settings.show_in_dock}
             onChange={(value) => void saveSettings({ show_in_dock: value })}
             disabled={pending.has("settings")}

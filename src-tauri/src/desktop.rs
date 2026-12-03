@@ -13,6 +13,76 @@ use std::{path::PathBuf, sync::Arc};
 use tauri::Emitter;
 use tauri::Manager;
 
+/// On macOS:
+/// - When `show_when_closed` ("在 Dock 中显示") is true, always stay visible in the Dock
+///   whether the main window is foreground, background, or closed.
+/// - When `show_when_closed` is false, remain visible in the Dock while the main window is
+///   open (foreground or background), and hide from the Dock only after the window is closed.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn effective_dock_visible(show_when_closed: bool, window_open: bool) -> bool {
+    show_when_closed || window_open
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) struct DockPolicy {
+    show_when_closed: AtomicBool,
+    window_open: AtomicBool,
+}
+
+#[cfg(target_os = "macos")]
+impl DockPolicy {
+    pub(crate) fn new(window_open: bool) -> Arc<Self> {
+        Arc::new(Self {
+            show_when_closed: AtomicBool::new(true),
+            window_open: AtomicBool::new(window_open),
+        })
+    }
+
+    pub(crate) fn effective_visible(&self) -> bool {
+        effective_dock_visible(
+            self.show_when_closed.load(Ordering::SeqCst),
+            self.window_open.load(Ordering::SeqCst),
+        )
+    }
+
+    pub(crate) fn set_show_when_closed(&self, show: bool, handle: &tauri::AppHandle) {
+        self.show_when_closed.store(show, Ordering::SeqCst);
+        self.sync(handle);
+    }
+
+    pub(crate) fn set_window_open(&self, open: bool, handle: &tauri::AppHandle) {
+        self.window_open.store(open, Ordering::SeqCst);
+        self.sync(handle);
+    }
+
+    pub(crate) fn ensure_window_open(&self, handle: &tauri::AppHandle) {
+        if !self.window_open.swap(true, Ordering::SeqCst) {
+            self.sync(handle);
+        }
+    }
+
+    pub(crate) fn sync(&self, handle: &tauri::AppHandle) {
+        let visible = self.effective_visible();
+        let _ = handle.set_dock_visibility(visible);
+        if !visible {
+            // Tao ignores hide requests for ~1s after showing the Dock icon; re-apply once
+            // if the main window is still closed and the preference is still off.
+            let handle = handle.clone();
+            if let Some(policy) = handle
+                .try_state::<Arc<DockPolicy>>()
+                .map(|s| s.inner().clone())
+            {
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+                    if !policy.effective_visible() {
+                        let _ = handle.set_dock_visibility(false);
+                    }
+                });
+            }
+        }
+    }
+}
+
 fn application_context() -> tauri::Context<tauri::Wry> {
     tauri::generate_context!()
 }
@@ -115,7 +185,8 @@ pub fn run() {
             commands::save_sms_topics,
             commands::paste_into_key_field,
             commands::open_external_link,
-            commands::open_minimax_console
+            commands::open_minimax_console,
+            commands::set_dock_preference
         ])
         .on_menu_event(|handle, event| {
             #[cfg(target_os = "macos")]
@@ -166,13 +237,20 @@ pub fn run() {
                 return Err("Service connection path must be absolute".into());
             }
             let client = GuiClient::new(data);
-            if let Some(window) = app.get_webview_window("main") {
+            #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+            let initial_visible = if let Some(window) = app.get_webview_window("main") {
+                let visible = window.is_visible().unwrap_or(true);
                 client.window(WindowState {
-                    visible: window.is_visible().unwrap_or(false),
+                    visible,
                     focused: window.is_focused().unwrap_or(false),
                     minimized: window.is_minimized().unwrap_or(true),
                 });
-            }
+                visible
+            } else {
+                true
+            };
+            #[cfg(target_os = "macos")]
+            app.manage(DockPolicy::new(initial_visible));
             app.manage(client.clone());
             client.start(app.handle().clone());
             Ok(())
@@ -187,6 +265,17 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+                if let Some(dock) = window.try_state::<Arc<DockPolicy>>() {
+                    dock.set_window_open(false, window.app_handle());
+                }
+            }
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::WindowEvent::Focused(true))
+                && window.is_visible().unwrap_or(false)
+            {
+                if let Some(dock) = window.try_state::<Arc<DockPolicy>>() {
+                    dock.ensure_window_open(window.app_handle());
+                }
             }
             if let Some(client) = window.try_state::<Arc<GuiClient>>() {
                 let client = client.inner().clone();
@@ -231,6 +320,9 @@ pub fn run() {
         }
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Reopen { .. } = _event {
+            if let Some(dock) = _handle.try_state::<Arc<DockPolicy>>() {
+                dock.set_window_open(true, _handle);
+            }
             if let Some(window) = _handle.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.set_focus();
@@ -257,6 +349,9 @@ pub fn run() {
                     }
                     Err(error) => {
                         quitting.store(false, Ordering::SeqCst);
+                        if let Some(dock) = handle.try_state::<Arc<DockPolicy>>() {
+                            dock.set_window_open(true, &handle);
+                        }
                         if let Some(window) = handle.get_webview_window("main") {
                             let _ = window.show();
                             let _ = window.set_focus();
@@ -267,4 +362,20 @@ pub fn run() {
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::effective_dock_visible;
+
+    #[test]
+    fn dock_visibility_stays_on_while_window_is_open_and_hides_only_when_closed() {
+        // Show in Dock ON: always visible whether window is open (fg/bg) or closed.
+        assert!(effective_dock_visible(true, true));
+        assert!(effective_dock_visible(true, false));
+
+        // Show in Dock OFF: visible whenever the window is open (fg/bg); hidden only when closed.
+        assert!(effective_dock_visible(false, true));
+        assert!(!effective_dock_visible(false, false));
+    }
 }

@@ -227,20 +227,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       : undefined
   useEffect(() => {
     if (dockVisible === undefined || !desktopAvailable()) return
-    // Tao ignores hide requests for one second after showing the Dock icon.
-    const timer = window.setTimeout(
-      () => {
-        void api.setDockVisibility(dockVisible).catch((error) =>
-          setFeedback({
-            id: ++feedbackSequence.current,
-            message: t("无法更新 Dock 图标：{0}", [errorText(error)]),
-            error: true,
-          })
-        )
-      },
-      dockVisible ? 0 : 1100
+    void api.setDockVisibility(dockVisible).catch((error) =>
+      setFeedback({
+        id: ++feedbackSequence.current,
+        message: t("无法更新 Dock 图标：{0}", [errorText(error)]),
+        error: true,
+      })
     )
-    return () => window.clearTimeout(timer)
   }, [dockVisible])
   useEffect(() => {
     let active = true

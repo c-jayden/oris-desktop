@@ -43,7 +43,6 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { Switch } from "@/components/ui/switch"
-import { Separator } from "@/components/ui/separator"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   BusyButton,
@@ -473,14 +472,13 @@ export function AutomationsPage() {
         </div>
       )}
       {latest && (
-        <>
-          <Separator className="form-separator" />
+        <div className="mt-7">
           <div className="flex items-center justify-between gap-3">
             <h3 className="section-heading">{t("最近一次执行")}</h3>
             <AutomationHistory />
           </div>
           <AutomationRunRow key={latest.id} run={latest} />
-        </>
+        </div>
       )}
       {editor && (
         <RuleEditor

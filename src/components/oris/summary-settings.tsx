@@ -9,7 +9,6 @@ import {
 } from "@/components/oris/form-controls"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { FieldGroup } from "@/components/ui/field"
-import { Separator } from "@/components/ui/separator"
 import { api, type SummaryStyle } from "@/lib/api"
 import { useWorkspace } from "@/lib/workspace"
 import { LockKeyhole } from "lucide-react"
@@ -296,72 +295,73 @@ export function SummarySettings() {
               setSecret(value)
             }}
           />
-          <Separator className="form-separator" />
-          <Preference
-            label={t("启用故障回退模型")}
-            description={t(
-              "主模型超时、限流或不可用时自动切换至备用模型重试一次。"
-            )}
-            checked={settings.fallback_enabled}
-            onChange={(checked) =>
-              setSettings({ ...settings, fallback_enabled: checked })
-            }
-          />
-          {settings.fallback_enabled && (
-            <>
-              <TextField
-                label={t("回退模型")}
-                value={settings.fallback_model}
-                onChange={(event) =>
-                  setSettings({
-                    ...settings,
-                    fallback_model: event.target.value,
-                  })
-                }
-                placeholder={t("例如：gpt-4o-mini 或 qwen-turbo")}
-                required
-                spellCheck={false}
-              />
-              <TextField
-                label={t("回退服务地址（选填）")}
-                value={settings.fallback_base_url}
-                onChange={(event) =>
-                  setSettings({
-                    ...settings,
-                    fallback_base_url: event.target.value,
-                  })
-                }
-                type="url"
-                placeholder={t("留空则复用主 AI 摘要服务地址")}
-                spellCheck={false}
-              />
-              <Preference
-                label={t("复用主 AI 摘要 API Key")}
-                description={t(
-                  "若备用模型与主模型在同一个中转站或账号下，可直接复用现有密钥。"
-                )}
-                checked={settings.fallback_reuse_key}
-                onChange={(checked) =>
-                  setSettings({ ...settings, fallback_reuse_key: checked })
-                }
-              />
-              {!settings.fallback_reuse_key && (
-                <SecretField
-                  name="summary_fallback"
-                  label={t("回退模型 API Key")}
-                  value={fallbackSecret}
-                  onChange={(value) => {
-                    if (!fallbackSecret)
-                      fallbackSecretRevision.current = Math.max(
-                        fallbackSecretRevision.current,
-                        snapshot.secret_revisions?.summary_fallback ?? 0
-                      )
-                    setFallbackSecret(value)
-                  }}
-                />
+          <div className="settings-group-card mt-2">
+            <Preference
+              label={t("启用故障回退模型")}
+              description={t(
+                "主模型超时、限流或不可用时自动切换至备用模型重试一次。"
               )}
-            </>
-          )}
+              checked={settings.fallback_enabled}
+              onChange={(checked) =>
+                setSettings({ ...settings, fallback_enabled: checked })
+              }
+            />
+            {settings.fallback_enabled && (
+              <FieldGroup>
+                <TextField
+                  label={t("回退模型")}
+                  value={settings.fallback_model}
+                  onChange={(event) =>
+                    setSettings({
+                      ...settings,
+                      fallback_model: event.target.value,
+                    })
+                  }
+                  placeholder={t("例如：gpt-4o-mini 或 qwen-turbo")}
+                  required
+                  spellCheck={false}
+                />
+                <TextField
+                  label={t("回退服务地址（选填）")}
+                  value={settings.fallback_base_url}
+                  onChange={(event) =>
+                    setSettings({
+                      ...settings,
+                      fallback_base_url: event.target.value,
+                    })
+                  }
+                  type="url"
+                  placeholder={t("留空则复用主 AI 摘要服务地址")}
+                  spellCheck={false}
+                />
+                <Preference
+                  label={t("复用主 AI 摘要 API Key")}
+                  description={t(
+                    "若备用模型与主模型在同一个中转站或账号下，可直接复用现有密钥。"
+                  )}
+                  checked={settings.fallback_reuse_key}
+                  onChange={(checked) =>
+                    setSettings({ ...settings, fallback_reuse_key: checked })
+                  }
+                />
+                {!settings.fallback_reuse_key && (
+                  <SecretField
+                    name="summary_fallback"
+                    label={t("回退模型 API Key")}
+                    value={fallbackSecret}
+                    onChange={(value) => {
+                      if (!fallbackSecret)
+                        fallbackSecretRevision.current = Math.max(
+                          fallbackSecretRevision.current,
+                          snapshot.secret_revisions?.summary_fallback ?? 0
+                        )
+                      setFallbackSecret(value)
+                    }}
+                  />
+                )}
+              </FieldGroup>
+            )}
+          </div>
         </FieldGroup>
         {formError && (
           <p className="form-hint mt-2 text-destructive" role="alert">
@@ -418,8 +418,7 @@ export function SummarySettings() {
           )}
         </div>
       </form>
-      <Separator className="form-separator" />
-      <Alert>
+      <Alert className="mt-5">
         <LockKeyhole />
         <AlertTitle>{t("AI 数据使用")}</AlertTitle>
         <AlertDescription>

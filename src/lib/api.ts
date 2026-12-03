@@ -38,7 +38,6 @@ import type {
 export { defaultSettings, previewSnapshot } from "./api-preview"
 export type * from "./api-types"
 import { invoke, isTauri } from "@tauri-apps/api/core"
-import { setDockVisibility } from "@tauri-apps/api/app"
 import { listen } from "@tauri-apps/api/event"
 
 export const desktopAvailable = () => isTauri()
@@ -74,7 +73,8 @@ export type NotificationOptionsValue = {
 }
 
 export const api = {
-  setDockVisibility,
+  setDockVisibility: (visible: boolean) =>
+    command<void>("set_dock_preference", { show_in_dock: visible }),
   onQuitFailed: (callback: (error: string) => void) =>
     desktopAvailable()
       ? listen<string>("oris:quit-failed", (event) => callback(event.payload))

@@ -11,7 +11,6 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Separator } from "@/components/ui/separator"
 import { api, type PresenceAction } from "@/lib/api"
 import { usePermissions } from "@/lib/permissions"
 import { presenceLabels } from "@/lib/presentation"
@@ -150,8 +149,7 @@ export function PresenceSettings({
         (cameraEnabled ||
           (!guided &&
             (presence.enrolled || presence.identity_storage_error))) && (
-          <>
-            {!guided && <Separator className="form-separator" />}
+          <div className={guided ? undefined : "mt-7"}>
             <h3 className="section-heading">
               {guided ? t("摄像头辅助") : t("摄像头辅助与本人身份")}
             </h3>
@@ -308,7 +306,7 @@ export function PresenceSettings({
                 {t("请保持不动，确保完整面部入镜。")}
               </p>
             )}
-          </>
+          </div>
         )}
     </>
   )

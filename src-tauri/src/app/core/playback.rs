@@ -259,8 +259,13 @@ impl Core {
     }
     pub async fn stop_if_active(&self, id: &str) -> Result<(), String> {
         let mut rt = self.runtime.lock().await;
+        if rt.caption_job_id.as_deref() == Some(id) {
+            rt.caption_job_id = None;
+            native::hide_caption();
+        }
         if rt.playback.job_id.as_deref() == Some(id) {
             self.player.stop()?;
+            native::hide_caption();
             rt.generation = rt.generation.wrapping_add(1);
             rt.playback = Playback::default();
             rt.manual_grant = None;
@@ -271,7 +276,9 @@ impl Core {
     // Stop the current audio and put unfinished work back in the queue.
     pub async fn requeue_active(&self, reason: &str) -> Result<(), String> {
         self.player.stop_now();
+        native::hide_caption();
         let mut rt = self.runtime.lock().await;
+        rt.caption_job_id = None;
         let id = rt.playback.job_id.clone();
         rt.generation = rt.generation.wrapping_add(1);
         rt.playback = Playback::default();
@@ -304,6 +311,7 @@ impl Core {
             "pause" => {
                 rt.user_paused = true;
                 self.player.pause()?;
+                native::hide_caption();
                 rt.playback.status = "paused".into();
             }
             "resume" => {
@@ -311,6 +319,8 @@ impl Core {
             }
             "stop" | "skip" => {
                 self.player.stop()?;
+                native::hide_caption();
+                rt.caption_job_id = None;
                 rt.generation = rt.generation.wrapping_add(1);
                 rt.playback = Playback::default();
                 rt.manual_grant = None;
@@ -419,6 +429,46 @@ pub fn automatic_block_reason(settings: &Settings, rt: &Runtime) -> Option<Strin
     }
     if rt.presence.state != "present" {
         return Some(rt.presence.reason.clone());
+    }
+    None
+}
+
+/// Determine whether a queued job should be delivered as a non-activating pure-subtitle capsule.
+/// Hard non-audio gates (lock, away, quiet hours, Focus, manual mode, user pause) are NEVER bypassed.
+pub fn subtitle_fallback_notice(
+    settings: &Settings,
+    rt: &Runtime,
+    billing_blocked: bool,
+) -> Option<String> {
+    if settings.caption_mode == "off"
+        || rt.stopping
+        || rt.presence.locked
+        || rt.user_paused
+        || !settings.presence_enabled
+        || config::quiet_now(settings)
+        || (settings.respect_system_focus && rt.presence.focus_active)
+        || rt.presence.state != "present"
+    {
+        return None;
+    }
+    if billing_blocked {
+        return Some("语音余额或额度不足，已切换为纯字幕显示".into());
+    }
+    if settings.caption_mode == "when_muted_or_unavailable" {
+        let audio_blocked = rt.muted
+            || settings.muted
+            || config::temp_mute_active(settings, now_ms())
+            || rt.presence.output_muted
+            || settings.speech.volume <= 0.0
+            || (settings.pause_during_meetings && rt.presence.microphone_busy)
+            || (settings.pause_during_camera && rt.presence.camera_busy)
+            || (settings.require_headphones
+                && ((settings.output_device != "default" && !rt.presence.output_device_available)
+                    || (settings.output_device == "default"
+                        && rt.presence.output_builtin_speaker)));
+        if audio_blocked {
+            return Some("当前静音或处于防打扰保护，已切换为纯字幕显示".into());
+        }
     }
     None
 }

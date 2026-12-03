@@ -114,12 +114,25 @@ pub(super) async fn presence_loop(core: Arc<Core>) {
                 .is_some(),
         )
         .is_empty();
-        let speech_ready = !settings.speech.model.trim().is_empty()
-            && !settings.speech.voice_id.trim().is_empty()
-            && crate::storage::secrets::get_secret(settings.speech.credential())
-                .ok()
-                .flatten()
-                .is_some();
+        let speech_ready = if settings.speech.provider == "openai" {
+            let profile = settings
+                .speech
+                .openai
+                .profile_for(&settings.output_language);
+            !settings.speech.openai.model.trim().is_empty()
+                && !profile.voice_id.trim().is_empty()
+                && crate::storage::secrets::get_secret(settings.speech.active_credential())
+                    .ok()
+                    .flatten()
+                    .is_some()
+        } else {
+            !settings.speech.model.trim().is_empty()
+                && !settings.speech.voice_id.trim().is_empty()
+                && crate::storage::secrets::get_secret(settings.speech.credential())
+                    .ok()
+                    .flatten()
+                    .is_some()
+        };
         let mut rt = core.runtime.lock().await;
         let previous_state = rt.presence.state.clone();
         let previous_reason = rt.presence.reason.clone();

@@ -468,12 +468,23 @@ impl Core {
                 let signature = voice_test_signature(&settings);
                 let result =
                     services::test_minimax(&settings.speech, &settings.output_language).await;
+                if result.is_ok() {
+                    self.runtime.lock().await.tts_billing_blocked = None;
+                }
                 self.db
                     .set_meta(
                         &format!("voice_site_test:{}", settings.speech.credential()),
                         if result.is_ok() { &signature } else { "" },
                     )
                     .await?;
+                self.changed();
+                result
+            }
+            "tts_openai" => {
+                let result = services::test_openai_tts(&settings, &settings.output_language).await;
+                if result.is_ok() {
+                    self.runtime.lock().await.tts_billing_blocked = None;
+                }
                 self.changed();
                 result
             }
@@ -498,7 +509,7 @@ impl Core {
 }
 // Store hashes only. A changed credential or connection setting needs a new test.
 pub(super) fn voice_test_signature(settings: &Settings) -> String {
-    let secret = secrets::get_secret(settings.speech.credential())
+    let secret = secrets::get_secret(settings.speech.active_credential())
         .ok()
         .flatten()
         .unwrap_or_default();

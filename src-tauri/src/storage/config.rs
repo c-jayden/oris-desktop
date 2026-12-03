@@ -192,6 +192,15 @@ pub fn validate(s: &Settings) -> Result<(), String> {
     if !matches!(s.server.host.as_str(), "127.0.0.1" | "0.0.0.0") || s.server.port == 0 {
         return Err("接口地址必须为 127.0.0.1 或 0.0.0.0，端口须大于零".into());
     }
+    if !matches!(s.speech.provider.as_str(), "minimax" | "openai") {
+        return Err("不支持的语音服务商".into());
+    }
+    if !matches!(
+        s.caption_mode.as_str(),
+        "always" | "when_muted_or_unavailable" | "billing_fallback_only" | "off"
+    ) {
+        return Err("字幕显示模式无效".into());
+    }
     if !s.speech.speed.is_finite()
         || !(0.5..=2.0).contains(&s.speech.speed)
         || !(-12..=12).contains(&s.speech.pitch)
@@ -263,7 +272,25 @@ pub fn validate(s: &Settings) -> Result<(), String> {
     {
         return Err("发音词典最多 100 条，每条使用 原词/读法 格式，且不能包含换行".into());
     }
-    for raw in [&s.speech.base_url, &s.summary.base_url] {
+    for (lang, profile) in &s.speech.openai.profiles {
+        if !matches!(lang.as_str(), "zh" | "en") {
+            return Err("声音配置语言无效".into());
+        }
+        if !profile.speed.is_finite() || !(0.25..=4.0).contains(&profile.speed) {
+            return Err("OpenAI TTS 语速范围为 0.25–4.0".into());
+        }
+        if profile.voice_id.len() > 128 || profile.voice_id.chars().any(char::is_control) {
+            return Err("音色标识无效".into());
+        }
+    }
+    if s.speech.openai.instructions.chars().count() > 500 {
+        return Err("语音风格提示最多 500 个字符".into());
+    }
+    for raw in [
+        &s.speech.base_url,
+        &s.speech.openai.base_url,
+        &s.summary.base_url,
+    ] {
         let u = reqwest::Url::parse(raw).map_err(|_| "服务地址不是有效 URL")?;
         if !matches!(u.scheme(), "https" | "http") || u.host_str().is_none() {
             return Err("服务地址须使用 HTTP 或 HTTPS".into());

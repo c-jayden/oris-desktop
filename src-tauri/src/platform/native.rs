@@ -545,6 +545,74 @@ pub fn set_ui_language(language: &str) {
     let _ = language;
 }
 
+pub fn show_caption(
+    id: &str,
+    source: &str,
+    text: &str,
+    subtitle_only: bool,
+    notice: Option<&str>,
+    is_reminder: bool,
+    duration_ms: u64,
+) {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn oris_caption_present(payload: *const std::ffi::c_char) -> i32;
+        }
+        let payload = serde_json::json!({
+            "id": id,
+            "source": source,
+            "text": text,
+            "subtitle_only": subtitle_only,
+            "notice": notice,
+            "is_reminder": is_reminder,
+            "duration_ms": duration_ms,
+        })
+        .to_string();
+        if let Ok(cstr) = std::ffi::CString::new(payload) {
+            unsafe {
+                let _ = oris_caption_present(cstr.as_ptr());
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (
+            id,
+            source,
+            text,
+            subtitle_only,
+            notice,
+            is_reminder,
+            duration_ms,
+        );
+    }
+}
+
+pub fn hide_caption() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        unsafe extern "C" {
+            fn oris_caption_hide();
+        }
+        oris_caption_hide();
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn set_caption_action_callback(
+    callback: Option<extern "C" fn(*const std::ffi::c_char, *const std::ffi::c_char)>,
+) {
+    unsafe extern "C" {
+        fn oris_caption_set_action_callback(
+            callback: Option<extern "C" fn(*const std::ffi::c_char, *const std::ffi::c_char)>,
+        );
+    }
+    unsafe {
+        oris_caption_set_action_callback(callback);
+    }
+}
+
 pub fn session_blocked() -> bool {
     #[cfg(target_os = "macos")]
     {

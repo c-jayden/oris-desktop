@@ -685,3 +685,36 @@ it("saves independent per-language voice profiles and headphone safety guard", a
     expect(api.settings).toHaveBeenCalledWith({ require_headphones: true })
   )
 })
+
+it("saves caption display mode and switches to OpenAI-compatible TTS with optional summary key reuse", async () => {
+  const view = render(<VoiceSettings />)
+  await choose("字幕显示模式", "静音、会议或语音不可用时显示纯字幕")
+  await waitFor(() =>
+    expect(api.settings).toHaveBeenCalledWith({
+      caption_mode: "when_muted_or_unavailable",
+    })
+  )
+  fireEvent.click(screen.getByRole("button", { name: "OpenAI 兼容" }))
+  await waitFor(() =>
+    expect(api.settings).toHaveBeenCalledWith({
+      speech: { provider: "openai" },
+    })
+  )
+  snapshot.settings.speech.provider = "openai"
+  view.rerender(<VoiceSettings />)
+  expect(
+    await screen.findByLabelText("复用 AI 摘要的接口与密钥")
+  ).toBeInTheDocument()
+  fireEvent.click(screen.getByLabelText("复用 AI 摘要的接口与密钥"))
+  await waitFor(() =>
+    expect(api.settings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        speech: expect.objectContaining({
+          openai: expect.objectContaining({
+            reuse_summary_credentials: true,
+          }),
+        }),
+      })
+    )
+  )
+})

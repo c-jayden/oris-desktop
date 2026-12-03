@@ -171,6 +171,7 @@ func orisCameraSessionBlocked() -> Bool {
 }
 private func signalBlocked() {
   orisCodeAlertsBlocked()
+  orisCaptionHide()
   OrisCamera.shared.stopAll()
   blockCallback?()
 }

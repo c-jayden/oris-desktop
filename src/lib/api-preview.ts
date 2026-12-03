@@ -6,6 +6,7 @@ export const defaultSettings: Settings = {
   show_in_dock: true,
   salutation: "先生",
   speech: {
+    provider: "minimax",
     base_url: "https://api.minimaxi.com/v1/t2a_v2",
     model: "speech-2.8-hd",
     voice_id: "Chinese (Mandarin)_Gentleman",
@@ -23,6 +24,16 @@ export const defaultSettings: Settings = {
         voice_id: "English_Trustworthy_Man",
         speed: 1.0,
         pitch: -2,
+      },
+    },
+    openai: {
+      base_url: "https://api.openai.com/v1",
+      model: "gpt-4o-mini-tts",
+      reuse_summary_credentials: false,
+      instructions: "",
+      profiles: {
+        zh: { voice_id: "coral", speed: 1.1 },
+        en: { voice_id: "onyx", speed: 1.0 },
       },
     },
   },
@@ -55,6 +66,7 @@ export const defaultSettings: Settings = {
   identity_ttl_seconds: 300,
   away_poll_seconds: 60,
   duck_other_audio: false,
+  caption_mode: "always",
   output_device: "default",
   camera_device_id: "default",
   onboarding_completed: false,

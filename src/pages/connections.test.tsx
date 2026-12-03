@@ -53,7 +53,7 @@ it("defaults to notifications and remembers user tabs across remounts", () => {
     "aria-selected",
     "true"
   )
-  for (const tab of ["邮箱", "外部请求"]) {
+  for (const tab of ["邮箱", "外部与 Agent"]) {
     fireEvent.mouseDown(screen.getByRole("tab", { name: tab }), {
       button: 0,
       ctrlKey: false,
@@ -110,7 +110,7 @@ it("uses the same three tabs for guided setup", async () => {
   )
   expect(screen.getByRole("tab", { name: "系统通知" })).toBeVisible()
   expect(screen.getByRole("tab", { name: "邮箱" })).toBeVisible()
-  expect(screen.getByRole("tab", { name: "外部请求" })).toBeVisible()
+  expect(screen.getByRole("tab", { name: "外部与 Agent" })).toBeVisible()
 })
 it("selects notification apps without requiring a name or bundle ID", async () => {
   render(
@@ -416,7 +416,7 @@ it("does not let saved mail review state override the last user-selected source 
       <ConnectionsPage reviewResume={reviewResume} />
     </WorkspaceProvider>
   )
-  for (const name of ["外部请求", "邮箱", "系统通知"]) {
+  for (const name of ["外部与 Agent", "邮箱", "系统通知"]) {
     fireEvent.mouseDown(screen.getByRole("tab", { name }), {
       button: 0,
       ctrlKey: false,
@@ -494,7 +494,7 @@ it("consumes an explicit mail-review return once, then honors later tab choices"
   expect(screen.getByRole("dialog")).toBeVisible()
   fireEvent.click(screen.getAllByRole("button", { name: "关闭" })[0])
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "外部请求" }), {
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "外部与 Agent" }), {
     button: 0,
     ctrlKey: false,
   })
@@ -503,7 +503,7 @@ it("consumes an explicit mail-review return once, then honors later tab choices"
     ctrlKey: false,
   })
   expect(screen.queryByRole("dialog")).toBeNull()
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "外部请求" }), {
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "外部与 Agent" }), {
     button: 0,
     ctrlKey: false,
   })
@@ -517,7 +517,7 @@ it("consumes an explicit mail-review return once, then honors later tab choices"
       <ConnectionsPage reviewResume={draft} />
     </WorkspaceProvider>
   )
-  expect(screen.getByRole("tab", { name: "外部请求" })).toHaveAttribute(
+  expect(screen.getByRole("tab", { name: "外部与 Agent" })).toHaveAttribute(
     "aria-selected",
     "true"
   )

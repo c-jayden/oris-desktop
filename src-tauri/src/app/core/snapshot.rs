@@ -64,6 +64,7 @@ impl Core {
             "sample_completed": self.db.meta("sample_completed").await?.as_deref() == Some("true")});
         let active_voice = settings.speech.credential();
         let minimax = credential_status[active_voice]["configured"] == true;
+        let tts_openai = credential_status["tts_openai"]["configured"] == true;
         let summary = credential_status["summary"]["configured"] == true;
         let missing = services::review_missing(&settings.summary, summary);
         let (jobs, events) = if include_content {
@@ -98,7 +99,7 @@ impl Core {
         } else {
             self.db.run_rows().await?
         };
-        let mut value = json!({"summary_readiness":{"ready":missing.is_empty(),"missing":missing},"onboarding":onboarding,"settings":settings.api_value(),"secret_status":{"minimax":minimax,"summary":summary},"secret_origins":{"minimax":credential_status[active_voice]["origin"],"summary":credential_status["summary"]["origin"]},"secret_revisions":{"minimax":credential_status[active_voice]["revision"],"summary":credential_status["summary"]["revision"]},"presence":presence,"playback":playback,"diagnostics":diagnostics,"sources":sources,"jobs":jobs,"events":events,"automations":self.db.automations().await?,"automation_runs":runs});
+        let mut value = json!({"summary_readiness":{"ready":missing.is_empty(),"missing":missing},"onboarding":onboarding,"settings":settings.api_value(),"secret_status":{"minimax":minimax,"tts_openai":tts_openai,"summary":summary},"secret_origins":{"minimax":credential_status[active_voice]["origin"],"tts_openai":credential_status["tts_openai"]["origin"],"summary":credential_status["summary"]["origin"]},"secret_revisions":{"minimax":credential_status[active_voice]["revision"],"tts_openai":credential_status["tts_openai"]["revision"],"summary":credential_status["summary"]["revision"]},"presence":presence,"playback":playback,"diagnostics":diagnostics,"sources":sources,"jobs":jobs,"events":events,"automations":self.db.automations().await?,"automation_runs":runs});
         #[cfg(all(target_os = "macos", feature = "isolated-release"))]
         {
             let root = crate::storage::paths::mac_data_dir()?;
@@ -126,6 +127,10 @@ impl Core {
         }
         value["refresh"] = json!({"id":rt.refresh.id,"completed_at":rt.refresh.completed_at,"errors":rt.refresh.errors,"running":rt.refresh.running,"results":rt.refresh.results});
         value["shortcut_error"] = json!(rt.shortcut_error);
+        value["tts_billing_blocked"] = json!(rt
+            .tts_billing_blocked
+            .as_ref()
+            .map(|(_, reason)| reason.clone()));
         value["minimax_credentials"] = json!({"minimax":credential_status["minimax"], "minimax_cn":credential_status["minimax_cn"], "minimax_global":credential_status["minimax_global"]});
         for site in ["cn", "global", "original"] {
             let mut candidate = settings.clone();

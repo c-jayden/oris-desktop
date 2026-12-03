@@ -15,6 +15,7 @@ pub(crate) fn environment_name(name: &str) -> Option<String> {
         "minimax_cn" | "minimax_global" | "minimax_custom" => {
             Some(format!("ORIS_{}_API_KEY", name.to_ascii_uppercase()))
         }
+        "tts_openai" => Some("ORIS_OPENAI_TTS_API_KEY".into()),
         "summary" => Some("ORIS_SUMMARY_API_KEY".into()),
         name if name.starts_with("mail:") => {
             let id: String = name[5..]

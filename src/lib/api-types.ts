@@ -93,12 +93,31 @@ export interface SpeechProfile {
   pitch: number
 }
 
+export type CaptionMode =
+  "always" | "when_muted_or_unavailable" | "billing_fallback_only" | "off"
+
+export type SpeechProvider = "minimax" | "openai"
+
+export interface OpenAiVoiceProfile {
+  voice_id: string
+  speed: number
+}
+
+export interface OpenAiSpeechSettings {
+  base_url: string
+  model: string
+  reuse_summary_credentials: boolean
+  instructions?: string
+  profiles?: Partial<Record<"zh" | "en", OpenAiVoiceProfile>>
+}
+
 export interface Settings {
   output_language: "zh" | "en"
   theme: "light" | "dark" | "system"
   show_in_dock: boolean
   salutation: string
   speech: {
+    provider?: SpeechProvider
     original_endpoint?: string
     base_url: string
     model: string
@@ -108,6 +127,7 @@ export interface Settings {
     volume: number
     pronunciation_dict: { tone: string[]; rules?: PronunciationRule[] }
     profiles?: Partial<Record<"zh" | "en", SpeechProfile>>
+    openai?: Partial<OpenAiSpeechSettings>
   }
   summary: { base_url: string; model: string; context_tokens?: number }
   server: { enabled: boolean; host: string; port: number }
@@ -138,6 +158,7 @@ export interface Settings {
   identity_ttl_seconds: number
   away_poll_seconds: number
   duck_other_audio?: boolean
+  caption_mode?: CaptionMode
   output_device: string
   camera_device_id: string
   onboarding_completed: boolean
@@ -287,6 +308,7 @@ export interface Job {
     | "notification_sender"
     | "timeline"
     | null
+  delivery_mode?: "audio" | "subtitle_only" | null
   archived?: boolean
   deleted?: boolean
   id: string
@@ -451,9 +473,10 @@ export interface Snapshot {
       revision: number
     } | null
   >
-  secret_status: { minimax: boolean; summary: boolean }
-  secret_revisions?: { minimax: number; summary: number }
-  secret_origins?: { minimax: string; summary: string }
+  secret_status: { minimax: boolean; tts_openai?: boolean; summary: boolean }
+  secret_revisions?: { minimax: number; tts_openai?: number; summary: number }
+  secret_origins?: { minimax: string; tts_openai?: string; summary: string }
+  tts_billing_blocked?: string | null
   presence: Presence
   sources: Source[]
   jobs: Job[]

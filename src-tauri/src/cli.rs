@@ -446,6 +446,9 @@ pub fn run(arguments: Vec<String>) -> Result<(), String> {
             );
             return Ok(());
         }
+        if words.as_slice() == ["mcp"] {
+            return crate::mcp::serve_stdio(&data);
+        }
         if words.len() == 2
             && words[0] == "service"
             && matches!(words[1].as_str(), "start" | "restart" | "stop")

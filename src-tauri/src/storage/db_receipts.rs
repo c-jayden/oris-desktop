@@ -33,6 +33,7 @@ pub(super) fn acknowledgement(c: &Connection, id: &str) -> Result<Job, String> {
         output_language: String::new(),
         summary_event_ids: Vec::new(),
         summary_mode: None,
+        delivery_mode: None,
         archived: false,
         deleted: true,
         id: id.into(),

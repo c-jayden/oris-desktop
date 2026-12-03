@@ -97,7 +97,7 @@ pub async fn provider_write(
     core.require_history_unlocked().await?;
     if !matches!(
         name.as_str(),
-        "minimax" | "minimax_cn" | "minimax_global" | "minimax_custom" | "summary"
+        "minimax" | "minimax_cn" | "minimax_global" | "minimax_custom" | "tts_openai" | "summary"
     ) {
         return Err("未知凭据类型".into());
     }
@@ -110,6 +110,7 @@ pub async fn provider_write(
         let status = core.db.write_provider(&name, value, expected).await?;
         // File assignments, including empty tombstones, already suppress legacy import.
         core.credentials_changed(status.mail_changed);
+        core.runtime.lock().await.tts_billing_blocked = None;
         serde_json::to_value(status).map_err(|_| "Credential status unavailable".into())
     }
     #[cfg(not(all(

@@ -81,6 +81,9 @@ export function MessageRow({
               {summaryFeedback(job)?.label || statusLabel(job.status)}
             </Badge>
           )}
+          {job.delivery_mode === "subtitle_only" && (
+            <Badge variant="secondary">{t("纯字幕")}</Badge>
+          )}
           <time dateTime={new Date(job.created_at).toISOString()}>
             {relativeTime(job.created_at)}
           </time>

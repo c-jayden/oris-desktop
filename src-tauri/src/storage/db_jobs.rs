@@ -271,7 +271,7 @@ impl Database {
             let creates_job=merged.is_none();
             let job_title = if source.kind=="notification" {crate::domain::notification_policy::event_sender(&source,&ev).unwrap_or_else(||title.clone())} else {title.clone()};
             let mut j = merged.unwrap_or_else(|| Job { replay_of:None,playback_run_id:String::new(),playback_history:Default::default(), content:Default::default(), speech:Default::default(), summary_retry: Default::default(), mail_presentations: Vec::new(), output_language: input.notice_language.clone(),
-                summary_event_ids: Vec::new(), summary_mode: None, archived: false, deleted: false,
+                summary_event_ids: Vec::new(), summary_mode: None, delivery_mode: None, archived: false, deleted: false,
                 id:uuid::Uuid::new_v4().to_string(), source_id:source.id.clone(), source_name:source.name.clone(), kind:if input.mail_notice.is_some(){"mail_notice".into()}else{kind.clone()}, title:job_title, text:String::new(), original_text:String::new(), event_ids:vec![], status:"queued".into(), wait_reason:None, error:None, priority:priority.clone(), sensitivity:sensitivity.clone(), created_at:now, updated_at:now, ready_at:ready, merge_until:ready, expires_at:input.ttl_seconds.map(|s| now+(s.min(604800)*1000) as i64), handled:false,
             });
             if !creates_job && source.kind=="webhook" {

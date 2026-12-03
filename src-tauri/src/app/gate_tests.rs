@@ -16,6 +16,7 @@ fn job(private: bool) -> Job {
         output_language: String::new(),
         summary_event_ids: Vec::new(),
         summary_mode: None,
+        delivery_mode: None,
         archived: false,
         deleted: false,
         id: "one".into(),
@@ -120,6 +121,31 @@ fn camera_meeting_focus_temp_mute_and_headphone_guards_gate_delivery() {
     assert!(gate(&settings, &runtime, &job(false), false).is_some());
     settings.muted_until = Some(now_ms() - 1_000);
     assert!(gate(&settings, &runtime, &job(false), false).is_none());
+}
+
+#[test]
+fn subtitle_fallback_honors_four_modes_and_never_bypasses_lock_or_away() {
+    let (mut settings, mut runtime) = present();
+    settings.caption_mode = "always".into();
+    assert!(super::core::subtitle_fallback_notice(&settings, &runtime, false).is_none());
+    assert!(super::core::subtitle_fallback_notice(&settings, &runtime, true).is_some());
+
+    settings.caption_mode = "when_muted_or_unavailable".into();
+    runtime.muted = true;
+    assert!(super::core::subtitle_fallback_notice(&settings, &runtime, false).is_some());
+    runtime.presence.locked = true;
+    assert!(super::core::subtitle_fallback_notice(&settings, &runtime, false).is_none());
+    runtime.presence.locked = false;
+    runtime.presence.state = "away".into();
+    assert!(super::core::subtitle_fallback_notice(&settings, &runtime, true).is_none());
+    runtime.presence.state = "present".into();
+
+    settings.caption_mode = "billing_fallback_only".into();
+    assert!(super::core::subtitle_fallback_notice(&settings, &runtime, false).is_none());
+    assert!(super::core::subtitle_fallback_notice(&settings, &runtime, true).is_some());
+
+    settings.caption_mode = "off".into();
+    assert!(super::core::subtitle_fallback_notice(&settings, &runtime, true).is_none());
 }
 
 #[test]

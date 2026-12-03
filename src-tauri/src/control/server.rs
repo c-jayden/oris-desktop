@@ -94,7 +94,12 @@ fn configuration_expectation(
             params["name"].as_str().filter(|name| {
                 matches!(
                     *name,
-                    "minimax" | "minimax_cn" | "minimax_global" | "minimax_custom" | "summary"
+                    "minimax"
+                        | "minimax_cn"
+                        | "minimax_global"
+                        | "minimax_custom"
+                        | "tts_openai"
+                        | "summary"
                 )
             }),
             None,

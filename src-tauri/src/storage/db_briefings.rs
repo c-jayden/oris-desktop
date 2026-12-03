@@ -221,7 +221,7 @@ impl Database {
             for (segment, originals) in groups.into_iter().enumerate() {
                 let now = now_ms();
                 let mut job = Job { replay_of:None,playback_run_id:String::new(),playback_history:Default::default(), content:Default::default(), speech:Default::default(), summary_retry: Default::default(), mail_presentations: Vec::new(), output_language: String::new(),
-                summary_event_ids: Vec::new(), summary_mode: None, archived: false, deleted: false,
+                summary_event_ids: Vec::new(), summary_mode: None, delivery_mode: None, archived: false, deleted: false,
                     id: uuid::Uuid::new_v4().to_string(), source_id: "local-ui".into(),
                     source_name: "ORIS".into(), kind: "briefing".into(),
                     title: format!("返回简报 · {} 条消息", originals.iter().map(|job| job.event_ids.len()).sum::<usize>()),

@@ -23,7 +23,7 @@ const sections = [
   {
     id: "voice",
     get label() {
-      return t("声音")
+      return t("声音与字幕")
     },
   },
   {

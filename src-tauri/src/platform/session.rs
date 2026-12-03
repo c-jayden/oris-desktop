@@ -173,6 +173,8 @@ impl NativeHost {
         #[cfg(target_os = "macos")]
         {
             let _ = self.dispatch(Box::new(|| {
+                native::hide_caption();
+                native::set_caption_action_callback(None);
                 shortcuts::shutdown();
                 tray::shutdown();
             }));
@@ -198,11 +200,58 @@ extern "C" fn application_action(action: i32) {
     }
 }
 #[cfg(target_os = "macos")]
+extern "C" fn caption_action(raw_action: *const std::ffi::c_char, raw_id: *const std::ffi::c_char) {
+    if raw_action.is_null() || raw_id.is_null() {
+        return;
+    }
+    let Ok(action) = unsafe { std::ffi::CStr::from_ptr(raw_action) }.to_str() else {
+        return;
+    };
+    let Ok(id) = unsafe { std::ffi::CStr::from_ptr(raw_id) }.to_str() else {
+        return;
+    };
+    let action = action.to_owned();
+    let id = id.to_owned();
+    let Some(host) = SESSION_HOST.get().and_then(Weak::upgrade) else {
+        return;
+    };
+    let Some(core) = host.core() else {
+        return;
+    };
+    if core.is_stopping() {
+        return;
+    }
+    core.clone().spawn_background(async move {
+        let mut rt = core.runtime.lock().await;
+        if rt.caption_job_id.as_deref() == Some(id.as_str()) {
+            rt.caption_job_id = None;
+        }
+        drop(rt);
+        match action.as_str() {
+            "skip" => {
+                let _ = core.player_action("skip").await;
+                let _ = core.job_action(id, "skip".into(), false).await;
+            }
+            "handled" => {
+                let _ = core.job_action(id, "handled".into(), false).await;
+            }
+            "snooze" => {
+                let _ = core.job_action(id, "snooze".into(), false).await;
+            }
+            "close" => {
+                native::hide_caption();
+            }
+            _ => {}
+        }
+    });
+}
+#[cfg(target_os = "macos")]
 fn install_reopen_handler(host: &Arc<NativeHost>) {
     let _ = SESSION_HOST.set(Arc::downgrade(host));
     unsafe {
         native::ffi::oris_session_set_actions(Some(application_action));
     }
+    native::set_caption_action_callback(Some(caption_action));
     host.session_ready.store(true, Ordering::SeqCst);
 }
 

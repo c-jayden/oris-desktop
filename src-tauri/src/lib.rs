@@ -19,6 +19,7 @@ pub use service::run as run_service;
 
 mod cli;
 pub use cli::run as run_cli;
+mod mcp;
 
 /// Build tooling can identify each executable without initializing user storage.
 pub fn runtime_identity(role: &str) -> serde_json::Value {

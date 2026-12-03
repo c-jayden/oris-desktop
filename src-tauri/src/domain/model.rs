@@ -111,9 +111,80 @@ impl Default for SpeechProfile {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct OpenAiVoiceProfile {
+    pub voice_id: String,
+    pub speed: f32,
+}
+impl OpenAiVoiceProfile {
+    pub fn default_for(language: &str) -> Self {
+        if language == "en" {
+            Self {
+                voice_id: "onyx".into(),
+                speed: 1.0,
+            }
+        } else {
+            Self {
+                voice_id: "coral".into(),
+                speed: 1.1,
+            }
+        }
+    }
+}
+impl Default for OpenAiVoiceProfile {
+    fn default() -> Self {
+        Self::default_for("zh")
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct OpenAiSpeechSettings {
+    pub base_url: String,
+    pub model: String,
+    pub reuse_summary_credentials: bool,
+    pub instructions: String,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub profiles: std::collections::BTreeMap<String, OpenAiVoiceProfile>,
+}
+impl OpenAiSpeechSettings {
+    pub fn profile_for(&self, language: &str) -> OpenAiVoiceProfile {
+        let lang = if language == "en" { "en" } else { "zh" };
+        self.profiles
+            .get(lang)
+            .cloned()
+            .unwrap_or_else(|| OpenAiVoiceProfile::default_for(lang))
+    }
+
+    pub fn ensure_profiles(&mut self) {
+        self.profiles
+            .entry("zh".into())
+            .or_insert_with(|| OpenAiVoiceProfile::default_for("zh"));
+        self.profiles
+            .entry("en".into())
+            .or_insert_with(|| OpenAiVoiceProfile::default_for("en"));
+    }
+}
+impl Default for OpenAiSpeechSettings {
+    fn default() -> Self {
+        let mut profiles = std::collections::BTreeMap::new();
+        profiles.insert("zh".into(), OpenAiVoiceProfile::default_for("zh"));
+        profiles.insert("en".into(), OpenAiVoiceProfile::default_for("en"));
+        Self {
+            base_url: "https://api.openai.com/v1".into(),
+            model: "gpt-4o-mini-tts".into(),
+            reuse_summary_credentials: false,
+            instructions: String::new(),
+            profiles,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpeechSettings {
+    pub provider: String,
     // Existing keys remain bound to the original endpoint when a site is selected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub original_endpoint: Option<String>,
@@ -126,6 +197,8 @@ pub struct SpeechSettings {
     pub pronunciation_dict: PronunciationDictionary,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub profiles: std::collections::BTreeMap<String, SpeechProfile>,
+    #[serde(default)]
+    pub openai: OpenAiSpeechSettings,
 }
 impl SpeechSettings {
     pub fn profile_for(&self, language: &str) -> SpeechProfile {
@@ -148,6 +221,7 @@ impl SpeechSettings {
         self.profiles
             .entry(other.into())
             .or_insert_with(|| SpeechProfile::default_for(other));
+        self.openai.ensure_profiles();
     }
 
     pub fn sync_from_active(&mut self, active_language: &str) {
@@ -190,6 +264,18 @@ impl SpeechSettings {
         Ok(next)
     }
 
+    pub fn active_credential(&self) -> &'static str {
+        if self.provider == "openai" {
+            if self.openai.reuse_summary_credentials {
+                "summary"
+            } else {
+                "tts_openai"
+            }
+        } else {
+            self.credential()
+        }
+    }
+
     pub fn credential(&self) -> &'static str {
         match self.original_endpoint.as_deref() {
             None => "minimax",
@@ -208,6 +294,7 @@ impl Default for SpeechSettings {
         profiles.insert("zh".into(), zh.clone());
         profiles.insert("en".into(), en);
         Self {
+            provider: "minimax".into(),
             original_endpoint: None,
             base_url: "https://api.minimaxi.com/v1/t2a_v2".into(),
             model: "speech-2.8-hd".into(),
@@ -217,6 +304,7 @@ impl Default for SpeechSettings {
             volume: 1.0,
             pronunciation_dict: Default::default(),
             profiles,
+            openai: OpenAiSpeechSettings::default(),
         }
     }
 }
@@ -236,6 +324,16 @@ impl Settings {
         value["speech"]["volume"] = serde_json::json!(decimal_value(normalized.speech.volume, 1));
         if let Some(profiles) = value["speech"]["profiles"].as_object_mut() {
             for (lang, profile) in &normalized.speech.profiles {
+                if let Some(entry) = profiles.get_mut(lang).and_then(Value::as_object_mut) {
+                    entry.insert(
+                        "speed".into(),
+                        serde_json::json!(decimal_value(profile.speed, 2)),
+                    );
+                }
+            }
+        }
+        if let Some(profiles) = value["speech"]["openai"]["profiles"].as_object_mut() {
+            for (lang, profile) in &normalized.speech.openai.profiles {
                 if let Some(entry) = profiles.get_mut(lang).and_then(Value::as_object_mut) {
                     entry.insert(
                         "speed".into(),
@@ -323,6 +421,7 @@ pub struct Settings {
     pub identity_ttl_seconds: u64,
     pub away_poll_seconds: u64,
     pub duck_other_audio: bool,
+    pub caption_mode: String,
     pub output_device: String,
     pub camera_device_id: String,
     pub onboarding_completed: bool,
@@ -359,6 +458,7 @@ impl Default for Settings {
             identity_ttl_seconds: 300,
             away_poll_seconds: 60,
             duck_other_audio: false,
+            caption_mode: "always".into(),
             output_device: "default".into(),
             camera_device_id: "default".into(),
             onboarding_completed: false,
@@ -435,6 +535,8 @@ pub struct Job {
     pub summary_event_ids: Vec<String>,
     #[serde(default)]
     pub summary_mode: Option<String>,
+    #[serde(default)]
+    pub delivery_mode: Option<String>,
     #[serde(default)]
     pub archived: bool,
     #[serde(default)]

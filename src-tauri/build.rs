@@ -62,6 +62,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=ORIS_BUILD_ID");
     println!("cargo:rerun-if-changed=native/Bridge.swift");
     println!("cargo:rerun-if-changed=native/CodeAlert.swift");
+    println!("cargo:rerun-if-changed=native/CaptionHud.swift");
     println!("cargo:rerun-if-changed=native/Camera.swift");
     println!("cargo:rerun-if-changed=native/Package.swift");
     println!("cargo:rerun-if-changed=native/Applications.swift");
@@ -349,6 +350,7 @@ fn build_macos() {
         .arg(manifest.join("native/Applications.swift"))
         .arg(manifest.join("native/Package.swift"))
         .arg(manifest.join("native/CodeAlert.swift"))
+        .arg(manifest.join("native/CaptionHud.swift"))
         .arg("-o")
         .arg(&swift_archive));
     let object = out.join("FaceBridge.o");

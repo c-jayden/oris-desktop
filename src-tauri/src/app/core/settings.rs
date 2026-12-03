@@ -279,6 +279,9 @@ impl Core {
         if update_shortcuts {
             self.runtime.lock().await.shortcut_error = None;
         }
+        if serde_json::to_value(&old.speech).ok() != serde_json::to_value(&new.speech).ok() {
+            self.runtime.lock().await.tts_billing_blocked = None;
+        }
         let now = now_ms();
         let temp_mute_started =
             !config::temp_mute_active(&old, now) && config::temp_mute_active(&new, now);

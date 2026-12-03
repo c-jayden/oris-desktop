@@ -54,6 +54,7 @@ import {
   Webhook,
 } from "lucide-react"
 import { ConnectionSettings } from "@/components/oris/connection-settings"
+import { McpSetupSheet } from "@/components/oris/mcp-setup-sheet"
 import { useCallback, useEffect, useState } from "react"
 
 import { SourceEditor } from "@/components/oris/source-editor"
@@ -332,7 +333,7 @@ export function ConnectionsPage({
             <TabsTrigger value="notification">{t("系统通知")}</TabsTrigger>
             <TabsTrigger value="mail">{t("邮箱")}</TabsTrigger>
             <TabsTrigger value="sms">{t("短信")}</TabsTrigger>
-            <TabsTrigger value="webhook">{t("外部请求")}</TabsTrigger>
+            <TabsTrigger value="webhook">{t("外部与 Agent")}</TabsTrigger>
           </TabsList>
           <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
             {tab === "mail" && (
@@ -349,6 +350,7 @@ export function ConnectionsPage({
               />
             )}
 
+            {tab === "webhook" && <McpSetupSheet />}
             {tab === "webhook" && (
               <Sheet open={helpOpen} onOpenChange={openExamples}>
                 <SheetTrigger asChild>

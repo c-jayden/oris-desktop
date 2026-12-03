@@ -54,7 +54,9 @@ impl Core {
         } else {
             "你好，我是 ORIS。"
         };
-        let bytes = services::synthesize(&settings.speech, preview_language, greeting).await?;
+        let bytes = services::synthesize_for_settings(settings, preview_language, greeting)
+            .await
+            .map_err(|error| error.message)?;
         let device = settings.output_device.clone();
         let volume = settings.speech.volume;
         let prepared = player.clone();

@@ -7,7 +7,7 @@ mod snapshot;
 mod sources;
 mod voice_preview;
 
-pub use playback::{automatic_block_reason, gate};
+pub use playback::{automatic_block_reason, gate, subtitle_fallback_notice};
 #[cfg(test)]
 pub(crate) use presence::input_clock_advanced;
 pub use runtime::{invalidate, Runtime};

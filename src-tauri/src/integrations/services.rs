@@ -10,7 +10,7 @@ use classification::{analyze_with_fallback, MailAnalysisError};
 use http::{client, endpoint, request_json, request_json_detailed};
 #[cfg(test)]
 use speech::speech_payload;
-pub use speech::{synthesize, test_minimax};
+pub use speech::{synthesize_for_settings, test_minimax, test_openai_tts};
 
 #[cfg(test)]
 use crate::domain::model::EventRecord;

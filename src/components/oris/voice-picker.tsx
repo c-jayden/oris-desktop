@@ -82,7 +82,11 @@ export function VoicePicker({
     description: voice.description.filter((text) => text.trim()),
   }))
   const storedName =
-    value === "Chinese (Mandarin)_Gentleman" ? t("温润男声") : t("已保存的音色")
+    value === "Chinese (Mandarin)_Gentleman"
+      ? t("温润男声")
+      : value === "English_Trustworthy_Man"
+        ? t("沉稳男声")
+        : t("已保存的音色")
   const selectionLabel =
     options.find((option) => option.value === value)?.label ??
     (value

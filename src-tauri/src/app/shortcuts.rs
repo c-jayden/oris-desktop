@@ -15,6 +15,9 @@ use std::{
 pub enum Action {
     Check,
     Mute,
+    TogglePause,
+    Skip,
+    ReplayLast,
 }
 struct Bindings {
     manager: GlobalHotKeyManager,
@@ -28,6 +31,9 @@ pub fn bindings(settings: &ShortcutSettings) -> Result<Vec<(HotKey, Action)>, St
     for (raw, action) in [
         (&settings.check_and_speak, Action::Check),
         (&settings.toggle_mute, Action::Mute),
+        (&settings.toggle_pause, Action::TogglePause),
+        (&settings.skip_current, Action::Skip),
+        (&settings.replay_last, Action::ReplayLast),
     ] {
         if let Some(raw) = raw {
             let key = raw
@@ -140,17 +146,21 @@ mod tests {
         let keys = bindings(&ShortcutSettings {
             check_and_speak: Some("CommandOrControl+Shift+Space".into()),
             toggle_mute: Some("Alt+Shift+F18".into()),
+            toggle_pause: Some("Control+Alt+P".into()),
+            skip_current: Some("Control+Alt+Right".into()),
+            replay_last: Some("Control+Alt+R".into()),
         })
         .unwrap();
-        assert_eq!(keys.len(), 2);
+        assert_eq!(keys.len(), 5);
         assert!(bindings(&ShortcutSettings {
             check_and_speak: Some("Ctrl+Shift+KeyK".into()),
-            toggle_mute: Some("Shift+Ctrl+KeyK".into())
+            toggle_mute: Some("Shift+Ctrl+KeyK".into()),
+            ..Default::default()
         })
         .is_err());
         assert!(bindings(&ShortcutSettings {
             check_and_speak: Some("KeyA".into()),
-            toggle_mute: None
+            ..Default::default()
         })
         .is_err());
     }

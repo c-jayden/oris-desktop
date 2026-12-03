@@ -29,7 +29,7 @@ const sections = [
   {
     id: "presence",
     get label() {
-      return t("播报与在场")
+      return t("在场感知")
     },
   },
   {

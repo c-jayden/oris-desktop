@@ -130,6 +130,10 @@ pub(super) async fn presence_loop(core: Arc<Core>) {
         let previous_preview = rt.camera.preview_active;
         let previous_camera_busy = rt.presence.camera_busy;
         let previous_output_muted = rt.presence.output_muted;
+        let previous_builtin_speaker = rt.presence.output_builtin_speaker;
+        let previous_device_available = rt.presence.output_device_available;
+        let previous_focus_active = rt.presence.focus_active;
+        let previous_focus_status = rt.presence.focus_status.clone();
         let previous_mic_busy = rt.presence.microphone_busy;
         let previous_mic_status = rt.presence.microphone_status.clone();
         let previous_enrolled = rt.presence.enrolled;
@@ -155,6 +159,20 @@ pub(super) async fn presence_loop(core: Arc<Core>) {
             || snapshot["camera_preview_active"].as_bool().unwrap_or(false);
         rt.presence.camera_busy = snapshot["camera_busy"].as_bool().unwrap_or(false);
         rt.presence.output_muted = snapshot["output_muted"].as_bool().unwrap_or(false);
+        rt.presence.output_builtin_speaker = snapshot["output_builtin_speaker"]
+            .as_bool()
+            .unwrap_or(false);
+        rt.presence.output_device_available =
+            if settings.require_headphones && settings.output_device != "default" {
+                crate::platform::speech::output_device_connected(&settings.output_device)
+            } else {
+                true
+            };
+        rt.presence.focus_active = snapshot["focus_active"].as_bool().unwrap_or(false);
+        rt.presence.focus_status = snapshot["focus_status"]
+            .as_str()
+            .unwrap_or("unsupported")
+            .into();
         rt.presence.microphone_busy = snapshot["microphone_busy"].as_bool().unwrap_or(false);
         rt.presence.microphone_status = snapshot["microphone_status"]
             .as_str()
@@ -245,6 +263,10 @@ pub(super) async fn presence_loop(core: Arc<Core>) {
             || rt.camera.preview_active != previous_preview
             || rt.presence.camera_busy != previous_camera_busy
             || rt.presence.output_muted != previous_output_muted
+            || rt.presence.output_builtin_speaker != previous_builtin_speaker
+            || rt.presence.output_device_available != previous_device_available
+            || rt.presence.focus_active != previous_focus_active
+            || rt.presence.focus_status != previous_focus_status
             || rt.presence.microphone_busy != previous_mic_busy
             || rt.presence.microphone_status != previous_mic_status
             || rt.presence.enrolled != previous_enrolled

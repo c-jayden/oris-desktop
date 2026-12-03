@@ -94,6 +94,35 @@ fn unsupported_meeting_detection_does_not_block_but_active_microphone_does() {
 }
 
 #[test]
+fn camera_meeting_focus_temp_mute_and_headphone_guards_gate_delivery() {
+    let (mut settings, mut runtime) = present();
+    settings.pause_during_camera = true;
+    runtime.presence.camera_busy = true;
+    assert!(gate(&settings, &runtime, &job(false), false).is_some());
+    runtime.presence.camera_busy = false;
+
+    settings.respect_system_focus = true;
+    runtime.presence.focus_active = true;
+    assert!(gate(&settings, &runtime, &job(false), false).is_some());
+    runtime.presence.focus_active = false;
+
+    settings.require_headphones = true;
+    runtime.presence.output_builtin_speaker = true;
+    assert!(gate(&settings, &runtime, &job(false), false).is_some());
+    runtime.presence.output_builtin_speaker = false;
+    settings.output_device = "AirPods Pro".into();
+    runtime.presence.output_device_available = false;
+    assert!(gate(&settings, &runtime, &job(false), false).is_some());
+    runtime.presence.output_device_available = true;
+    assert!(gate(&settings, &runtime, &job(false), false).is_none());
+
+    settings.muted_until = Some(now_ms() + 60_000);
+    assert!(gate(&settings, &runtime, &job(false), false).is_some());
+    settings.muted_until = Some(now_ms() - 1_000);
+    assert!(gate(&settings, &runtime, &job(false), false).is_none());
+}
+
+#[test]
 fn absence_revokes_grants_without_unmuting() {
     let (settings, mut runtime) = present();
     runtime.muted = true;

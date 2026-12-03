@@ -1,7 +1,11 @@
 //! Speech provider operations.
 use super::*;
 
-pub async fn synthesize(config: &SpeechSettings, text: &str) -> Result<Vec<u8>, String> {
+pub async fn synthesize(
+    config: &SpeechSettings,
+    language: &str,
+    text: &str,
+) -> Result<Vec<u8>, String> {
     let text = text.trim();
     if text.is_empty() || text.chars().count() > 10_000 {
         return Err("Speech text must contain between 1 and 10,000 characters".into());
@@ -20,7 +24,7 @@ pub async fn synthesize(config: &SpeechSettings, text: &str) -> Result<Vec<u8>, 
     let response = request_json(
         endpoint(&config.base_url, "t2a_v2")?,
         &secret,
-        speech_payload(config, text),
+        speech_payload(config, language, text),
         MAX_AUDIO_BYTES * 2 + 64 * 1024,
     )
     .await?;
@@ -28,7 +32,7 @@ pub async fn synthesize(config: &SpeechSettings, text: &str) -> Result<Vec<u8>, 
 }
 
 // Keep pronunciation rules separate from the saved original message text.
-pub(super) fn speech_payload(config: &SpeechSettings, text: &str) -> Value {
+pub(super) fn speech_payload(config: &SpeechSettings, language: &str, text: &str) -> Value {
     let mut payload = json!({
         "model": config.model,
         "text": text,
@@ -38,8 +42,9 @@ pub(super) fn speech_payload(config: &SpeechSettings, text: &str) -> Value {
         "voice_setting": {"voice_id": config.voice_id, "speed": crate::domain::model::decimal_value(config.speed, 2), "vol": 1, "pitch": config.pitch},
         "audio_setting": {"sample_rate": 32000, "bitrate": 128000, "format": "mp3", "channel": 1}
     });
-    if !config.pronunciation_dict.tone.is_empty() {
-        payload["pronunciation_dict"] = json!({"tone": config.pronunciation_dict.tone});
+    let tones = config.pronunciation_dict.tone_for_language(language);
+    if !tones.is_empty() {
+        payload["pronunciation_dict"] = json!({"tone": tones});
     }
     payload
 }
@@ -82,8 +87,8 @@ pub(super) fn decode_minimax_response(response: &Value) -> Result<Vec<u8>, Strin
     Ok(audio)
 }
 
-pub async fn test_minimax(config: &SpeechSettings) -> Result<String, String> {
-    let bytes = synthesize(config, "ORIS connection test.").await?;
+pub async fn test_minimax(config: &SpeechSettings, language: &str) -> Result<String, String> {
+    let bytes = synthesize(config, language, "ORIS connection test.").await?;
     Ok(format!(
         "MiniMax returned valid MP3 audio ({} bytes)",
         bytes.len()

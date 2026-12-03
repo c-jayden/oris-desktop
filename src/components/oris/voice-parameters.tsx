@@ -2,10 +2,15 @@
 import { systemText, t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
 import { useRef, useState } from "react"
-import type { Settings, SettingsPatch } from "@/lib/api"
+import type {
+  PronunciationScope,
+  Settings,
+  SettingsPatch,
+  SpeechProfile,
+} from "@/lib/api"
 import {
   pronunciationEntries,
-  pronunciationValues,
+  pronunciationRules,
 } from "@/lib/pronunciation-entries"
 import { errorText } from "@/lib/presentation"
 import {
@@ -17,11 +22,44 @@ import {
 } from "@/components/ui/sheet"
 import { FieldGroup } from "@/components/ui/field"
 import { Button } from "@/components/ui/button"
-import { BusyButton, NumberField, TextField } from "./form-controls"
+import {
+  BusyButton,
+  ChoiceField,
+  NumberField,
+  TextField,
+} from "./form-controls"
 import { Plus, Trash2 } from "lucide-react"
+
+function defaultProfile(language: "zh" | "en"): SpeechProfile {
+  return language === "en"
+    ? { voice_id: "English_Trustworthy_Man", speed: 1.0, pitch: -2 }
+    : { voice_id: "Chinese (Mandarin)_Gentleman", speed: 1.1, pitch: 0 }
+}
+
+function resolveProfiles(
+  speech: Settings["speech"],
+  activeLanguage: "zh" | "en"
+): Record<"zh" | "en", SpeechProfile> {
+  const active: SpeechProfile = {
+    voice_id: speech.voice_id,
+    speed: speech.speed,
+    pitch: speech.pitch,
+  }
+  const zh =
+    activeLanguage === "zh"
+      ? active
+      : (speech.profiles?.zh ?? defaultProfile("zh"))
+  const en =
+    activeLanguage === "en"
+      ? active
+      : (speech.profiles?.en ?? defaultProfile("en"))
+  return { zh, en }
+}
 
 export function VoiceParameters({
   speech,
+  activeLanguage,
+  initialLanguage,
   revision,
   saving,
   save,
@@ -29,6 +67,8 @@ export function VoiceParameters({
   closed,
 }: {
   speech: Settings["speech"]
+  activeLanguage: "zh" | "en"
+  initialLanguage?: "zh" | "en"
   saving: boolean
   revision?: number
   save: (patch: SettingsPatch, revision?: number) => Promise<boolean>
@@ -38,12 +78,24 @@ export function VoiceParameters({
   useLanguage()
 
   const [draft, setDraft] = useState(speech)
+  const [profileLang, setProfileLang] = useState<"zh" | "en">(
+    initialLanguage ?? activeLanguage
+  )
+  const [profiles, setProfiles] = useState<Record<"zh" | "en", SpeechProfile>>(
+    () => resolveProfiles(speech, activeLanguage)
+  )
   const [draftRevision] = useState(revision)
   const [entries, setEntries] = useState(() =>
-    pronunciationEntries(speech.pronunciation_dict?.tone ?? [])
+    pronunciationEntries(speech.pronunciation_dict)
   )
   const nextId = useRef(entries.length)
   const [error, setError] = useState("")
+  const currentProfile = profiles[profileLang]
+  const updateProfile = (patch: Partial<SpeechProfile>) =>
+    setProfiles((prev) => ({
+      ...prev,
+      [profileLang]: { ...prev[profileLang], ...patch },
+    }))
   return (
     <SheetContent
       className="info-sheet voice-parameters-sheet"
@@ -62,19 +114,21 @@ export function VoiceParameters({
           event.preventDefault()
           if (saving) return
           try {
-            const tone = pronunciationValues(entries)
+            const rules = pronunciationRules(entries)
             setError("")
-            const { base_url, model, speed, pitch, volume } = draft
+            const { base_url, model, volume } = draft
+            const activeProfile = profiles[activeLanguage]
             if (
               await save(
                 {
                   speech: {
                     base_url,
                     model,
-                    speed,
-                    pitch,
+                    speed: activeProfile.speed,
+                    pitch: activeProfile.pitch,
                     volume,
-                    pronunciation_dict: { tone },
+                    profiles,
+                    pronunciation_dict: { tone: [], rules },
                   },
                 },
                 draftRevision
@@ -104,29 +158,55 @@ export function VoiceParameters({
               required
               disabled={saving}
             />
+            <div
+              className="minimax-sites"
+              role="group"
+              aria-label={t("按语言配置语速与音调")}
+            >
+              <span>{t("参数语言")}</span>
+              {(["zh", "en"] as const).map((lang) => (
+                <button
+                  key={lang}
+                  type="button"
+                  aria-pressed={profileLang === lang}
+                  disabled={saving}
+                  onClick={() => setProfileLang(lang)}
+                >
+                  {lang === "zh" ? t("中文") : "English"}
+                </button>
+              ))}
+            </div>
             <div className="form-columns">
               <NumberField
                 label={t("语速")}
-                value={draft.speed}
-                onValueChange={(speed) => setDraft({ ...draft, speed })}
+                value={currentProfile.speed}
+                onValueChange={(speed) => updateProfile({ speed })}
                 min={0.5}
                 max={2}
                 step={0.05}
                 precision={2}
                 required
                 disabled={saving}
-                description={t("1.0 为正常语速")}
+                description={
+                  profileLang === "en"
+                    ? t("英文推荐 1.0，不显急促")
+                    : t("中文推荐 1.1，自然不拖沓")
+                }
               />
               <NumberField
                 label={t("音调")}
-                value={draft.pitch}
-                onValueChange={(pitch) => setDraft({ ...draft, pitch })}
+                value={currentProfile.pitch}
+                onValueChange={(pitch) => updateProfile({ pitch })}
                 min={-12}
                 max={12}
                 step={1}
                 required
                 disabled={saving}
-                description={t("负数更低沉")}
+                description={
+                  profileLang === "en"
+                    ? t("英文推荐 -2，更显沉稳")
+                    : t("中文推荐 0，负数更低沉")
+                }
               />
             </div>
             <NumberField
@@ -155,7 +235,12 @@ export function VoiceParameters({
                   onClick={() =>
                     setEntries([
                       ...entries,
-                      { id: nextId.current++, word: "", pronunciation: "" },
+                      {
+                        id: nextId.current++,
+                        word: "",
+                        pronunciation: "",
+                        scope: "all",
+                      },
                     ])
                   }
                 >
@@ -165,7 +250,7 @@ export function VoiceParameters({
               </div>
               {!entries.length && (
                 <p className="form-hint">
-                  {t("为词语指定读法，例如 ORIS → Oris。")}
+                  {t("为词语指定读法，默认中英文通用，可按需限定单一语言。")}
                 </p>
               )}
               {entries.map((entry, index) => (
@@ -199,6 +284,25 @@ export function VoiceParameters({
                       )
                     }
                     placeholder="Oris"
+                  />
+                  <ChoiceField
+                    label={t("范围 {0}", [index + 1])}
+                    value={entry.scope}
+                    disabled={saving}
+                    onChange={(value) =>
+                      setEntries((rows) =>
+                        rows.map((row) =>
+                          row.id === entry.id
+                            ? { ...row, scope: value as PronunciationScope }
+                            : row
+                        )
+                      )
+                    }
+                    options={[
+                      { value: "all", label: t("通用") },
+                      { value: "zh", label: t("仅中文") },
+                      { value: "en", label: t("仅英文") },
+                    ]}
                   />
                   <Button
                     type="button"

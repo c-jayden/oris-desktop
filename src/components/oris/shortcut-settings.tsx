@@ -74,6 +74,9 @@ export function ShortcutSettings() {
   const fields = [
     { key: "check_and_speak", label: t("检查并播报") },
     { key: "toggle_mute", label: t("切换静音") },
+    { key: "toggle_pause", label: t("暂停或继续播报") },
+    { key: "skip_current", label: t("跳过当前播报") },
+    { key: "replay_last", label: t("重听上一条") },
   ] as const
   const save = async (
     key: keyof Settings["shortcuts"],
@@ -117,108 +120,109 @@ export function ShortcutSettings() {
         </p>
       </div>
       <div className="shortcut-settings-grid">
-        {fields.map(({ key, label }) => (
-          <div key={key} className="shortcut-setting-row">
-            <strong className="text-sm">{label}</strong>
-            <div
-              className="shortcut-box"
-              data-recording={recording === key}
-              aria-busy={busy}
-            >
-              <button
-                type="button"
-                className="shortcut-capture"
-                aria-label={t("录入{0}快捷键{1}", [
-                  label,
-                  snapshot.settings.shortcuts[key]
-                    ? t("，当前 {0}", [
-                        shortcutDisplay(snapshot.settings.shortcuts[key], isMac)
-                          .accessible,
-                      ])
-                    : "",
-                ])}
-                disabled={busy}
-                onClick={(event) => {
-                  event.currentTarget.focus()
-                  setError("")
-                  setRecording(key)
-                }}
-                onBlur={() => setRecording(null)}
-                onKeyDown={(event) => {
-                  if (recording !== key) return
-                  if (event.key === "Escape") {
+        {fields.map(({ key, label }) => {
+          const binding = snapshot.settings.shortcuts[key] ?? null
+          return (
+            <div key={key} className="shortcut-setting-row">
+              <strong className="text-sm">{label}</strong>
+              <div
+                className="shortcut-box"
+                data-recording={recording === key}
+                aria-busy={busy}
+              >
+                <button
+                  type="button"
+                  className="shortcut-capture"
+                  aria-label={t("录入{0}快捷键{1}", [
+                    label,
+                    binding
+                      ? t("，当前 {0}", [
+                          shortcutDisplay(binding, isMac).accessible,
+                        ])
+                      : "",
+                  ])}
+                  disabled={busy}
+                  onClick={(event) => {
+                    event.currentTarget.focus()
+                    setError("")
+                    setRecording(key)
+                  }}
+                  onBlur={() => setRecording(null)}
+                  onKeyDown={(event) => {
+                    if (recording !== key) return
+                    if (event.key === "Escape") {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      setRecording(null)
+                      return
+                    }
+                    if (
+                      event.key === "Tab" &&
+                      !event.ctrlKey &&
+                      !event.metaKey &&
+                      !event.altKey
+                    )
+                      return
                     event.preventDefault()
                     event.stopPropagation()
-                    setRecording(null)
-                    return
-                  }
-                  if (
-                    event.key === "Tab" &&
-                    !event.ctrlKey &&
-                    !event.metaKey &&
-                    !event.altKey
-                  )
-                    return
-                  event.preventDefault()
-                  event.stopPropagation()
-                  const value = recordedShortcut(event)
-                  if (!isMac && !event.ctrlKey && !event.altKey) {
-                    setError(
-                      t("请使用 {0} 加字母、数字、方向键或功能键。", [
-                        modifierHint,
-                      ])
-                    )
-                    return
-                  }
-                  if (!value) {
-                    if (
-                      !["Control", "Meta", "Alt", "Shift"].includes(event.key)
-                    )
+                    const value = recordedShortcut(event)
+                    if (!isMac && !event.ctrlKey && !event.altKey) {
                       setError(
                         t("请使用 {0} 加字母、数字、方向键或功能键。", [
                           modifierHint,
                         ])
                       )
-                    return
-                  }
-                  void save(key, value)
-                }}
-              >
-                {recording === key ? (
-                  <span>{t("请按组合键，Esc 取消…")}</span>
-                ) : (
-                  (snapshot.settings.shortcuts[key]
-                    ? shortcutDisplay(snapshot.settings.shortcuts[key], isMac)
-                        .text
-                    : null) || (
-                    <span>
-                      <span className="shortcut-empty-idle">{t("未设置")}</span>
-                      <span className="shortcut-empty-hint">
-                        {t("录入快捷键")}
-                      </span>
-                    </span>
-                  )
-                )}
-              </button>
-              {snapshot.settings.shortcuts[key] && recording !== key && (
-                <Button
-                  className="shortcut-clear"
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={busy}
-                  aria-label={t("清除{0}快捷键", [label])}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    void save(key, null)
+                      return
+                    }
+                    if (!value) {
+                      if (
+                        !["Control", "Meta", "Alt", "Shift"].includes(event.key)
+                      )
+                        setError(
+                          t("请使用 {0} 加字母、数字、方向键或功能键。", [
+                            modifierHint,
+                          ])
+                        )
+                      return
+                    }
+                    void save(key, value)
                   }}
                 >
-                  <X />
-                </Button>
-              )}
+                  {recording === key ? (
+                    <span>{t("请按组合键，Esc 取消…")}</span>
+                  ) : (
+                    (binding ? shortcutDisplay(binding, isMac).text : null) || (
+                      <span>
+                        <span className="shortcut-empty-idle">
+                          {t("未设置")}
+                        </span>
+                        <span className="shortcut-empty-hint">
+                          {t("录入快捷键")}
+                        </span>
+                      </span>
+                    )
+                  )}
+                </button>
+                {binding && recording !== key && (
+                  <Button
+                    className="shortcut-clear"
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={busy}
+                    aria-label={t("清除{0}快捷键", [label])}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      void save(key, null)
+                    }}
+                  >
+                    <X />
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
       {(error || snapshot.shortcut_error) && (
         <Alert variant="destructive">

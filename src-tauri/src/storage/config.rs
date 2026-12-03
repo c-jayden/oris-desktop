@@ -34,12 +34,15 @@ pub fn apply_environment_from(s: &mut Settings, resolve: &impl Fn(&str) -> Optio
     }
     if let Some(v) = value("ORIS_MINIMAX_VOICE_ID") {
         s.speech.voice_id = v;
+        s.speech.sync_from_active(&s.output_language);
     }
     if let Some(v) = value("ORIS_MINIMAX_SPEED").and_then(|v| v.parse().ok()) {
         s.speech.speed = v;
+        s.speech.sync_from_active(&s.output_language);
     }
     if let Some(v) = value("ORIS_MINIMAX_PITCH").and_then(|v| v.parse().ok()) {
         s.speech.pitch = v;
+        s.speech.sync_from_active(&s.output_language);
     }
     if let Some(v) = value("ORIS_SUMMARY_BASE_URL") {
         s.summary.base_url = v;
@@ -197,16 +200,39 @@ pub fn validate(s: &Settings) -> Result<(), String> {
     {
         return Err("语速范围为 0.5–2，声调 −12–12，音量 0–1".into());
     }
+    for (lang, profile) in &s.speech.profiles {
+        if !matches!(lang.as_str(), "zh" | "en") {
+            return Err("声音配置语言无效".into());
+        }
+        if !profile.speed.is_finite()
+            || !(0.5..=2.0).contains(&profile.speed)
+            || !(-12..=12).contains(&profile.pitch)
+        {
+            return Err("语速范围为 0.5–2，声调 −12–12，音量 0–1".into());
+        }
+        if profile.voice_id.len() > 256 || profile.voice_id.chars().any(char::is_control) {
+            return Err("音色标识无效".into());
+        }
+    }
     if s.retention_days > 365
         || s.merge_window_seconds > 60
         || !(15..=3600).contains(&s.idle_seconds)
     {
         return Err("保留天数或检测时间超出允许范围".into());
     }
-    if s.shortcuts.check_and_speak.is_some()
-        && s.shortcuts.check_and_speak == s.shortcuts.toggle_mute
-    {
-        return Err("两个全局热键不能使用同一个组合键".into());
+    let mut seen_shortcuts = std::collections::HashSet::new();
+    for binding in [
+        &s.shortcuts.check_and_speak,
+        &s.shortcuts.toggle_mute,
+        &s.shortcuts.toggle_pause,
+        &s.shortcuts.skip_current,
+        &s.shortcuts.replay_last,
+    ] {
+        if let Some(key) = binding.as_deref() {
+            if !seen_shortcuts.insert(key) {
+                return Err("全局热键不能使用同一个组合键".into());
+            }
+        }
     }
     if s.camera_device_id.is_empty()
         || s.camera_device_id.len() > 512
@@ -215,6 +241,7 @@ pub fn validate(s: &Settings) -> Result<(), String> {
         return Err("摄像头设备标识无效".into());
     }
     let tones = &s.speech.pronunciation_dict.tone;
+    let rules = &s.speech.pronunciation_dict.rules;
     if tones.len() > 100
         || tones.iter().any(|entry| {
             entry.len() > 512
@@ -222,6 +249,16 @@ pub fn validate(s: &Settings) -> Result<(), String> {
                 || entry
                     .split_once('/')
                     .is_none_or(|(from, to)| from.trim().is_empty() || to.trim().is_empty())
+        })
+        || rules.len() > 100
+        || rules.iter().any(|rule| {
+            !matches!(rule.scope.as_str(), "all" | "zh" | "en")
+                || rule.word.trim().is_empty()
+                || rule.pronunciation.trim().is_empty()
+                || rule.word.contains('/')
+                || rule.word.chars().any(char::is_control)
+                || rule.pronunciation.chars().any(char::is_control)
+                || rule.word.len() + 1 + rule.pronunciation.len() > 512
         })
     {
         return Err("发音词典最多 100 条，每条使用 原词/读法 格式，且不能包含换行".into());
@@ -238,6 +275,9 @@ pub fn validate(s: &Settings) -> Result<(), String> {
         }
     }
     Ok(())
+}
+pub fn temp_mute_active(s: &Settings, now: i64) -> bool {
+    s.muted_until.is_some_and(|until| until > now)
 }
 pub fn quiet_now(s: &Settings) -> bool {
     if !s.quiet_schedule_enabled || s.quiet_start == s.quiet_end {

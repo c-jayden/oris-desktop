@@ -103,7 +103,7 @@ export function PermissionList({
             item.status === "denied"
               ? t("用于通知和短信。当前后台访问受限。")
               : canTryCamera
-                ? t("可在“播报与在场”中测试，系统届时会检查权限。")
+                ? t("可在“在场感知”中测试，系统届时会检查权限。")
                 : item.reason
           const action =
             item.key === "camera" &&

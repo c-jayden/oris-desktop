@@ -234,6 +234,19 @@ impl AudioPlayer {
     }
 }
 
+pub fn output_device_connected(name: &str) -> bool {
+    if name.trim().is_empty() || name == "default" {
+        return true;
+    }
+    let host = cpal::default_host();
+    let Ok(devices) = host.output_devices() else {
+        return false;
+    };
+    devices
+        .filter_map(|device| device.name().ok())
+        .any(|candidate| candidate == name)
+}
+
 pub fn devices() -> Result<Vec<AudioDevice>, String> {
     let host = cpal::default_host();
     let default_name = host

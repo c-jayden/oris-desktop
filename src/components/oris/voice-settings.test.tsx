@@ -256,10 +256,28 @@ it("cancels parameter drafts and validates dictionary pairs before an explicit s
     speech: {
       base_url: "https://proxy.example.test/v1/t2a_v2",
       model: snapshot.settings.speech.model,
-      speed: 1.2,
-      pitch: -1,
+      speed: 1.1,
+      pitch: 0,
       volume: 1,
-      pronunciation_dict: { tone: ["ORIS/Oris", "品牌/pin2/pai2"] },
+      profiles: {
+        zh: {
+          voice_id: "Chinese (Mandarin)_Gentleman",
+          speed: 1.1,
+          pitch: 0,
+        },
+        en: {
+          voice_id: "English_Trustworthy_Man",
+          speed: 1.0,
+          pitch: -2,
+        },
+      },
+      pronunciation_dict: {
+        tone: [],
+        rules: [
+          { word: "ORIS", pronunciation: "Oris", scope: "all" },
+          { word: "品牌", pronunciation: "pin2/pai2", scope: "all" },
+        ],
+      },
     },
   })
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
@@ -629,4 +647,41 @@ it("plays directly even when an earlier sample is still queued", async () => {
   )
   expect(api.job).toHaveBeenCalledWith("old-preview", "skip")
   expect(api.sample).not.toHaveBeenCalled()
+})
+
+it("saves independent per-language voice profiles and headphone safety guard", async () => {
+  vi.mocked(api.voices).mockResolvedValue([
+    {
+      id: "system-fixture",
+      name: "清晰声音",
+      kind: "system",
+      language: "zh",
+      description: ["测试音色"],
+    },
+    {
+      id: "English_Calm",
+      name: "Calm English",
+      kind: "system",
+      language: "en",
+      description: ["English voice"],
+    },
+  ])
+  render(<VoiceSettings />)
+  expect(screen.getByText("中文参数：语速 1.1 · 音调 0")).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "English" }))
+  expect(screen.getByText("English参数：语速 1 · 音调 -2")).toBeVisible()
+  await choose("音色", "Calm English")
+  await waitFor(() =>
+    expect(api.settings).toHaveBeenCalledWith({
+      speech: {
+        profiles: {
+          en: { voice_id: "English_Calm", speed: 1, pitch: -2 },
+        },
+      },
+    })
+  )
+  fireEvent.click(screen.getByLabelText("仅在接入耳机或外接音频时自动播报"))
+  await waitFor(() =>
+    expect(api.settings).toHaveBeenCalledWith({ require_headphones: true })
+  )
 })

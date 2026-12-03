@@ -351,6 +351,31 @@ impl Core {
         self.changed();
         Ok(())
     }
+    pub async fn toggle_playback_pause(&self) -> Result<(), String> {
+        let (has_active, paused) = {
+            let rt = self.runtime.lock().await;
+            (
+                rt.playback.job_id.is_some(),
+                rt.user_paused || rt.playback.status == "paused",
+            )
+        };
+        if paused {
+            self.player_action("resume").await
+        } else if has_active {
+            self.player_action("pause").await
+        } else {
+            Ok(())
+        }
+    }
+    pub async fn replay_last_spoken(self: &Arc<Self>) -> Result<(), String> {
+        if self.runtime.lock().await.playback.job_id.is_some() {
+            return Err("已有内容正在播放，请先暂停或结束".into());
+        }
+        let Some(id) = self.db.last_completed_spoken_job().await? else {
+            return Err("暂无可重听的播报记录".into());
+        };
+        self.job_action(id, "replay".into(), false).await
+    }
 }
 // Automatic delivery does not depend on history protection or camera identity caches.
 pub fn automatic_block_reason(settings: &Settings, rt: &Runtime) -> Option<String> {
@@ -363,6 +388,9 @@ pub fn automatic_block_reason(settings: &Settings, rt: &Runtime) -> Option<Strin
     if rt.muted || settings.muted {
         return Some("已静音，消息继续积累".into());
     }
+    if config::temp_mute_active(settings, now_ms()) {
+        return Some("已临时静音，消息继续积累".into());
+    }
     if rt.user_paused {
         return Some("手动暂停".into());
     }
@@ -374,6 +402,20 @@ pub fn automatic_block_reason(settings: &Settings, rt: &Runtime) -> Option<Strin
     }
     if settings.pause_during_meetings && rt.presence.microphone_busy {
         return Some("麦克风正在使用，会议保护中".into());
+    }
+    if settings.pause_during_camera && rt.presence.camera_busy {
+        return Some("摄像头正在被其他应用使用，会议保护中".into());
+    }
+    if settings.respect_system_focus && rt.presence.focus_active {
+        return Some("系统专注模式已开启，消息继续积累".into());
+    }
+    if settings.require_headphones {
+        if settings.output_device != "default" && !rt.presence.output_device_available {
+            return Some("指定音频设备未连接，等待接入耳机后播报".into());
+        }
+        if settings.output_device == "default" && rt.presence.output_builtin_speaker {
+            return Some("当前为本机外放扬声器，等待接入耳机后播报".into());
+        }
     }
     if rt.presence.state != "present" {
         return Some(rt.presence.reason.clone());
@@ -404,6 +446,9 @@ pub fn gate(settings: &Settings, rt: &Runtime, job: &Job, _legacy_private: bool)
     }
     if rt.muted || settings.muted {
         return Some("已静音，消息继续积累".into());
+    }
+    if config::temp_mute_active(settings, now_ms()) {
+        return Some("已临时静音，消息继续积累".into());
     }
     if rt.user_paused {
         return Some("手动暂停".into());

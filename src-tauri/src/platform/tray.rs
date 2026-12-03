@@ -1,20 +1,34 @@
 //! Native status menu, independent from the client window and Tauri runtime.
 use std::{cell::RefCell, sync::Arc};
 use tray_icon::{
-    menu::{Menu, MenuEvent, MenuItem},
+    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
     Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
 };
 #[derive(Clone, Copy)]
 pub enum Action {
     Open,
     Check,
+    Pause,
+    Skip,
+    ReplayLast,
     Mute,
+    Mute30m,
+    Mute1h,
+    MuteToday,
     Stop,
+}
+#[derive(Clone, PartialEq, Eq)]
+pub struct TrayStatus {
+    pub language: String,
+    pub count: u64,
+    pub status_line: String,
+    pub active_playback: bool,
+    pub paused: bool,
+    pub muted: bool,
 }
 struct State {
     tray: TrayIcon,
-    language: String,
-    pending: bool,
+    status: TrayStatus,
     development: bool,
 }
 thread_local! {static STATE:RefCell<Option<State>>=const{RefCell::new(None)};}
@@ -25,7 +39,9 @@ fn text(language: &str, zh: &str, en: &str) -> String {
         zh.into()
     }
 }
-fn menu(language: &str, development: bool) -> Result<Menu, String> {
+fn menu(status: &TrayStatus, development: bool) -> Result<Menu, String> {
+    let language = &status.language;
+    let summary = MenuItem::with_id("status", &status.status_line, false, None);
     let open = MenuItem::with_id(
         "show",
         text(
@@ -50,20 +66,69 @@ fn menu(language: &str, development: bool) -> Result<Menu, String> {
         true,
         None,
     );
+    let pause = MenuItem::with_id(
+        "pause",
+        if status.paused {
+            text(language, "继续播报", "Resume speech")
+        } else {
+            text(language, "暂停播报", "Pause speech")
+        },
+        status.active_playback || status.paused,
+        None,
+    );
+    let skip = MenuItem::with_id(
+        "skip",
+        text(language, "跳过当前播报", "Skip current speech"),
+        status.active_playback,
+        None,
+    );
     let mute = MenuItem::with_id(
         "mute",
-        text(language, "静音 / 恢复播报", "Mute / resume speech"),
+        if status.muted {
+            text(language, "取消静音并恢复播报", "Unmute and resume speech")
+        } else {
+            text(language, "静音", "Mute")
+        },
         true,
         None,
     );
+    let mute_30m = MenuItem::with_id(
+        "mute_30m",
+        text(language, "30 分钟", "For 30 minutes"),
+        true,
+        None,
+    );
+    let mute_1h = MenuItem::with_id(
+        "mute_1h",
+        text(language, "1 小时", "For 1 hour"),
+        true,
+        None,
+    );
+    let mute_today = MenuItem::with_id(
+        "mute_today",
+        text(language, "直到今天结束", "Until end of today"),
+        true,
+        None,
+    );
+    let temp_mute = Submenu::with_items(
+        text(language, "临时静音", "Mute temporarily"),
+        true,
+        &[&mute_30m, &mute_1h, &mute_today],
+    )
+    .map_err(|_| "Cannot construct temporary mute submenu".to_string())?;
     let stop = MenuItem::with_id(
         "stop",
         text(language, "停止后台", "Stop background"),
         true,
         None,
     );
-    Menu::with_items(&[&open, &check, &mute, &stop])
-        .map_err(|_| "Cannot construct native status menu".into())
+    let sep1 = PredefinedMenuItem::separator();
+    let sep2 = PredefinedMenuItem::separator();
+    let sep3 = PredefinedMenuItem::separator();
+    Menu::with_items(&[
+        &summary, &sep1, &open, &check, &pause, &skip, &sep2, &mute, &temp_mute, &sep3, &stop,
+    ])
+    .map_err(|_| "Cannot construct native status menu".into())
 }
 fn icon(pending: bool) -> Result<Icon, String> {
     let bytes: &[u8] = if pending {
@@ -106,7 +171,12 @@ pub fn initialize(
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| match event.id.as_ref() {
         "show" => menus(Action::Open),
         "check" => menus(Action::Check),
+        "pause" => menus(Action::Pause),
+        "skip" => menus(Action::Skip),
         "mute" => menus(Action::Mute),
+        "mute_30m" => menus(Action::Mute30m),
+        "mute_1h" => menus(Action::Mute1h),
+        "mute_today" => menus(Action::MuteToday),
         "stop" => menus(Action::Stop),
         _ => {}
     }));
@@ -124,9 +194,17 @@ pub fn initialize(
             callback(Action::Open);
         }
     }));
+    let initial = TrayStatus {
+        language: language.into(),
+        count: 0,
+        status_line: text(language, "状态：就绪", "Status: Ready"),
+        active_playback: false,
+        paused: false,
+        muted: false,
+    };
     let tray = TrayIconBuilder::new()
         .with_id("oris-service")
-        .with_menu(Box::new(menu(language, development)?))
+        .with_menu(Box::new(menu(&initial, development)?))
         .with_icon(icon(false)?)
         .with_icon_as_template(true)
         .with_menu_on_left_click(!cfg!(target_os = "macos"))
@@ -140,37 +218,40 @@ pub fn initialize(
     STATE.with(|state| {
         *state.borrow_mut() = Some(State {
             tray,
-            language: language.into(),
-            pending: false,
+            status: initial,
             development,
         })
     });
     Ok(())
 }
-pub fn update(language: &str, count: u64) -> Result<(), String> {
+pub fn update(next: TrayStatus) -> Result<(), String> {
     STATE.with(|state| {
         let mut state = state.borrow_mut();
         let state = state.as_mut().ok_or("Status icon is not ready")?;
-        if state.language != language {
+        let menu_changed = state.status.language != next.language
+            || state.status.status_line != next.status_line
+            || state.status.active_playback != next.active_playback
+            || state.status.paused != next.paused
+            || state.status.muted != next.muted;
+        if menu_changed {
             state
                 .tray
-                .set_menu(Some(Box::new(menu(language, state.development)?)));
-            state.language = language.into();
+                .set_menu(Some(Box::new(menu(&next, state.development)?)));
         }
-        if state.pending != (count > 0) {
+        if (state.status.count > 0) != (next.count > 0) {
             state
                 .tray
-                .set_icon_with_as_template(Some(icon(count > 0)?), count == 0)
+                .set_icon_with_as_template(Some(icon(next.count > 0)?), next.count == 0)
                 .map_err(|_| "Cannot update status icon")?;
-            state.pending = count > 0;
         }
         let label = if state.development {
-            format!("ORIS QA · {count}")
-        } else if language == "en" {
-            format!("ORIS · {count} messages not fully spoken")
+            format!("ORIS QA · {}", next.count)
+        } else if next.language == "en" {
+            format!("ORIS · {} · {} pending", next.status_line, next.count)
         } else {
-            format!("ORIS · {count} 条消息尚未播完")
+            format!("ORIS · {} · {} 条尚未播完", next.status_line, next.count)
         };
+        state.status = next;
         state
             .tray
             .set_tooltip(Some(label))

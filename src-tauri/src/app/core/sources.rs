@@ -454,7 +454,8 @@ impl Core {
                     .speech
                     .for_site(kind.trim_start_matches("minimax_"))?;
                 let signature = voice_test_signature(&candidate);
-                let result = services::test_minimax(&candidate.speech).await?;
+                let result =
+                    services::test_minimax(&candidate.speech, &candidate.output_language).await?;
                 self.db
                     .set_meta(
                         &format!("voice_site_test:{}", candidate.speech.credential()),
@@ -465,7 +466,8 @@ impl Core {
             }
             "minimax" => {
                 let signature = voice_test_signature(&settings);
-                let result = services::test_minimax(&settings.speech).await;
+                let result =
+                    services::test_minimax(&settings.speech, &settings.output_language).await;
                 self.db
                     .set_meta(
                         &format!("voice_site_test:{}", settings.speech.credential()),

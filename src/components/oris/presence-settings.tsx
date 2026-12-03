@@ -65,7 +65,7 @@ export function PresenceSettings({
   }
   return (
     <>
-      {!guided && <h2 className="section-heading">{t("播报与在场")}</h2>}
+      {!guided && <h2 className="section-heading">{t("在场感知")}</h2>}
       <p className="section-description">
         {t("自动模式下，离开时暂缓播报，回来后补播。")}
       </p>

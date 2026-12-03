@@ -317,6 +317,18 @@ impl Database {
             *cache.lock().unwrap_or_else(|error|error.into_inner())=Some((version,counts.clone()));Ok(counts)
         }).await
     }
+    pub async fn last_completed_spoken_job(&self) -> Result<Option<String>, String> {
+        self.call(|conn| {
+            conn.query_row(
+                "SELECT id FROM jobs WHERE status='completed' AND COALESCE(json_extract(data,'$.deleted'),0)=0 AND json_extract(data,'$.replay_of') IS NULL AND length(trim(COALESCE(json_extract(data,'$.text'),'')))>0 ORDER BY COALESCE(json_extract(data,'$.updated_at'),created_at) DESC, id DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(error)
+        })
+        .await
+    }
 }
 
 #[cfg(test)]

@@ -36,12 +36,44 @@ impl Core {
     }
     pub async fn toggle_muted(&self) -> Result<(), String> {
         let _control = self.settings_control.lock().await;
-        let muted = self.runtime.lock().await.muted;
+        let settings = self.settings.read().await.clone();
+        let muted =
+            self.runtime.lock().await.muted || config::temp_mute_active(&settings, now_ms());
         self.request_mute(!muted);
         if !muted {
             self.mute_immediately().await;
         }
-        self.update_settings_locked(json!({"muted":!muted}), None)
+        self.update_settings_locked(json!({"muted":!muted,"muted_until":null}), None)
+            .await?;
+        Ok(())
+    }
+    pub async fn mute_for_minutes(&self, minutes: i64) -> Result<(), String> {
+        let until = now_ms() + minutes.max(1) * 60_000;
+        self.player.stop_now();
+        self.update_settings(json!({"muted":false,"muted_until":until}))
+            .await?;
+        Ok(())
+    }
+    pub async fn mute_until_end_of_day(&self) -> Result<(), String> {
+        use chrono::{Datelike, Local, TimeZone};
+        let now = Local::now();
+        let tomorrow = now
+            .date_naive()
+            .succ_opt()
+            .unwrap_or_else(|| now.date_naive());
+        let midnight = tomorrow
+            .and_hms_opt(0, 0, 0)
+            .and_then(|dt| Local.from_local_datetime(&dt).earliest())
+            .map(|dt| dt.timestamp_millis())
+            .unwrap_or_else(|| now_ms() + 8 * 3_600_000);
+        let until = if midnight <= now_ms() {
+            now_ms() + 8 * 3_600_000
+        } else {
+            let _ = (now.year(), now.month());
+            midnight
+        };
+        self.player.stop_now();
+        self.update_settings(json!({"muted":false,"muted_until":until}))
             .await?;
         Ok(())
     }
@@ -99,7 +131,7 @@ impl Core {
             any(target_os = "macos", target_os = "windows"),
             feature = "isolated-release"
         ))]
-        let base = if self.db.files.is_some() {
+        let mut base = if self.db.files.is_some() {
             self.db.settings().await?
         } else {
             guard.clone()
@@ -108,14 +140,59 @@ impl Core {
             any(target_os = "macos", target_os = "windows"),
             feature = "isolated-release"
         )))]
-        let base = guard.clone();
-        let mut value = serde_json::to_value(base).map_err(|e| e.to_string())?;
+        let mut base = guard.clone();
+        base.speech.sync_from_active(&base.output_language);
+        let language_changed = patch
+            .get("output_language")
+            .and_then(Value::as_str)
+            .is_some_and(|lang| lang != base.output_language);
+        let top_voice_patched = patch.pointer("/speech/voice_id").is_some();
+        let top_speed_patched = patch.pointer("/speech/speed").is_some();
+        let top_pitch_patched = patch.pointer("/speech/pitch").is_some();
+        let patched_profile_langs: Vec<String> = patch
+            .pointer("/speech/profiles")
+            .and_then(Value::as_object)
+            .map(|map| map.keys().cloned().collect())
+            .unwrap_or_default();
+        let rules_patched = patch.pointer("/speech/pronunciation_dict/rules").is_some();
+        let tone_patched = patch.pointer("/speech/pronunciation_dict/tone").is_some();
+        let explicit_unmute = patch.get("muted").and_then(Value::as_bool) == Some(false)
+            && patch.get("muted_until").is_none();
+        let mut value = serde_json::to_value(&base).map_err(|e| e.to_string())?;
         // Preserve an immediate mute even if an earlier persistence attempt failed.
         value["muted"] = json!(self.runtime.lock().await.muted);
         deep_merge(&mut value, patch);
         value["paused"] = json!(false);
         value["quiet"] = json!(false);
-        let persisted: Settings = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        let mut persisted: Settings = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        if explicit_unmute {
+            persisted.muted_until = None;
+        }
+        if rules_patched && !tone_patched {
+            persisted.speech.pronunciation_dict.tone.clear();
+        } else if tone_patched && !rules_patched {
+            persisted.speech.pronunciation_dict.rules.clear();
+        }
+        persisted.speech.ensure_profiles(&persisted.output_language);
+        let active_lang = persisted.output_language.clone();
+        let active_profile_patched = patched_profile_langs.iter().any(|l| l == &active_lang);
+        if language_changed && !top_voice_patched && !top_speed_patched && !top_pitch_patched {
+            persisted.speech.apply_language_profile(&active_lang);
+        } else if active_profile_patched {
+            let profile = persisted.speech.profile_for(&active_lang);
+            if !top_voice_patched {
+                persisted.speech.voice_id = profile.voice_id;
+            }
+            if !top_speed_patched {
+                persisted.speech.speed = profile.speed;
+            }
+            if !top_pitch_patched {
+                persisted.speech.pitch = profile.pitch;
+            }
+            persisted.speech.sync_from_active(&active_lang);
+        } else if top_voice_patched || top_speed_patched || top_pitch_patched {
+            persisted.speech.sync_from_active(&active_lang);
+        }
         let mut new = persisted.clone();
         #[cfg(all(
             any(target_os = "macos", target_os = "windows"),
@@ -202,9 +279,13 @@ impl Core {
         if update_shortcuts {
             self.runtime.lock().await.shortcut_error = None;
         }
+        let now = now_ms();
+        let temp_mute_started =
+            !config::temp_mute_active(&old, now) && config::temp_mute_active(&new, now);
         if serde_json::to_value(&old.speech).ok() != serde_json::to_value(&new.speech).ok()
             || old.output_language != new.output_language
             || (new.muted && (mute_changed || !old.muted))
+            || temp_mute_started
             || old.presence_enabled != new.presence_enabled
             || old.quiet_schedule_enabled != new.quiet_schedule_enabled
             || old.quiet_start != new.quiet_start
@@ -212,7 +293,11 @@ impl Core {
             || old.camera_assist_enabled != new.camera_assist_enabled
             || old.idle_seconds != new.idle_seconds
             || old.camera_device_id != new.camera_device_id
+            || old.output_device != new.output_device
             || (!old.pause_during_meetings && new.pause_during_meetings)
+            || (!old.pause_during_camera && new.pause_during_camera)
+            || (!old.respect_system_focus && new.respect_system_focus)
+            || (!old.require_headphones && new.require_headphones)
         {
             self.player.stop_now();
             self.requeue_active("播报规则已改变，等待条件满足").await?;

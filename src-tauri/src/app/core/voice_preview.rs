@@ -13,9 +13,18 @@ impl Core {
             return Ok("stopped".into());
         }
         let mut settings = self.settings.read().await.clone();
-        if site != "active" {
-            settings.speech = settings.speech.for_site(site)?;
-        }
+        let preview_language = if let Some(lang) = site.strip_prefix("lang_") {
+            if !matches!(lang, "zh" | "en") {
+                return Err("Unsupported preview language".into());
+            }
+            settings.speech = settings.speech.for_language(lang);
+            lang.to_owned()
+        } else {
+            if site != "active" {
+                settings.speech = settings.speech.for_site(site)?;
+            }
+            settings.output_language.clone()
+        };
         if settings.muted || settings.speech.volume <= 0.0 {
             return Err("请先取消静音并调高播报音量".into());
         }
@@ -23,7 +32,9 @@ impl Core {
         if let Some((_, previous)) = self.preview.lock().await.replace((id, player.clone())) {
             previous.stop_now();
         }
-        let result = self.play_preview(id, &settings, player).await;
+        let result = self
+            .play_preview(id, &settings, &preview_language, player)
+            .await;
         let mut slot = self.preview.lock().await;
         if slot.as_ref().is_some_and(|(current, _)| *current == id) {
             slot.take();
@@ -34,15 +45,16 @@ impl Core {
         &self,
         id: uuid::Uuid,
         settings: &Settings,
+        preview_language: &str,
         player: speech::AudioPlayer,
     ) -> Result<String, String> {
         let signature = super::sources::voice_test_signature(settings);
-        let greeting = if settings.output_language == "en" {
+        let greeting = if preview_language == "en" {
             "Hello, this is ORIS."
         } else {
             "你好，我是 ORIS。"
         };
-        let bytes = services::synthesize(&settings.speech, greeting).await?;
+        let bytes = services::synthesize(&settings.speech, preview_language, greeting).await?;
         let device = settings.output_device.clone();
         let volume = settings.speech.volume;
         let prepared = player.clone();

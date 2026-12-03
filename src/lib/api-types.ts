@@ -79,6 +79,20 @@ export interface PermissionReport {
   full_disk_detail: string
 }
 
+export type PronunciationScope = "all" | "zh" | "en"
+
+export interface PronunciationRule {
+  word: string
+  pronunciation: string
+  scope: PronunciationScope
+}
+
+export interface SpeechProfile {
+  voice_id: string
+  speed: number
+  pitch: number
+}
+
 export interface Settings {
   output_language: "zh" | "en"
   theme: "light" | "dark" | "system"
@@ -92,7 +106,8 @@ export interface Settings {
     speed: number
     pitch: number
     volume: number
-    pronunciation_dict: { tone: string[] }
+    pronunciation_dict: { tone: string[]; rules?: PronunciationRule[] }
+    profiles?: Partial<Record<"zh" | "en", SpeechProfile>>
   }
   summary: { base_url: string; model: string; context_tokens?: number }
   server: { enabled: boolean; host: string; port: number }
@@ -100,9 +115,13 @@ export interface Settings {
   presence_enabled: boolean
   camera_assist_enabled: boolean
   muted: boolean
+  muted_until?: number | null
   shortcuts: {
     check_and_speak: string | null
     toggle_mute: string | null
+    toggle_pause?: string | null
+    skip_current?: string | null
+    replay_last?: string | null
   }
   paused: boolean
   quiet: boolean
@@ -110,6 +129,9 @@ export interface Settings {
   quiet_start: string
   quiet_end: string
   pause_during_meetings: boolean
+  pause_during_camera?: boolean
+  respect_system_focus?: boolean
+  require_headphones?: boolean
   retention_days: number
   merge_window_seconds: number
   idle_seconds: number
@@ -317,6 +339,10 @@ export interface AutomationRun {
 
 export interface Presence {
   output_muted?: boolean
+  output_builtin_speaker?: boolean
+  output_device_available?: boolean
+  focus_active?: boolean
+  focus_status?: string
   state: string
   identity_valid: boolean
   identity_expires_at: number | null

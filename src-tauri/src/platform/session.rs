@@ -83,7 +83,19 @@ impl NativeHost {
                         core.check_and_speak().await
                     }
                 }
+                tray::Action::Pause => core.toggle_playback_pause().await,
+                tray::Action::Skip => core.player_action("skip").await,
+                tray::Action::ReplayLast => {
+                    if native::session_blocked() {
+                        Err("User session is inactive".into())
+                    } else {
+                        core.replay_last_spoken().await
+                    }
+                }
                 tray::Action::Mute => core.toggle_muted().await,
+                tray::Action::Mute30m => core.mute_for_minutes(30).await,
+                tray::Action::Mute1h => core.mute_for_minutes(60).await,
+                tray::Action::MuteToday => core.mute_until_end_of_day().await,
                 tray::Action::Stop => {
                     core.begin_shutdown().await;
                     let _ = host.stop.send(true);
@@ -116,15 +128,43 @@ impl NativeHost {
             let _=host.dispatch(Box::new(move||{
                 let tray_callback=weak.clone();let tray=tray::initialize(&settings.output_language,!result_host.launch.installed,Arc::new(move|action|{if let Some(host)=tray_callback.upgrade(){host.action(action);}}));
                 result_host.tray_ready.store(tray.is_ok(),Ordering::SeqCst);
-                let callback=weak.clone();let shortcut=shortcuts::initialize(Arc::new(move|action|{if let Some(host)=callback.upgrade(){host.action(match action{shortcuts::Action::Check=>tray::Action::Check,shortcuts::Action::Mute=>tray::Action::Mute});}})).and_then(|_|shortcuts::replace(shortcuts::bindings(&settings.shortcuts)?).map(|_|()));
+                let callback=weak.clone();let shortcut=shortcuts::initialize(Arc::new(move|action|{if let Some(host)=callback.upgrade(){host.action(match action{shortcuts::Action::Check=>tray::Action::Check,shortcuts::Action::Mute=>tray::Action::Mute,shortcuts::Action::TogglePause=>tray::Action::Pause,shortcuts::Action::Skip=>tray::Action::Skip,shortcuts::Action::ReplayLast=>tray::Action::ReplayLast});}})).and_then(|_|shortcuts::replace(shortcuts::bindings(&settings.shortcuts)?).map(|_|()));
                 result_host.shortcuts_ready.store(shortcut.is_ok(),Ordering::SeqCst);
                 if let Some(core)=result_host.core(){let executor=core.executor.clone();executor.spawn(async move{let mut rt=core.runtime.lock().await;if tray.is_err(){rt.host_errors.insert("tray".into(),"Status icon unavailable".into());}
                 if let Err(error)=shortcut{rt.shortcut_error=Some(error);rt.host_errors.insert("shortcuts".into(),"Native shortcuts unavailable".into());}drop(rt);core.runtime_changed();});}
             }));
             loop {
                 if owned.is_stopping(){break;}
-                let language=owned.settings.read().await.output_language.clone();let count=owned.db.unspoken_count().await.unwrap_or(0);let current=host.clone();
-                let _=host.dispatch(Box::new(move||{if current.tray_ready.load(Ordering::SeqCst)&&tray::update(&language,count).is_err(){log::warn!("TRAY_UPDATE_FAILED; detail=redacted");}}));
+                let settings=owned.settings.read().await.clone();
+                let count=owned.db.unspoken_count().await.unwrap_or(0);
+                let rt=owned.runtime.lock().await;
+                let now=crate::domain::model::now_ms();
+                let temp_muted=crate::storage::config::temp_mute_active(&settings,now);
+                let muted=rt.muted||settings.muted||temp_muted;
+                let active_playback=rt.playback.job_id.is_some();
+                let paused=rt.user_paused||rt.playback.status=="paused";
+                let block=crate::app::core::automatic_block_reason(&settings,&rt);
+                let status_line=if settings.output_language=="en"{
+                    if temp_muted{"Temporarily muted".into()}
+                    else if muted{"Muted".into()}
+                    else if active_playback&&!paused{"Speaking".into()}
+                    else if paused{"Paused".into()}
+                    else if block.is_some(){"Holding speech".into()}
+                    else if count>0{format!("Ready · {count} pending")}
+                    else{"Ready".into()}
+                } else {
+                    if temp_muted{"状态：临时静音中".into()}
+                    else if muted{"状态：已静音".into()}
+                    else if active_playback&&!paused{"状态：播报中".into()}
+                    else if paused{"状态：已暂停".into()}
+                    else if let Some(reason)=block{format!("状态：{reason}")}
+                    else if count>0{format!("状态：在场 · {count} 条待播")}
+                    else{"状态：在场".into()}
+                };
+                drop(rt);
+                let tray_status=tray::TrayStatus{language:settings.output_language,count,status_line,active_playback,paused,muted};
+                let current=host.clone();
+                let _=host.dispatch(Box::new(move||{if current.tray_ready.load(Ordering::SeqCst)&&tray::update(tray_status).is_err(){log::warn!("TRAY_UPDATE_FAILED; detail=redacted");}}));
                 tokio::select!{_=owned.tray_changed.notified()=>{},_=tokio::time::sleep(Duration::from_secs(1))=>{}}
             }
         });

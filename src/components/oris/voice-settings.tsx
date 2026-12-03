@@ -184,7 +184,30 @@ function VoiceSettingsForm({
       selectSite(null)
     }
   }
-  const [voice, setVoice] = useState(snapshot.settings.speech.voice_id)
+  const activeLanguage: "zh" | "en" = snapshot.settings.output_language ?? "zh"
+  const [selectedProfileLang, setSelectedProfileLang] = useState<
+    "zh" | "en" | null
+  >(null)
+  const editingLang = selectedProfileLang ?? activeLanguage
+  const defaultProfileFor = (lang: "zh" | "en") =>
+    lang === "en"
+      ? { voice_id: "English_Trustworthy_Man", speed: 1.0, pitch: -2 }
+      : { voice_id: "Chinese (Mandarin)_Gentleman", speed: 1.1, pitch: 0 }
+  const savedProfileFor = (lang: "zh" | "en") =>
+    lang === activeLanguage
+      ? {
+          voice_id: snapshot.settings.speech.voice_id,
+          speed: snapshot.settings.speech.speed,
+          pitch: snapshot.settings.speech.pitch,
+        }
+      : (snapshot.settings.speech.profiles?.[lang] ?? defaultProfileFor(lang))
+  const [voiceDrafts, setVoiceDrafts] = useState<
+    Partial<Record<"zh" | "en", string>>
+  >({})
+  const editingProfile = savedProfileFor(editingLang)
+  const voice = voiceDrafts[editingLang] ?? editingProfile.voice_id
+  const setVoice = (next: string) =>
+    setVoiceDrafts((prev) => ({ ...prev, [editingLang]: next }))
   const [output, setOutput] = useState(snapshot.settings.output_device)
   const [secret, setSecret] = useState("")
   const secretDraft = useRef("")
@@ -394,6 +417,8 @@ function VoiceSettingsForm({
           <VoiceParameters
             key={editorSession}
             speech={snapshot.settings.speech}
+            activeLanguage={activeLanguage}
+            initialLanguage={editingLang}
             revision={snapshot.settings_revision}
             saving={saving > 0}
             save={saveParameters}
@@ -429,6 +454,17 @@ function VoiceSettingsForm({
                   }
                 />
               )}
+              <Preference
+                label={t("仅在接入耳机或外接音频时自动播报")}
+                description={t(
+                  "切回本机外放扬声器或指定耳机断开时自动暂缓并积累消息，连回后汇总播报。"
+                )}
+                checked={snapshot.settings.require_headphones ?? false}
+                disabled={pending.has("settings")}
+                onChange={(value) =>
+                  void saveSettings({ require_headphones: value })
+                }
+              />
               {deviceError && (
                 <p className="form-hint text-destructive" role="alert">
                   {t("设备列表未能读取：")}
@@ -507,14 +543,49 @@ function VoiceSettingsForm({
           )}
           {!switching && !guided && (
             <>
+              <div className="voice-lang-bar">
+                <div
+                  className="minimax-sites"
+                  role="group"
+                  aria-label={t("播报语言档位")}
+                >
+                  <span>{t("语言档位")}</span>
+                  {(["zh", "en"] as const).map((lang) => (
+                    <button
+                      type="button"
+                      key={lang}
+                      aria-pressed={editingLang === lang}
+                      disabled={saving > 0 || pending.has("test-minimax")}
+                      onClick={() =>
+                        setSelectedProfileLang(
+                          lang === activeLanguage ? null : lang
+                        )
+                      }
+                    >
+                      {lang === "zh" ? t("中文") : "English"}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <VoicePicker
-                language={snapshot.settings.output_language ?? "zh"}
-                key={`${snapshot.settings.output_language}:${snapshot.settings.speech.base_url}:${origin}:${snapshot.secret_status.minimax}:${voiceRevision}`}
+                language={editingLang}
+                key={`${editingLang}:${snapshot.settings.speech.base_url}:${origin}:${snapshot.secret_status.minimax}:${voiceRevision}`}
                 value={voice}
                 onChange={(value) => {
                   setVoice(value)
                   void enqueue("voice", () =>
-                    api.settings({ speech: { voice_id: value } })
+                    editingLang === activeLanguage
+                      ? api.settings({ speech: { voice_id: value } })
+                      : api.settings({
+                          speech: {
+                            profiles: {
+                              [editingLang]: {
+                                ...editingProfile,
+                                voice_id: value,
+                              },
+                            },
+                          },
+                        })
                   )
                 }}
                 configured={snapshot.secret_status.minimax}
@@ -527,6 +598,28 @@ function VoiceSettingsForm({
                   !!errors.key
                 }
               />
+              <div className="voice-profile-meta">
+                <span>
+                  {t("{0}参数：语速 {1} · 音调 {2}", [
+                    editingLang === "zh" ? t("中文") : "English",
+                    editingProfile.speed,
+                    editingProfile.pitch,
+                  ])}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={saving > 0 || pending.has("test-minimax")}
+                  onClick={(event) => {
+                    sheetOrigin.current = event.currentTarget
+                    setPanel("parameters")
+                    changeOpen(true)
+                  }}
+                >
+                  {t("调整语速与音调")}
+                </Button>
+              </div>
             </>
           )}
           <TextField
@@ -734,7 +827,18 @@ function VoiceSettingsForm({
                         if (kind === "key") saveKey()
                         else if (kind === "voice")
                           void enqueue("voice", () =>
-                            api.settings({ speech: { voice_id: voice } })
+                            editingLang === activeLanguage
+                              ? api.settings({ speech: { voice_id: voice } })
+                              : api.settings({
+                                  speech: {
+                                    profiles: {
+                                      [editingLang]: {
+                                        ...editingProfile,
+                                        voice_id: voice,
+                                      },
+                                    },
+                                  },
+                                })
                           )
                         else
                           void enqueue("output", () =>
@@ -752,7 +856,7 @@ function VoiceSettingsForm({
                   variant="ghost"
                   disabled={saving > 0}
                   onClick={() => {
-                    setVoice(snapshot.settings.speech.voice_id)
+                    setVoiceDrafts({})
                     setOutput(snapshot.settings.output_device)
                     secretDraft.current = ""
                     keyRevision.current = Math.max(

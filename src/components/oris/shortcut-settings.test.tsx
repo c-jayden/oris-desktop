@@ -41,6 +41,9 @@ afterEach(() => {
   previewSnapshot.settings.shortcuts = {
     check_and_speak: null,
     toggle_mute: null,
+    toggle_pause: null,
+    skip_current: null,
+    replay_last: null,
   }
 })
 it("immediately saves only the recorded field and keeps modifier identity", async () => {
@@ -199,4 +202,21 @@ it("renders existing and newly saved Mac bindings as symbols without changing re
     if (original) Object.defineProperty(navigator, "platform", original)
     else Reflect.deleteProperty(navigator, "platform")
   }
+})
+
+it("records skip, pause and replay shortcuts independently", async () => {
+  render(<ShortcutSettings />)
+  const skip = screen.getByRole("button", { name: /^录入跳过当前播报快捷键/ })
+  fireEvent.click(skip)
+  fireEvent.keyDown(skip, {
+    key: "ArrowRight",
+    code: "ArrowRight",
+    ctrlKey: true,
+    altKey: true,
+  })
+  await waitFor(() =>
+    expect(api.settings).toHaveBeenCalledWith({
+      shortcuts: { skip_current: "Control+Alt+Right" },
+    })
+  )
 })

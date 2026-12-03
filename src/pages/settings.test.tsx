@@ -336,3 +336,24 @@ it("does not present a superseded camera match as current presence", async () =>
   ).toBeVisible()
   expect(screen.queryByText("已确认你仍在电脑前。")).toBeNull()
 })
+
+it("supports temporary mute presets and camera meeting protection in quiet rules", async () => {
+  render(
+    <WorkspaceProvider>
+      <SettingsPage initialSection="quiet" />
+    </WorkspaceProvider>
+  )
+  fireEvent.click(await screen.findByRole("button", { name: "30 分钟" }))
+  await waitFor(() =>
+    expect(api.settings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        muted: false,
+        muted_until: expect.any(Number),
+      })
+    )
+  )
+  fireEvent.click(screen.getByLabelText("摄像头被其他应用占用时暂缓播报"))
+  await waitFor(() =>
+    expect(api.settings).toHaveBeenCalledWith({ pause_during_camera: false })
+  )
+})

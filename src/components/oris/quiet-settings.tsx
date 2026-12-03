@@ -1,12 +1,13 @@
-import { t } from "@/lib/i18n"
+import { appLocale, t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
-// Configure mute, meeting protection, quiet hours and the ordinary-message merge delay.
+// Configure mute, temporary mute, meeting protection, quiet hours and the ordinary-message merge delay.
 import {
   BusyButton,
   NumberField,
   Preference,
   TextField,
 } from "@/components/oris/form-controls"
+import { Button } from "@/components/ui/button"
 import { FieldGroup } from "@/components/ui/field"
 import { api } from "@/lib/api"
 import { useWorkspace } from "@/lib/workspace"
@@ -19,6 +20,17 @@ export function QuietSettings() {
   const [start, setStart] = useState(snapshot.settings.quiet_start)
   const [end, setEnd] = useState(snapshot.settings.quiet_end)
   const [merge, setMerge] = useState(snapshot.settings.merge_window_seconds)
+  const mutedUntil = snapshot.settings.muted_until ?? null
+  const [now] = useState(() => Date.now())
+  const tempMuted = mutedUntil !== null && mutedUntil > now
+  const setTempMute = (until: number | null, message: string) => {
+    void saveSettings({ muted: false, muted_until: until }, message)
+  }
+  const endOfTodayMs = () => {
+    const next = new Date()
+    next.setHours(24, 0, 0, 0)
+    return next.getTime()
+  }
   return (
     <>
       <h2 className="section-heading">{t("打扰规则")}</h2>
@@ -34,6 +46,61 @@ export function QuietSettings() {
         }}
         disabled={pending.has("mute")}
       />
+      <div className="mt-2 mb-4 flex flex-wrap items-center gap-2">
+        <span className="form-hint">{t("临时静音")}</span>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={pending.has("settings")}
+          onClick={() =>
+            setTempMute(Date.now() + 30 * 60_000, t("已临时静音 30 分钟"))
+          }
+        >
+          {t("30 分钟")}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={pending.has("settings")}
+          onClick={() =>
+            setTempMute(Date.now() + 60 * 60_000, t("已临时静音 1 小时"))
+          }
+        >
+          {t("1 小时")}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={pending.has("settings")}
+          onClick={() => setTempMute(endOfTodayMs(), t("已临时静音至今天结束"))}
+        >
+          {t("直到今天结束")}
+        </Button>
+        {tempMuted && mutedUntil && (
+          <>
+            <span className="form-hint">
+              {t("暂缓至 {0}", [
+                new Date(mutedUntil).toLocaleTimeString(appLocale(), {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                }),
+              ])}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={pending.has("settings")}
+              onClick={() => setTempMute(null, t("已取消临时静音"))}
+            >
+              {t("取消临时静音")}
+            </Button>
+          </>
+        )}
+      </div>
       <Preference
         label={t("会议期间暂缓播报")}
         description={t("检测到麦克风使用时暂缓播报；也可手动静音。")}
@@ -43,6 +110,30 @@ export function QuietSettings() {
         }}
         disabled={pending.has("settings")}
       />
+      <Preference
+        label={t("摄像头被其他应用占用时暂缓播报")}
+        description={t("闭麦听会或视频通话时自动暂缓，避免突然出声。")}
+        checked={snapshot.settings.pause_during_camera ?? true}
+        onChange={(value) => {
+          void saveSettings({ pause_during_camera: value })
+        }}
+        disabled={pending.has("settings")}
+      />
+      {snapshot.capabilities?.platform === "macos" && (
+        <Preference
+          label={t("跟随系统专注模式")}
+          description={
+            snapshot.presence.focus_status === "permission_required"
+              ? t("读取系统专注状态需要完全磁盘访问权限；当前未授权时不拦截。")
+              : t("系统开启勿扰或专注模式时暂缓自动播报。")
+          }
+          checked={snapshot.settings.respect_system_focus ?? false}
+          onChange={(value) => {
+            void saveSettings({ respect_system_focus: value })
+          }}
+          disabled={pending.has("settings")}
+        />
+      )}
       <Preference
         label={t("定时勿扰")}
         description={t("使用本机时间，可跨越午夜。")}

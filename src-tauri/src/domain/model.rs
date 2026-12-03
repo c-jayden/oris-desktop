@@ -8,17 +8,106 @@ pub fn now_ms() -> i64 {
         .unwrap_or_default()
         .as_millis() as i64
 }
+fn default_true() -> bool {
+    true
+}
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct PronunciationRule {
+    pub word: String,
+    pub pronunciation: String,
+    /// Scope of the rule: "all" (default), "zh", or "en".
+    pub scope: String,
+}
+impl Default for PronunciationRule {
+    fn default() -> Self {
+        Self {
+            word: String::new(),
+            pronunciation: String::new(),
+            scope: "all".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct PronunciationDictionary {
     pub tone: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<PronunciationRule>,
+}
+impl PronunciationDictionary {
+    pub fn effective_rules(&self) -> Vec<PronunciationRule> {
+        if !self.rules.is_empty() {
+            return self.rules.clone();
+        }
+        self.tone
+            .iter()
+            .filter_map(|entry| {
+                let (word, pronunciation) = entry.split_once('/')?;
+                Some(PronunciationRule {
+                    word: word.to_owned(),
+                    pronunciation: pronunciation.to_owned(),
+                    scope: "all".into(),
+                })
+            })
+            .collect()
+    }
+
+    pub fn tone_for_language(&self, language: &str) -> Vec<String> {
+        let rules = self.effective_rules();
+        let specific_words: std::collections::HashSet<&str> = rules
+            .iter()
+            .filter(|rule| rule.scope == language)
+            .map(|rule| rule.word.trim())
+            .collect();
+        rules
+            .iter()
+            .filter(|rule| {
+                rule.scope == language
+                    || (rule.scope == "all" && !specific_words.contains(rule.word.trim()))
+            })
+            .map(|rule| format!("{}/{}", rule.word, rule.pronunciation))
+            .collect()
+    }
 }
 impl Default for PronunciationDictionary {
     fn default() -> Self {
         Self {
             tone: vec!["ORIS/Oris".into()],
+            rules: Vec::new(),
         }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SpeechProfile {
+    pub voice_id: String,
+    pub speed: f32,
+    pub pitch: i32,
+}
+impl SpeechProfile {
+    pub fn default_for(language: &str) -> Self {
+        if language == "en" {
+            Self {
+                voice_id: "English_Trustworthy_Man".into(),
+                speed: 1.0,
+                pitch: -2,
+            }
+        } else {
+            Self {
+                voice_id: "Chinese (Mandarin)_Gentleman".into(),
+                speed: 1.1,
+                pitch: 0,
+            }
+        }
+    }
+}
+impl Default for SpeechProfile {
+    fn default() -> Self {
+        Self::default_for("zh")
     }
 }
 
@@ -35,8 +124,59 @@ pub struct SpeechSettings {
     pub pitch: i32,
     pub volume: f32,
     pub pronunciation_dict: PronunciationDictionary,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub profiles: std::collections::BTreeMap<String, SpeechProfile>,
 }
 impl SpeechSettings {
+    pub fn profile_for(&self, language: &str) -> SpeechProfile {
+        self.profiles
+            .get(language)
+            .cloned()
+            .unwrap_or_else(|| SpeechProfile::default_for(language))
+    }
+
+    pub fn ensure_profiles(&mut self, active_language: &str) {
+        let active = if active_language == "en" { "en" } else { "zh" };
+        let other = if active == "en" { "zh" } else { "en" };
+        self.profiles
+            .entry(active.into())
+            .or_insert_with(|| SpeechProfile {
+                voice_id: self.voice_id.clone(),
+                speed: self.speed,
+                pitch: self.pitch,
+            });
+        self.profiles
+            .entry(other.into())
+            .or_insert_with(|| SpeechProfile::default_for(other));
+    }
+
+    pub fn sync_from_active(&mut self, active_language: &str) {
+        let active = if active_language == "en" { "en" } else { "zh" };
+        self.ensure_profiles(active);
+        self.profiles.insert(
+            active.into(),
+            SpeechProfile {
+                voice_id: self.voice_id.clone(),
+                speed: self.speed,
+                pitch: self.pitch,
+            },
+        );
+    }
+
+    pub fn apply_language_profile(&mut self, language: &str) {
+        let lang = if language == "en" { "en" } else { "zh" };
+        let profile = self.profile_for(lang);
+        self.voice_id = profile.voice_id;
+        self.speed = profile.speed;
+        self.pitch = profile.pitch;
+    }
+
+    pub fn for_language(&self, language: &str) -> Self {
+        let mut next = self.clone();
+        next.apply_language_profile(language);
+        next
+    }
+
     pub fn for_site(&self, site: &str) -> Result<Self, String> {
         let mut next = self.clone();
         let original = self.original_endpoint.as_ref().unwrap_or(&self.base_url);
@@ -62,15 +202,21 @@ impl SpeechSettings {
 }
 impl Default for SpeechSettings {
     fn default() -> Self {
+        let zh = SpeechProfile::default_for("zh");
+        let en = SpeechProfile::default_for("en");
+        let mut profiles = std::collections::BTreeMap::new();
+        profiles.insert("zh".into(), zh.clone());
+        profiles.insert("en".into(), en);
         Self {
             original_endpoint: None,
             base_url: "https://api.minimaxi.com/v1/t2a_v2".into(),
             model: "speech-2.8-hd".into(),
-            voice_id: "Chinese (Mandarin)_Gentleman".into(),
-            speed: 1.2,
-            pitch: -1,
+            voice_id: zh.voice_id,
+            speed: zh.speed,
+            pitch: zh.pitch,
             volume: 1.0,
             pronunciation_dict: Default::default(),
+            profiles,
         }
     }
 }
@@ -81,9 +227,23 @@ pub fn decimal_value(value: f32, places: i32) -> f64 {
 }
 impl Settings {
     pub fn api_value(&self) -> Value {
-        let mut value = serde_json::json!(self);
-        value["speech"]["speed"] = serde_json::json!(decimal_value(self.speech.speed, 2));
-        value["speech"]["volume"] = serde_json::json!(decimal_value(self.speech.volume, 1));
+        let mut normalized = self.clone();
+        normalized
+            .speech
+            .ensure_profiles(&normalized.output_language);
+        let mut value = serde_json::json!(normalized);
+        value["speech"]["speed"] = serde_json::json!(decimal_value(normalized.speech.speed, 2));
+        value["speech"]["volume"] = serde_json::json!(decimal_value(normalized.speech.volume, 1));
+        if let Some(profiles) = value["speech"]["profiles"].as_object_mut() {
+            for (lang, profile) in &normalized.speech.profiles {
+                if let Some(entry) = profiles.get_mut(lang).and_then(Value::as_object_mut) {
+                    entry.insert(
+                        "speed".into(),
+                        serde_json::json!(decimal_value(profile.speed, 2)),
+                    );
+                }
+            }
+        }
         value
     }
 }
@@ -126,6 +286,9 @@ impl Default for ServerSettings {
 pub struct ShortcutSettings {
     pub check_and_speak: Option<String>,
     pub toggle_mute: Option<String>,
+    pub toggle_pause: Option<String>,
+    pub skip_current: Option<String>,
+    pub replay_last: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -141,6 +304,8 @@ pub struct Settings {
     pub presence_enabled: bool,
     pub camera_assist_enabled: bool,
     pub muted: bool,
+    #[serde(default)]
+    pub muted_until: Option<i64>,
     pub shortcuts: ShortcutSettings,
     pub paused: bool,
     pub quiet: bool,
@@ -148,6 +313,9 @@ pub struct Settings {
     pub quiet_start: String,
     pub quiet_end: String,
     pub pause_during_meetings: bool,
+    pub pause_during_camera: bool,
+    pub respect_system_focus: bool,
+    pub require_headphones: bool,
     pub retention_days: u32,
     pub merge_window_seconds: u64,
     pub idle_seconds: u64,
@@ -174,6 +342,7 @@ impl Default for Settings {
             presence_enabled: true,
             camera_assist_enabled: false,
             muted: false,
+            muted_until: None,
             shortcuts: ShortcutSettings::default(),
             paused: false,
             quiet: false,
@@ -181,6 +350,9 @@ impl Default for Settings {
             quiet_start: "23:00".into(),
             quiet_end: "08:00".into(),
             pause_during_meetings: true,
+            pause_during_camera: true,
+            respect_system_focus: false,
+            require_headphones: false,
             retention_days: 7,
             merge_window_seconds: 5,
             idle_seconds: 120,
@@ -392,6 +564,14 @@ pub struct Presence {
     pub camera_busy: bool,
     #[serde(default)]
     pub output_muted: bool,
+    #[serde(default)]
+    pub output_builtin_speaker: bool,
+    #[serde(default = "default_true")]
+    pub output_device_available: bool,
+    #[serde(default)]
+    pub focus_active: bool,
+    #[serde(default)]
+    pub focus_status: String,
     pub microphone_busy: bool,
     pub microphone_status: String,
     pub accessibility: bool,
@@ -415,6 +595,10 @@ impl Default for Presence {
             camera_permission: "unknown".into(),
             camera_busy: false,
             output_muted: false,
+            output_builtin_speaker: false,
+            output_device_available: true,
+            focus_active: false,
+            focus_status: "unsupported".into(),
             microphone_busy: false,
             microphone_status: "unknown".into(),
             accessibility: false,
@@ -524,7 +708,24 @@ mod tests {
         let mut settings = Settings::default();
         settings.speech.volume = 0.7;
         let value = settings.api_value();
-        assert_eq!(value["speech"]["speed"], serde_json::json!(1.2));
+        assert_eq!(value["speech"]["speed"], serde_json::json!(1.1));
+        assert_eq!(value["speech"]["pitch"], serde_json::json!(0));
+        assert_eq!(
+            value["speech"]["profiles"]["zh"]["speed"],
+            serde_json::json!(1.1)
+        );
+        assert_eq!(
+            value["speech"]["profiles"]["zh"]["pitch"],
+            serde_json::json!(0)
+        );
+        assert_eq!(
+            value["speech"]["profiles"]["en"]["speed"],
+            serde_json::json!(1.0)
+        );
+        assert_eq!(
+            value["speech"]["profiles"]["en"]["pitch"],
+            serde_json::json!(-2)
+        );
         assert_eq!(value["speech"]["volume"], serde_json::json!(0.7));
         let restored: Settings = serde_json::from_value(value).unwrap();
         assert_eq!(
@@ -538,7 +739,7 @@ mod tests {
         );
         assert_eq!(
             settings.api_value()["speech"]["pitch"],
-            serde_json::json!(-1)
+            serde_json::json!(0)
         );
     }
     #[test]
@@ -560,9 +761,34 @@ mod tests {
     #[test]
     fn partial_settings_preserve_voice() {
         let mut v = serde_json::to_value(Settings::default()).unwrap();
-        deep_merge(&mut v, serde_json::json!({"speech":{"speed":1.1}}));
+        deep_merge(&mut v, serde_json::json!({"speech":{"speed":1.15}}));
         let s: Settings = serde_json::from_value(v).unwrap();
-        assert_eq!(s.speech.pitch, -1);
-        assert_eq!(s.speech.speed, 1.1);
+        assert_eq!(s.speech.pitch, 0);
+        assert_eq!(s.speech.speed, 1.15);
+    }
+    #[test]
+    fn scoped_pronunciation_rules_filter_and_override_by_language() {
+        let dict = PronunciationDictionary {
+            tone: Vec::new(),
+            rules: vec![
+                PronunciationRule {
+                    word: "ORIS".into(),
+                    pronunciation: "Oris".into(),
+                    scope: "all".into(),
+                },
+                PronunciationRule {
+                    word: "API".into(),
+                    pronunciation: "A P I".into(),
+                    scope: "zh".into(),
+                },
+                PronunciationRule {
+                    word: "ORIS".into(),
+                    pronunciation: "Oh-ris".into(),
+                    scope: "en".into(),
+                },
+            ],
+        };
+        assert_eq!(dict.tone_for_language("zh"), vec!["ORIS/Oris", "API/A P I"]);
+        assert_eq!(dict.tone_for_language("en"), vec!["ORIS/Oh-ris"]);
     }
 }

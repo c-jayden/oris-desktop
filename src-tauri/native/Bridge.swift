@@ -427,6 +427,62 @@ private func systemOutputMuted() -> Bool {
   return false
 }
 
+// Detect whether the system default output is the Mac's internal built-in speakers
+// (distinguishing wired 3.5mm headphones `'hdpn'` and Bluetooth/USB headsets).
+private func systemOutputIsBuiltinSpeaker() -> Bool {
+  guard
+    let device = audioUInt32(
+      AudioObjectID(kAudioObjectSystemObject),
+      selector: kAudioHardwarePropertyDefaultOutputDevice
+    ).value,
+    device != kAudioObjectUnknown
+  else { return false }
+  guard
+    let transport = audioUInt32(device, selector: kAudioDevicePropertyTransportType).value
+  else { return false }
+  if transport != kAudioDeviceTransportTypeBuiltIn {
+    return false
+  }
+  if let source = audioUInt32(
+    device, selector: kAudioDevicePropertyDataSource,
+    scope: kAudioDevicePropertyScopeOutput
+  ).value {
+    let wiredHeadphones: UInt32 = 0x6864706E // 'hdpn'
+    if source == wiredHeadphones {
+      return false
+    }
+  }
+  return true
+}
+
+// Best-effort read-only check of macOS Focus / Do Not Disturb assertions without prompting.
+private func systemFocusState() -> (active: Bool, status: String) {
+  let url = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/DoNotDisturb/DB/Assertions.json")
+  do {
+    let data = try Data(contentsOf: url)
+    guard
+      let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let entries = root["data"] as? [[String: Any]]
+    else { return (false, "unavailable") }
+    let active = entries.contains { entry in
+      if let records = entry["storeAssertionRecords"] as? [[String: Any]] {
+        return !records.isEmpty
+      }
+      return false
+    }
+    return (active, "available")
+  } catch let error as NSError {
+    if error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoPermissionError {
+      return (false, "permission_required")
+    }
+    if error.domain == NSPOSIXErrorDomain && (error.code == Int(EACCES) || error.code == Int(EPERM)) {
+      return (false, "permission_required")
+    }
+    return (false, "unavailable")
+  }
+}
+
 @_cdecl("oris_native_snapshot")
 public func orisNativeSnapshot() -> UnsafeMutablePointer<CChar>? {
   let inputTypes: [CGEventType] = [
@@ -441,6 +497,7 @@ public func orisNativeSnapshot() -> UnsafeMutablePointer<CChar>? {
   let externalCameraBusy =
     AVCaptureDevice.default(for: .video)?.isInUseByAnotherApplication ?? false
   let microphone = microphoneActivity()
+  let focus = systemFocusState()
   DispatchQueue.main.async {
     installInputTap()
     if notificationsEnabled { installAXObserver() }
@@ -450,6 +507,9 @@ public func orisNativeSnapshot() -> UnsafeMutablePointer<CChar>? {
       [
         "client_active": clientActive,
         "output_muted": systemOutputMuted(),
+        "output_builtin_speaker": systemOutputIsBuiltinSpeaker(),
+        "focus_active": focus.active,
+        "focus_status": focus.status,
         "locked": locked || sleeping || displaySleeping || sessionLocked(),
         "idle_seconds": idle,
         "input_source_pid": inputPID, "input_is_synthetic": synthetic,

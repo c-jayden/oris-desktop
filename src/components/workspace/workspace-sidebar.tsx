@@ -83,12 +83,21 @@ export function WorkspaceSidebar({
               </button>
             )
             return (
-              <Tooltip key={page.id}>
-                <TooltipTrigger asChild>{link}</TooltipTrigger>
-                {collapsed && (
-                  <TooltipContent side="right">{page.title}</TooltipContent>
+              <div key={page.id} className="contents">
+                {page.id === "connections" && (
+                  <div
+                    className="sidebar-nav-divider"
+                    role="separator"
+                    aria-hidden="true"
+                  />
                 )}
-              </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger asChild>{link}</TooltipTrigger>
+                  {collapsed && (
+                    <TooltipContent side="right">{page.title}</TooltipContent>
+                  )}
+                </Tooltip>
+              </div>
             )
           })}
         </nav>

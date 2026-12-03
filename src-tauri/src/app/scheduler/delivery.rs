@@ -44,6 +44,10 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         core.changed();
     }
     let settings = core.settings.read().await.clone();
+    if settings.muted_until.is_some_and(|until| until <= now_ms()) {
+        let _ = core.update_settings(json!({"muted_until": null})).await;
+    }
+    let settings = core.settings.read().await.clone();
     core.runtime.lock().await.presence.output_muted = native::snapshot()["output_muted"]
         .as_bool()
         .unwrap_or(false);
@@ -454,23 +458,26 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
             }
         }
         if prepared.is_none() {
-            let audio = match services::synthesize(&settings.speech, &part.text).await {
-                Ok(audio) => {
-                    if let Err(error) = core
-                        .db
-                        .cache_speech_audio(&job.id, &part.key, audio.clone())
-                        .await
-                    {
+            let audio =
+                match services::synthesize(&settings.speech, &settings.output_language, &part.text)
+                    .await
+                {
+                    Ok(audio) => {
+                        if let Err(error) = core
+                            .db
+                            .cache_speech_audio(&job.id, &part.key, audio.clone())
+                            .await
+                        {
+                            fail_active(core, &job.id, generation, error).await?;
+                            return Ok(());
+                        }
+                        audio
+                    }
+                    Err(error) => {
                         fail_active(core, &job.id, generation, error).await?;
                         return Ok(());
                     }
-                    audio
-                }
-                Err(error) => {
-                    fail_active(core, &job.id, generation, error).await?;
-                    return Ok(());
-                }
-            };
+                };
             {
                 let rt = core.runtime.lock().await;
                 if rt.generation != generation || rt.playback.job_id.as_deref() != Some(&job.id) {

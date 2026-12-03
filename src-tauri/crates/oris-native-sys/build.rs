@@ -89,10 +89,8 @@ fn build_windows() {
         panic!("The Windows native adapter currently targets x86_64-pc-windows-msvc.");
     }
     let crate_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("Manifest directory"));
-    let tauri_dir = crate_dir
-        .join("../..")
-        .canonicalize()
-        .unwrap_or_else(|_| crate_dir.join("../.."));
+    // Keep the normal drive path: MSVC can misparse canonicalize()'s verbatim prefix.
+    let tauri_dir = crate_dir.ancestors().nth(2).expect("src-tauri directory");
     let repo_root = tauri_dir.parent().expect("Repository root");
     let record = repo_root.join(".native-build/opencv-windows-x64.prefix");
     if record.exists() {

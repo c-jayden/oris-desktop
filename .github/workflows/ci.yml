@@ -174,7 +174,7 @@ jobs:
 
       - name: Cache Windows OpenCV 4.12.0 native runtime
         id: opencv-win-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             .native-build/opencv-4.12.0-windows-x64-install
@@ -201,6 +201,16 @@ jobs:
               throw "Missing required native runtime DLL: $dll"
             }
           }
+
+      - name: Save verified Windows OpenCV runtime
+        if: steps.opencv-win-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .native-build/opencv-4.12.0-windows-x64-install
+            .native-build/opencv-windows-x64.prefix
+            src-tauri/resources/native-windows
+          key: ${{ steps.opencv-win-cache.outputs.cache-primary-key }}
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable

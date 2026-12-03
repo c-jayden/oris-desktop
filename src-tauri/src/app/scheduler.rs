@@ -190,6 +190,7 @@ async fn summary_configuration_matches(
         .map(|s| crate::storage::db::token_hash(&s));
     current.summary.base_url == saved.summary.base_url
         && current.summary.model == saved.summary.model
+        && current.summary.style == saved.summary.style
         && current.summary.context_tokens == saved.summary.context_tokens
         && current.output_language == saved.output_language
         && &now == tag

@@ -9,19 +9,57 @@ pub struct NotificationOptions {
     pub sender_only: bool,
     pub debounce_enabled: bool,
     pub debounce_seconds: u64,
+    #[serde(default)]
+    pub include_keywords: Vec<String>,
+    #[serde(default)]
+    pub exclude_keywords: Vec<String>,
+    #[serde(default)]
+    pub urgent_keywords: Vec<String>,
+    #[serde(default)]
+    pub vip_senders: Vec<String>,
+    #[serde(default)]
+    pub muted_senders: Vec<String>,
+    #[serde(default)]
+    pub vip_bypass_quiet: bool,
 }
 impl NotificationOptions {
     pub fn validate(&self) -> Result<(), String> {
         if !(1..=60).contains(&self.debounce_seconds) {
             return Err("合并等待时长须为1至60秒".into());
         }
+        for list in [
+            &self.include_keywords,
+            &self.exclude_keywords,
+            &self.urgent_keywords,
+            &self.vip_senders,
+            &self.muted_senders,
+        ] {
+            if list.len() > 50 || list.iter().any(|word| word.len() > 200) {
+                return Err("每组过滤关键词最多 50 项，每项不超过 200 字符".into());
+            }
+        }
         Ok(())
     }
     pub fn apply(&self, source: &mut Source) {
+        let clean = |items: &[String]| -> Vec<String> {
+            items
+                .iter()
+                .map(|word| word.trim())
+                .filter(|word| !word.is_empty())
+                .take(50)
+                .map(str::to_owned)
+                .collect()
+        };
         source.summary_enabled = self.summary_enabled;
         source.config["sender_only"] = self.sender_only.into();
         source.config["debounce_enabled"] = self.debounce_enabled.into();
         source.config["debounce_seconds"] = self.debounce_seconds.into();
+        source.config["include_keywords"] = serde_json::json!(clean(&self.include_keywords));
+        source.config["exclude_keywords"] = serde_json::json!(clean(&self.exclude_keywords));
+        source.config["urgent_keywords"] = serde_json::json!(clean(&self.urgent_keywords));
+        source.config["vip_senders"] = serde_json::json!(clean(&self.vip_senders));
+        source.config["muted_senders"] = serde_json::json!(clean(&self.muted_senders));
+        source.config["vip_bypass_quiet"] = self.vip_bypass_quiet.into();
     }
 }
 
@@ -29,7 +67,7 @@ pub fn validate_config(source: &Source) -> Result<(), String> {
     if source.kind != "notification" {
         return Ok(());
     }
-    for field in ["sender_only", "debounce_enabled"] {
+    for field in ["sender_only", "debounce_enabled", "vip_bypass_quiet"] {
         if source
             .config
             .get(field)

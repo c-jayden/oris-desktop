@@ -489,6 +489,9 @@ impl Core {
                 result
             }
             "summary" => services::test_summary(&settings.summary, &settings.output_language).await,
+            "summary_fallback" => {
+                services::test_summary_fallback(&settings.summary, &settings.output_language).await
+            }
             "mail" => {
                 let s = self.db.source(&source_id.ok_or("缺少邮箱来源")?).await?;
                 let signature = mail_test_signature(&s);

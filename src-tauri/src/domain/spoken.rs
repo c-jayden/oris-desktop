@@ -15,6 +15,14 @@ pub fn language_policy(language: &str) -> &'static str {
     }
 }
 
+pub fn style_policy(style: &str) -> &'static str {
+    match style {
+        "concise" => " Style preference: CONCISE. Keep each spoken summary ultra-brief (ideally 1 short sentence): core fact plus required action or deadline only, zero filler.",
+        "detailed" => " Style preference: DETAILED. Provide a fuller spoken summary (2–4 clear sentences when warranted) retaining important figures, background context, sender nuances, and step-by-step action items while remaining natural for listening.",
+        _ => "",
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Strategy {
     Mail,

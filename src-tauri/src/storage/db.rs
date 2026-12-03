@@ -132,6 +132,7 @@ fn write_job(conn: &Connection, j: &Job) -> Result<(), String> {
     if j.status == "completed" {
         conn.execute("INSERT INTO meta(key,value) SELECT 'sample_completed','true' WHERE EXISTS(SELECT 1 FROM meta WHERE key='sample_job_id' AND value=?1) ON CONFLICT(key) DO UPDATE SET value='true'", [&j.id]).map_err(error)?;
     }
+    search::sync_job(conn, j)?;
     Ok(())
 }
 fn list_json<T: DeserializeOwned>(conn: &Connection, sql: &str) -> Result<Vec<T>, String> {
@@ -166,8 +167,12 @@ pub(crate) mod queries;
 mod receipts;
 #[path = "db_revisions.rs"]
 pub(crate) mod revisions;
+#[path = "db_search.rs"]
+pub(crate) mod search;
 #[path = "db_settings.rs"]
 mod settings_store;
+#[path = "db_usage.rs"]
+pub(crate) mod usage;
 
 impl Database {
     // Create tables if needed and start the single database worker.
@@ -185,7 +190,7 @@ impl Database {
             let _exit=WorkerExitGuard(exit);
             let opened=Connection::open(&path).map_err(error).and_then(|mut conn|{
                 conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(error)?;
-                conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+                conn.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
                 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS sources(id TEXT PRIMARY KEY,token_hash TEXT UNIQUE,data TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,source_id TEXT NOT NULL,created_at INTEGER NOT NULL,data TEXT NOT NULL);
@@ -215,6 +220,8 @@ impl Database {
                 reminders::initialize(&conn)?;
                 mail_visibility::initialize(&conn)?;
                 mail_drafts::initialize(&conn)?;
+                search::initialize(&conn)?;
+                usage::initialize(&conn)?;
                 Ok(conn)
             });
             match opened {Ok(mut conn)=>{let _=ready_tx.send(Ok(()));while let Ok(work)=receiver.recv(){work(&mut conn);}},Err(e)=>{let _=ready_tx.send(Err(e));}}

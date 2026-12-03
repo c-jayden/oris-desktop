@@ -31,6 +31,33 @@ tokio::task_local! { pub static SUMMARY_ATTEMPT: String; pub static CONTENT_STAG
 const MAX_AUDIO_BYTES: usize = 20 * 1024 * 1024;
 const MAX_SUMMARY_RESPONSE_BYTES: usize = 256 * 1024;
 
+#[derive(Debug, Clone)]
+pub struct UsageRecord {
+    pub provider: String,
+    pub kind: String,
+    pub input_chars: u64,
+    pub output_chars: u64,
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+}
+
+type UsageHook = std::sync::Arc<dyn Fn(UsageRecord) + Send + Sync>;
+static USAGE_HOOK: std::sync::RwLock<Option<UsageHook>> = std::sync::RwLock::new(None);
+
+pub fn set_usage_hook(hook: UsageHook) {
+    if let Ok(mut guard) = USAGE_HOOK.write() {
+        *guard = Some(hook);
+    }
+}
+
+pub(crate) fn emit_usage(record: UsageRecord) {
+    if let Ok(guard) = USAGE_HOOK.read() {
+        if let Some(hook) = guard.as_ref() {
+            hook(record);
+        }
+    }
+}
+
 pub const MAIL_PRESENTATION_POLICY: &str = " Translate ALL presentation prose into the target language, including subjects, sender display names, organization names, teams, products and service names in body and speech. Use natural established local names (Chinese examples: Amazon Solution Provider Services Team = 亚马逊解决方案提供商服务团队; Solution Provider Portal = 解决方案提供商平台; Identity Verification Request Update = 身份验证申请进展). Preserve personal names such as Jayden H exactly, and preserve every URL and email address byte-for-byte. Preserve readable translated link labels and link destinations. Never add destinations, execute HTML, or follow links. Preserve facts and uncertainty; do not invent details. Translation is based only on the supplied body excerpt.";
 
 #[cfg(test)]
@@ -194,6 +221,7 @@ async fn request_summary(
         require_all,
     );
     instructions.push_str(crate::domain::spoken::language_policy(language));
+    instructions.push_str(crate::domain::spoken::style_policy(&config.style));
     let content = content_json(config, instructions, json!({"events": inputs})).await?;
     let mut result = parse_summary(content, &allowed_ids, require_all)?;
     crate::domain::spoken::validate_length(&result.text, language, input_count)?;
@@ -261,6 +289,45 @@ pub async fn test_summary(config: &SummarySettings, language: &str) -> Result<St
     Ok("Summary provider returned a valid summary with its source ID".into())
 }
 
+pub async fn test_summary_fallback(
+    config: &SummarySettings,
+    language: &str,
+) -> Result<String, String> {
+    let Some((base_url, model, slot)) = config.fallback_target() else {
+        return Err("请先开启回退模型并填写模型标识".into());
+    };
+    let secret = get_secret(slot)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            if config.fallback_reuse_key {
+                "主 AI 摘要 API Key 尚未配置，无法复用给回退模型".to_string()
+            } else {
+                "回退模型 API Key 尚未配置".to_string()
+            }
+        })?;
+    let mut temp = config.clone();
+    temp.base_url = base_url;
+    temp.model = model;
+    temp.fallback_enabled = false;
+    let prompt = format!(
+        "{}{}{}",
+        crate::domain::spoken::policy(["webhook"], true),
+        crate::domain::spoken::language_policy(language),
+        crate::domain::spoken::style_policy(&temp.style),
+    );
+    let input = json!({"events": [{
+        "id": "oris-connection-test", "source": "ORIS local test",
+        "title": "Connection test", "body": "This is a test record. No user data is included."
+    }]});
+    let content = content_json_attempt(&temp, &secret, prompt, &input, 512, "summary_fallback")
+        .await
+        .map_err(|failure| failure.message)?;
+    let mut allowed = HashSet::new();
+    allowed.insert("oris-connection-test".to_string());
+    parse_summary(content, &allowed, true)?;
+    Ok("Fallback summary provider returned a valid summary with its source ID".into())
+}
+
 fn content_payload(
     config: &SummarySettings,
     prompt: String,
@@ -306,20 +373,6 @@ pub(crate) async fn content_json(
         return Err("Summary model is required".into());
     }
     let secret = get_secret("summary")?.ok_or("Summary API key is not configured")?;
-    #[cfg(test)]
-    let started = std::time::Instant::now();
-    #[cfg(test)]
-    let phase = if input.get("core").is_some() {
-        "translation"
-    } else if input.get("reading_points").is_some() {
-        "reading_points"
-    } else if input.get("draft").is_some() {
-        "compression"
-    } else if input.get("body").is_some() {
-        "extraction"
-    } else {
-        "merge"
-    };
     static CONTENT_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let queued = Instant::now();
     static BACKGROUND_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
@@ -358,11 +411,79 @@ pub(crate) async fn content_json(
     } else {
         (context / 3).clamp(512, 1024)
     };
-    let payload = content_payload(config, prompt, &input, token_limit);
+    let primary = content_json_attempt(
+        config,
+        &secret,
+        prompt.clone(),
+        &input,
+        token_limit,
+        "summary",
+    )
+    .await;
+    match primary {
+        Ok(value) => Ok(value),
+        Err(err)
+            if matches!(
+                err.kind,
+                FailureKind::Timeout
+                    | FailureKind::Connection
+                    | FailureKind::RateLimited
+                    | FailureKind::Unavailable
+                    | FailureKind::InvalidResponse
+            ) =>
+        {
+            if let Some((fb_url, fb_model, fb_slot)) = config.fallback_target() {
+                if let Ok(Some(fb_secret)) = get_secret(fb_slot) {
+                    log::warn!("CONTENT_FALLBACK_TRIGGERED primary_kind={:?}", err.kind);
+                    let mut fallback = config.clone();
+                    fallback.base_url = fb_url;
+                    fallback.model = fb_model;
+                    fallback.fallback_enabled = false;
+                    return content_json_attempt(
+                        &fallback,
+                        &fb_secret,
+                        prompt,
+                        &input,
+                        token_limit,
+                        "summary_fallback",
+                    )
+                    .await;
+                }
+            }
+            Err(err)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+async fn content_json_attempt(
+    config: &SummarySettings,
+    secret: &str,
+    prompt: String,
+    input: &Value,
+    token_limit: u32,
+    usage_kind: &str,
+) -> Result<Value, SummaryFailure> {
+    #[cfg(test)]
+    let started = std::time::Instant::now();
+    #[cfg(test)]
+    let phase = if input.get("core").is_some() {
+        "translation"
+    } else if input.get("reading_points").is_some() {
+        "reading_points"
+    } else if input.get("draft").is_some() {
+        "compression"
+    } else if input.get("body").is_some() {
+        "extraction"
+    } else {
+        "merge"
+    };
+    let input_chars = prompt.chars().count() as u64 + input.to_string().chars().count() as u64;
+    let payload = content_payload(config, prompt, input, token_limit);
     let response = request_json_detailed(
         client()?,
         endpoint(&config.base_url, "chat/completions")?,
-        &secret,
+        secret,
         payload,
         MAX_SUMMARY_RESPONSE_BYTES,
     )
@@ -393,12 +514,28 @@ pub(crate) async fn content_json(
         .pointer("/message/content")
         .and_then(Value::as_str)
         .ok_or("AI 未返回文本")?;
-    serde_json::from_str(crate::domain::content::model_json_text(text)).map_err(|_| {
-        SummaryFailure::new(
-            FailureKind::InvalidResponse,
-            "AI 返回的步骤格式无效，已保留已完成步骤",
-        )
-    })
+    let parsed =
+        serde_json::from_str(crate::domain::content::model_json_text(text)).map_err(|_| {
+            SummaryFailure::new(
+                FailureKind::InvalidResponse,
+                "AI 返回的步骤格式无效，已保留已完成步骤",
+            )
+        })?;
+    emit_usage(UsageRecord {
+        provider: config.model.trim().to_owned(),
+        kind: usage_kind.to_owned(),
+        input_chars,
+        output_chars: text.chars().count() as u64,
+        tokens_in: response
+            .pointer("/usage/prompt_tokens")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        tokens_out: response
+            .pointer("/usage/completion_tokens")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+    });
+    Ok(parsed)
 }
 
 #[cfg(test)]

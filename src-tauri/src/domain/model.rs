@@ -352,6 +352,11 @@ pub struct SummarySettings {
     pub context_tokens: u32,
     pub base_url: String,
     pub model: String,
+    pub style: String,
+    pub fallback_enabled: bool,
+    pub fallback_base_url: String,
+    pub fallback_model: String,
+    pub fallback_reuse_key: bool,
 }
 impl Default for SummarySettings {
     fn default() -> Self {
@@ -359,7 +364,30 @@ impl Default for SummarySettings {
             context_tokens: 16384,
             base_url: "https://api.openai.com/v1".into(),
             model: String::new(),
+            style: "standard".into(),
+            fallback_enabled: false,
+            fallback_base_url: String::new(),
+            fallback_model: String::new(),
+            fallback_reuse_key: true,
         }
+    }
+}
+impl SummarySettings {
+    pub fn fallback_target(&self) -> Option<(String, String, &'static str)> {
+        if !self.fallback_enabled || self.fallback_model.trim().is_empty() {
+            return None;
+        }
+        let base_url = if self.fallback_base_url.trim().is_empty() {
+            self.base_url.trim().to_owned()
+        } else {
+            self.fallback_base_url.trim().to_owned()
+        };
+        let slot = if self.fallback_reuse_key {
+            "summary"
+        } else {
+            "summary_fallback"
+        };
+        Some((base_url, self.fallback_model.trim().to_owned(), slot))
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]

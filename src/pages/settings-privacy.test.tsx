@@ -94,3 +94,42 @@ it("preserves a legacy retention value and saves unlimited as zero only after ex
   )
   expect(api.clearHistory).not.toHaveBeenCalled()
 })
+
+it("shows collapsible 7-day local usage diagnostics when expanded", () => {
+  snapshot.usage_7d = {
+    summary_requests: 5,
+    summary_fallback_requests: 1,
+    summary_tokens_in: 1200,
+    summary_tokens_out: 340,
+    tts_requests: 4,
+    tts_chars: 260,
+    subtitle_only_deliveries: 2,
+    days: [],
+    providers: [
+      {
+        provider: "gpt-4o-mini",
+        kind: "summary",
+        requests: 4,
+        input_chars: 900,
+        tokens_in: 1000,
+        tokens_out: 280,
+      },
+      {
+        provider: "minimax",
+        kind: "tts",
+        requests: 4,
+        input_chars: 260,
+        tokens_in: 0,
+        tokens_out: 0,
+      },
+    ],
+  }
+  render(<SettingsPage initialSection="privacy" />)
+  expect(screen.queryByText("AI 摘要调用")).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "查看统计" }))
+  expect(screen.getByText("AI 摘要调用")).toBeVisible()
+  expect(screen.getByText("Token：1200 入 / 340 出")).toBeVisible()
+  expect(screen.getByText("其中回退模型 1 次")).toBeVisible()
+  expect(screen.getByText("约 260 字符")).toBeVisible()
+  expect(screen.getByText("gpt-4o-mini (summary)")).toBeVisible()
+})

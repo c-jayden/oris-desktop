@@ -67,6 +67,17 @@ async fn deliver_subtitle_only(
         job.kind == "reminder",
         duration_ms,
     );
+    let _ = core
+        .db
+        .record_usage(
+            "caption".into(),
+            "subtitle_only".into(),
+            job.text.chars().count() as u64,
+            0,
+            0,
+            0,
+        )
+        .await;
     core.changed();
     let started = Instant::now();
     let mut dismissed_early = false;
@@ -106,13 +117,43 @@ async fn deliver_subtitle_only(
 
 pub(super) async fn delivery_loop(core: Arc<Core>) {
     loop {
+        if core.is_stopping() {
+            break;
+        }
         if let Err(error) = delivery_tick(&core).await {
             log::warn!(
                 "DELIVERY_FAILED category={}",
                 crate::app::diagnostics::category(&error)
             );
         }
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        let wait = next_delivery_sleep(&core).await;
+        tokio::select! {
+            _ = core.delivery_wake.notified() => {}
+            _ = tokio::time::sleep(wait) => {}
+        }
+    }
+}
+
+async fn next_delivery_sleep(core: &Arc<Core>) -> Duration {
+    let active_playback = {
+        let rt = core.runtime.lock().await;
+        rt.playback.job_id.is_some() || rt.caption_job_id.is_some()
+    };
+    if active_playback {
+        return Duration::from_millis(250);
+    }
+    let now = now_ms();
+    let mut next_due = core.db.next_delivery_wake_ms().await.ok().flatten();
+    let muted_until = core.settings.read().await.muted_until;
+    if let Some(until) = muted_until {
+        if until > now {
+            next_due = Some(next_due.map_or(until, |cur| cur.min(until)));
+        }
+    }
+    match next_due {
+        Some(due) if due <= now => Duration::from_millis(250),
+        Some(due) => Duration::from_millis(((due - now) as u64).clamp(100, 5_000)),
+        None => Duration::from_millis(5_000),
     }
 }
 
@@ -421,7 +462,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
             continue;
         }
         let billing_blocked = rt.tts_billing_blocked.is_some();
-        if let Some(reason) = gate(&settings, &rt, &job, false) {
+        if let Some(reason) = crate::app::core::gate_for_source(&settings, &rt, &job, &source) {
             let subtitle_notice =
                 crate::app::core::subtitle_fallback_notice(&settings, &rt, billing_blocked);
             drop(rt);
@@ -660,7 +701,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         } else if sys["locked"].as_bool().unwrap_or(true) {
             Some("电脑已锁屏或休眠".into())
         } else {
-            gate(&settings, &rt, &latest, false)
+            crate::app::core::gate_for_source(&settings, &rt, &latest, &source)
         };
         if !matches!(latest.status.as_str(), "synthesizing" | "paused")
             || latest.handled

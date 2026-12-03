@@ -180,6 +180,17 @@ pub fn validate(s: &Settings) -> Result<(), String> {
     if !(4096..=262144).contains(&s.summary.context_tokens) {
         return Err("模型上下文预算须为4096至262144 tokens".into());
     }
+    if !matches!(
+        s.summary.style.as_str(),
+        "concise" | "standard" | "detailed"
+    ) {
+        return Err("摘要风格无效".into());
+    }
+    if s.summary.fallback_model.len() > 200
+        || s.summary.fallback_model.chars().any(char::is_control)
+    {
+        return Err("回退模型标识无效".into());
+    }
     if !matches!(s.output_language.as_str(), "zh" | "en") {
         return Err("摘要与播报语言无效".into());
     }
@@ -294,6 +305,13 @@ pub fn validate(s: &Settings) -> Result<(), String> {
         let u = reqwest::Url::parse(raw).map_err(|_| "服务地址不是有效 URL")?;
         if !matches!(u.scheme(), "https" | "http") || u.host_str().is_none() {
             return Err("服务地址须使用 HTTP 或 HTTPS".into());
+        }
+    }
+    if !s.summary.fallback_base_url.trim().is_empty() {
+        let u = reqwest::Url::parse(s.summary.fallback_base_url.trim())
+            .map_err(|_| "回退模型服务地址不是有效 URL")?;
+        if !matches!(u.scheme(), "https" | "http") || u.host_str().is_none() {
+            return Err("回退模型服务地址须使用 HTTP 或 HTTPS".into());
         }
     }
     for v in [&s.quiet_start, &s.quiet_end] {

@@ -97,7 +97,13 @@ pub async fn provider_write(
     core.require_history_unlocked().await?;
     if !matches!(
         name.as_str(),
-        "minimax" | "minimax_cn" | "minimax_global" | "minimax_custom" | "tts_openai" | "summary"
+        "minimax"
+            | "minimax_cn"
+            | "minimax_global"
+            | "minimax_custom"
+            | "tts_openai"
+            | "summary"
+            | "summary_fallback"
     ) {
         return Err("未知凭据类型".into());
     }

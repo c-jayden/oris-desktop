@@ -1,6 +1,6 @@
 import { systemText, t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
-// Show permission status, history access protection and retention or clearing controls.
+// Show permission status, history access protection, local 7-day usage stats and retention or clearing controls.
 import { BusyButton, ChoiceField } from "@/components/oris/form-controls"
 import { HistoryLockSettings } from "@/components/oris/history-lock-settings"
 import { PermissionList } from "@/components/oris/permission-gate"
@@ -11,7 +11,7 @@ import { Separator } from "@/components/ui/separator"
 import { api } from "@/lib/api"
 import { usePermissions } from "@/lib/permissions"
 import { useWorkspace } from "@/lib/workspace"
-import { Trash2 } from "lucide-react"
+import { ChevronDown, ChevronRight, Trash2 } from "lucide-react"
 import { useState } from "react"
 
 export function PrivacySettings() {
@@ -20,6 +20,13 @@ export function PrivacySettings() {
   const { snapshot, pending, confirm, saveSettings, perform } = useWorkspace()
   const { error } = usePermissions()
   const [days, setDays] = useState(snapshot.settings.retention_days)
+  const [usageOpen, setUsageOpen] = useState(false)
+  const usage = snapshot.usage_7d
+  const totalCalls =
+    (usage?.summary_requests ?? 0) +
+    (usage?.tts_requests ?? 0) +
+    (usage?.subtitle_only_deliveries ?? 0)
+
   return (
     <>
       <div className="flex items-center justify-between gap-3">
@@ -63,6 +70,112 @@ export function PrivacySettings() {
           <Separator className="form-separator" />
         </>
       )}
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h3 className="section-heading">{t("近 7 天用量统计")}</h3>
+          <p className="form-hint mt-1">
+            {t("仅在本地统计调用次数与字数，不记录或上传任何消息内容。")}
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-expanded={usageOpen}
+          onClick={() => setUsageOpen((open) => !open)}
+        >
+          {usageOpen ? (
+            <ChevronDown data-icon="inline-start" />
+          ) : (
+            <ChevronRight data-icon="inline-start" />
+          )}
+          {usageOpen ? t("收起统计") : t("查看统计")}
+        </Button>
+      </div>
+      {usageOpen && (
+        <div className="mt-4 flex flex-col gap-3 rounded-lg border border-border/70 p-4">
+          {totalCalls === 0 ? (
+            <p className="form-hint">{t("最近 7 天暂无调用记录。")}</p>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="rounded-md bg-muted/40 p-3">
+                  <div className="text-xs text-muted-foreground">
+                    {t("AI 摘要调用")}
+                  </div>
+                  <div className="mt-1 text-lg font-medium">
+                    {t("{0} 次", [usage?.summary_requests ?? 0])}
+                  </div>
+                  <div className="mt-1 text-xs text-muted-foreground">
+                    {t("Token：{0} 入 / {1} 出", [
+                      usage?.summary_tokens_in ?? 0,
+                      usage?.summary_tokens_out ?? 0,
+                    ])}
+                  </div>
+                  {(usage?.summary_fallback_requests ?? 0) > 0 && (
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      {t("其中回退模型 {0} 次", [
+                        usage?.summary_fallback_requests ?? 0,
+                      ])}
+                    </div>
+                  )}
+                </div>
+                <div className="rounded-md bg-muted/40 p-3">
+                  <div className="text-xs text-muted-foreground">
+                    {t("语音合成")}
+                  </div>
+                  <div className="mt-1 text-lg font-medium">
+                    {t("{0} 次", [usage?.tts_requests ?? 0])}
+                  </div>
+                  <div className="mt-1 text-xs text-muted-foreground">
+                    {t("约 {0} 字符", [usage?.tts_chars ?? 0])}
+                  </div>
+                </div>
+                <div className="rounded-md bg-muted/40 p-3">
+                  <div className="text-xs text-muted-foreground">
+                    {t("纯字幕投递")}
+                  </div>
+                  <div className="mt-1 text-lg font-medium">
+                    {t("{0} 次", [usage?.subtitle_only_deliveries ?? 0])}
+                  </div>
+                  <div className="mt-1 text-xs text-muted-foreground">
+                    {t("欠费或静音降级显示")}
+                  </div>
+                </div>
+              </div>
+              {usage && usage.providers.length > 0 && (
+                <div className="mt-1 flex flex-col gap-1.5 border-t border-border/60 pt-3">
+                  <div className="text-xs font-medium text-muted-foreground">
+                    {t("按服务 / 模型分布")}
+                  </div>
+                  {usage.providers.map((item) => (
+                    <div
+                      key={`${item.provider}:${item.kind}`}
+                      className="flex items-center justify-between gap-2 text-xs"
+                    >
+                      <span className="truncate font-mono">
+                        {item.provider} ({item.kind})
+                      </span>
+                      <span className="shrink-0 text-muted-foreground">
+                        {item.tokens_in + item.tokens_out > 0
+                          ? t("{0} 次 · {1} tokens", [
+                              item.requests,
+                              item.tokens_in + item.tokens_out,
+                            ])
+                          : t("{0} 次 · {1} 字符", [
+                              item.requests,
+                              item.input_chars,
+                            ])}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+      <Separator className="form-separator" />
       <h3 className="section-heading">{t("本地消息保留")}</h3>
       <form
         className="mt-4"

@@ -182,6 +182,32 @@ impl Database {
             Ok(visible)
         }).await
     }
+    /// Earliest timestamp (ms) at which a queued job or recurring reminder plan becomes due.
+    pub async fn next_delivery_wake_ms(&self) -> Result<Option<i64>, String> {
+        self.call(|c| {
+            let job_ready: Option<i64> = c
+                .query_row(
+                    "SELECT MIN(ready_at) FROM jobs WHERE status='queued' AND COALESCE(json_extract(data,'$.deleted'),0)=0 AND COALESCE(json_extract(data,'$.handled'),0)=0",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(error)?;
+            let plan_ready: Option<i64> = c
+                .query_row(
+                    "SELECT MIN(next_at) FROM reminder_plans WHERE next_at IS NOT NULL AND COALESCE(json_extract(data,'$.enabled'),1)=1",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(error)?
+                .flatten();
+            Ok(match (job_ready, plan_ready) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            })
+        })
+        .await
+    }
     // Save the original event and its job together. Repeated requests must not create extra jobs.
     pub async fn ingest(
         &self,
@@ -240,10 +266,28 @@ impl Database {
             let mut priority = if input.priority == "urgent" { "urgent" } else { "normal" }.to_string();
             let title: String = if input.title.trim().is_empty() { body.chars().take(44).collect() } else if source.kind=="mail" {input.title.clone()} else { input.title.chars().take(300).collect() };
             let haystack = format!("{title} {body}").to_lowercase();
-            let keywords = |field: &str| -> Vec<String> { source.config.get(field).and_then(serde_json::Value::as_array).map(|values| values.iter().filter_map(serde_json::Value::as_str).filter(|v| !v.trim().is_empty()).map(str::to_lowercase).collect()).unwrap_or_default() };
-            if keywords("urgent_keywords").iter().any(|v| haystack.contains(v)) { priority="urgent".into(); }
+            let raw_mail_sender = body
+                .strip_prefix("发件人：")
+                .map(|rest| rest.split_once('\n').map_or(rest, |(sender, _)| sender))
+                .unwrap_or("");
+            let sender_haystack = format!("{title} {raw_mail_sender} {}", input.conversation_id).to_lowercase();
+            let keywords = |field: &str| -> Vec<String> { source.config.get(field).and_then(serde_json::Value::as_array).map(|values| values.iter().filter_map(serde_json::Value::as_str).map(str::trim).filter(|v| !v.is_empty()).map(str::to_lowercase).collect()).unwrap_or_default() };
+            if keywords("urgent_keywords").iter().any(|v| haystack.contains(v))
+                || keywords("vip_senders").iter().any(|v| sender_haystack.contains(v))
+            {
+                priority = "urgent".into();
+            }
             let includes = keywords("include_keywords");
-            let filtered = kind == "event" && source.kind != "sms" && (keywords("exclude_keywords").iter().any(|v| haystack.contains(v)) || (!includes.is_empty() && !includes.iter().any(|v| haystack.contains(v))));
+            let muted_by_sender = kind == "event"
+                && source.kind != "sms"
+                && keywords("muted_senders")
+                    .iter()
+                    .any(|v| sender_haystack.contains(v));
+            let filtered = kind == "event"
+                && source.kind != "sms"
+                && (muted_by_sender
+                    || keywords("exclude_keywords").iter().any(|v| haystack.contains(v))
+                    || (!includes.is_empty() && !includes.iter().any(|v| haystack.contains(v))));
             // Create the original record before selecting a playback job or an external batch.
             let ev = EventRecord { mail_date:input.mail_date.clone(), mail_identity:input.mail_identity.clone(), source_kind:source.kind.clone(), id:uuid::Uuid::new_v4().to_string(), source_id:source.id.clone(), source:source.name.clone(), title:title.clone(), body:body.clone(), conversation_id:input.conversation_id.clone(), priority:priority.clone(), sensitivity:sensitivity.clone(), created_at:if source.kind=="notification" {input.notification_time.unwrap_or(now).min(now)} else {now}, handled:false };
             if kind=="event" && source.kind=="webhook" && source.config.get("debounce_enabled").and_then(serde_json::Value::as_bool)==Some(true){
@@ -281,7 +325,7 @@ impl Database {
             if source.kind=="notification" && !creates_job { j.ready_at=ready; j.merge_until=ready; }
             if !j.original_text.is_empty() { j.original_text.push_str("\n\n"); }
             j.original_text.push_str(&body);
-            if filtered { j.status="skipped".into(); j.text=j.original_text.clone(); j.wait_reason=Some("已按来源关键词规则过滤，原文保留".into()); }
+            if filtered { j.status="skipped".into(); j.text=j.original_text.clone(); j.wait_reason=Some(if muted_by_sender {"已按来源静音发送方规则过滤，原文保留"} else {"已按来源关键词规则过滤，原文保留"}.into()); }
             else if let Some(notice)=&input.mail_notice {j.output_language=input.notice_language.clone();j.status="queued".into();j.text=notice.clone();j.summary_mode=Some("notice".into());}
             else if kind == "event" { j.summary_mode=None; j.status="pending_summary".into(); j.text.clear(); if !source.summary_enabled && !crate::domain::notification_policy::sender_only(&source) { j.wait_reason=Some("未启用 AI 整理；消息已保留，不自动播报原文".into()); } }
             else { j.status="queued".into(); j.text=j.original_text.clone(); j.summary_mode=None; }
@@ -333,5 +377,72 @@ impl Database {
             Ok(())
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn vip_and_muted_sender_rules_route_before_ai_summary() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("filters.sqlite")).unwrap();
+        let source = Source {
+            revision: 0,
+            id: "mail-filter".into(),
+            name: "Work Mail".into(),
+            kind: "mail".into(),
+            enabled: true,
+            sensitivity: "normal".into(),
+            summary_enabled: true,
+            token_hint: None,
+            config: serde_json::json!({
+                "vip_senders": ["boss@corp.com"],
+                "muted_senders": ["noreply@promo.com"],
+                "vip_bypass_quiet": true
+            }),
+            created_at: 1,
+        };
+        db.save_source(&source, None).await.unwrap();
+
+        let (muted_job, _) = db
+            .ingest(
+                source.clone(),
+                Incoming {
+                    title: "Weekend Deals".into(),
+                    body: "发件人：Promo <noreply@promo.com>\n50% off everything".into(),
+                    ..Default::default()
+                },
+                "event".into(),
+                Some("k-muted".into()),
+                15,
+            )
+            .await
+            .unwrap();
+        assert_eq!(muted_job.status, "skipped");
+        assert!(muted_job
+            .wait_reason
+            .as_deref()
+            .unwrap_or("")
+            .contains("静音发送方"));
+
+        let (vip_job, _) = db
+            .ingest(
+                source.clone(),
+                Incoming {
+                    title: "Production Incident".into(),
+                    body: "发件人：Alice <boss@corp.com>\nPlease check cluster A".into(),
+                    ..Default::default()
+                },
+                "event".into(),
+                Some("k-vip".into()),
+                15,
+            )
+            .await
+            .unwrap();
+        assert_eq!(vip_job.priority, "urgent");
+        assert_eq!(vip_job.status, "pending_summary");
+        assert_eq!(vip_job.ready_at, vip_job.created_at);
     }
 }

@@ -149,6 +149,45 @@ fn subtitle_fallback_honors_four_modes_and_never_bypasses_lock_or_away() {
 }
 
 #[test]
+fn vip_bypass_quiet_breaks_quiet_hours_for_urgent_only_and_never_bypasses_lock_or_mute() {
+    let (mut settings, mut runtime) = present();
+    settings.quiet_schedule_enabled = true;
+    settings.quiet_start = "00:00".into();
+    settings.quiet_end = "23:59".into();
+
+    let mut urgent_job = job(false);
+    urgent_job.priority = "urgent".into();
+    let normal_job = job(false);
+    let vip_source = Source {
+        revision: 0,
+        id: "vip".into(),
+        name: "VIP".into(),
+        kind: "mail".into(),
+        enabled: true,
+        sensitivity: "normal".into(),
+        summary_enabled: true,
+        token_hint: None,
+        config: serde_json::json!({"vip_bypass_quiet": true}),
+        created_at: 1,
+    };
+
+    // Quiet hours block normal jobs and urgent jobs without vip_bypass_quiet.
+    assert!(super::core::gate_for_source(&settings, &runtime, &normal_job, &vip_source).is_some());
+    assert!(gate(&settings, &runtime, &urgent_job, false).is_some());
+    // With vip_bypass_quiet on the source, urgent VIP breaks through quiet hours.
+    assert!(super::core::gate_for_source(&settings, &runtime, &urgent_job, &vip_source).is_none());
+    // Hard safety gates (locked, muted, away) are NEVER bypassed.
+    runtime.presence.locked = true;
+    assert!(super::core::gate_for_source(&settings, &runtime, &urgent_job, &vip_source).is_some());
+    runtime.presence.locked = false;
+    runtime.muted = true;
+    assert!(super::core::gate_for_source(&settings, &runtime, &urgent_job, &vip_source).is_some());
+    runtime.muted = false;
+    runtime.presence.state = "away".into();
+    assert!(super::core::gate_for_source(&settings, &runtime, &urgent_job, &vip_source).is_some());
+}
+
+#[test]
 fn absence_revokes_grants_without_unmuting() {
     let (settings, mut runtime) = present();
     runtime.muted = true;

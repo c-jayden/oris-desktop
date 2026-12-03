@@ -135,16 +135,58 @@ async fn analyze_mail_once(
         crate::domain::mail_review::text(message)
     };
     let token_limit = (config.context_tokens / 2).clamp(512, 2048);
-    let payload = content_payload(config, instructions, &json!({"body":input}), token_limit);
-    let response = request_json_detailed(
+    let input_chars = instructions.chars().count() as u64 + input.chars().count() as u64;
+    let payload = content_payload(
+        config,
+        instructions.clone(),
+        &json!({"body":input.clone()}),
+        token_limit,
+    );
+    let primary = request_json_detailed(
         client().map_err(E::service)?,
         endpoint(&config.base_url, "chat/completions").map_err(E::service)?,
         &secret,
         payload,
         MAX_SUMMARY_RESPONSE_BYTES,
     )
-    .await
-    .map_err(E::provider)?;
+    .await;
+    let (response, used_model, usage_kind) = match primary {
+        Ok(resp) => (resp, config.model.clone(), "summary"),
+        Err(err)
+            if matches!(
+                err.kind,
+                FailureKind::Timeout
+                    | FailureKind::Connection
+                    | FailureKind::RateLimited
+                    | FailureKind::Unavailable
+            ) =>
+        {
+            if let Some((fb_url, fb_model, fb_slot)) = config.fallback_target() {
+                if let Ok(Some(fb_secret)) = get_secret(fb_slot) {
+                    let mut fb_cfg = config.clone();
+                    fb_cfg.base_url = fb_url;
+                    fb_cfg.model = fb_model.clone();
+                    let fb_payload =
+                        content_payload(&fb_cfg, instructions, &json!({"body":input}), token_limit);
+                    let resp = request_json_detailed(
+                        client().map_err(E::service)?,
+                        endpoint(&fb_cfg.base_url, "chat/completions").map_err(E::service)?,
+                        &fb_secret,
+                        fb_payload,
+                        MAX_SUMMARY_RESPONSE_BYTES,
+                    )
+                    .await
+                    .map_err(E::provider)?;
+                    (resp, fb_model, "summary_fallback")
+                } else {
+                    return Err(E::provider(err));
+                }
+            } else {
+                return Err(E::provider(err));
+            }
+        }
+        Err(err) => return Err(E::provider(err)),
+    };
     let choice = response
         .pointer("/choices/0")
         .ok_or_else(|| E::service("AI服务未返回结果"))?;
@@ -198,6 +240,20 @@ async fn analyze_mail_once(
     result.output_language = language.into();
     result.summary = crate::domain::spoken::clean_summary(&result.summary);
     crate::domain::spoken::validate_length(&result.summary, language, 1).map_err(E::content)?;
+    super::emit_usage(super::UsageRecord {
+        provider: used_model,
+        kind: usage_kind.into(),
+        input_chars,
+        output_chars: content.chars().count() as u64,
+        tokens_in: response
+            .pointer("/usage/prompt_tokens")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        tokens_out: response
+            .pointer("/usage/completion_tokens")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+    });
     if headers
         && (result.deadline.is_some()
             || (crate::domain::mail_policy::match_source_quote(&message.subject, &result.evidence)

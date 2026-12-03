@@ -65,6 +65,12 @@ export type NotificationOptionsValue = {
   sender_only: boolean
   debounce_enabled: boolean
   debounce_seconds: number
+  include_keywords?: string[]
+  exclude_keywords?: string[]
+  urgent_keywords?: string[]
+  vip_senders?: string[]
+  muted_senders?: string[]
+  vip_bypass_quiet?: boolean
 }
 
 export const api = {

@@ -249,9 +249,16 @@ impl Database {
             return Err("Invalid message query bounds".into());
         }
         self.call(move|conn| {
-            let mut statement=conn.prepare("SELECT data FROM jobs WHERE COALESCE(json_extract(data,'$.deleted'),0)=0
+            let search_raw = query.search.as_deref().unwrap_or("").trim().to_string();
+            let search = search_raw.to_lowercase();
+            let fts_expr = search::fts_trigram_query(&search_raw);
+            let like_expr = (!search.is_empty() && fts_expr.is_none())
+                .then(|| search::like_substring_pattern(&search_raw));
+            let mut statement = if fts_expr.is_some() {
+                conn.prepare("SELECT data FROM jobs WHERE COALESCE(json_extract(data,'$.deleted'),0)=0
                 AND json_extract(data,'$.replay_of') IS NULL
                 AND NOT EXISTS(SELECT 1 FROM briefing_members bm WHERE bm.original_job_id=jobs.id)
+                AND jobs.id IN (SELECT job_id FROM jobs_fts WHERE jobs_fts MATCH ?8)
                 AND (?1 IS NULL OR source_id=?1 OR EXISTS(SELECT 1 FROM events e, json_each(jobs.data,'$.event_ids') ids WHERE ids.value=e.id AND e.source_id=?1)) AND (?2 IS NULL OR status=?2)
                 AND (?3 IS NULL OR COALESCE(json_extract(data,'$.handled'),0)=?3)
                 AND (?4 IS NULL OR COALESCE(json_extract(data,'$.archived'),0)=?4)
@@ -259,11 +266,39 @@ impl Database {
                 AND (?7 IS NULL OR ?7='all' OR (?7='unhandled' AND COALESCE(json_extract(data,'$.handled'),0)=0)
                     OR (?7='history' AND status IN ('completed','failed','interrupted','skipped','expired','cancelled'))
                     OR (?7='pending' AND COALESCE(json_extract(data,'$.handled'),0)=0 AND status IN ('pending_summary','queued','synthesizing','playing','paused','failed','interrupted')))
-                ORDER BY created_at DESC,id DESC LIMIT 128").map_err(error)?;
+                ORDER BY created_at DESC,id DESC LIMIT 128").map_err(error)?
+            } else if like_expr.is_some() {
+                conn.prepare("SELECT data FROM jobs WHERE COALESCE(json_extract(data,'$.deleted'),0)=0
+                AND json_extract(data,'$.replay_of') IS NULL
+                AND NOT EXISTS(SELECT 1 FROM briefing_members bm WHERE bm.original_job_id=jobs.id)
+                AND jobs.id IN (SELECT job_id FROM jobs_fts WHERE lower(content) LIKE ?8 ESCAPE '\\')
+                AND (?1 IS NULL OR source_id=?1 OR EXISTS(SELECT 1 FROM events e, json_each(jobs.data,'$.event_ids') ids WHERE ids.value=e.id AND e.source_id=?1)) AND (?2 IS NULL OR status=?2)
+                AND (?3 IS NULL OR COALESCE(json_extract(data,'$.handled'),0)=?3)
+                AND (?4 IS NULL OR COALESCE(json_extract(data,'$.archived'),0)=?4)
+                AND (?5 IS NULL OR created_at<?5 OR (created_at=?5 AND id<?6))
+                AND (?7 IS NULL OR ?7='all' OR (?7='unhandled' AND COALESCE(json_extract(data,'$.handled'),0)=0)
+                    OR (?7='history' AND status IN ('completed','failed','interrupted','skipped','expired','cancelled'))
+                    OR (?7='pending' AND COALESCE(json_extract(data,'$.handled'),0)=0 AND status IN ('pending_summary','queued','synthesizing','playing','paused','failed','interrupted')))
+                ORDER BY created_at DESC,id DESC LIMIT 128").map_err(error)?
+            } else {
+                conn.prepare("SELECT data FROM jobs WHERE COALESCE(json_extract(data,'$.deleted'),0)=0
+                AND json_extract(data,'$.replay_of') IS NULL
+                AND NOT EXISTS(SELECT 1 FROM briefing_members bm WHERE bm.original_job_id=jobs.id)
+                AND (?8 IS NULL OR 1=1)
+                AND (?1 IS NULL OR source_id=?1 OR EXISTS(SELECT 1 FROM events e, json_each(jobs.data,'$.event_ids') ids WHERE ids.value=e.id AND e.source_id=?1)) AND (?2 IS NULL OR status=?2)
+                AND (?3 IS NULL OR COALESCE(json_extract(data,'$.handled'),0)=?3)
+                AND (?4 IS NULL OR COALESCE(json_extract(data,'$.archived'),0)=?4)
+                AND (?5 IS NULL OR created_at<?5 OR (created_at=?5 AND id<?6))
+                AND (?7 IS NULL OR ?7='all' OR (?7='unhandled' AND COALESCE(json_extract(data,'$.handled'),0)=0)
+                    OR (?7='history' AND status IN ('completed','failed','interrupted','skipped','expired','cancelled'))
+                    OR (?7='pending' AND COALESCE(json_extract(data,'$.handled'),0)=0 AND status IN ('pending_summary','queued','synthesizing','playing','paused','failed','interrupted')))
+                ORDER BY created_at DESC,id DESC LIMIT 128").map_err(error)?
+            };
+            let search_param = fts_expr.or(like_expr);
             let mut cursor=query.before.clone();let mut jobs=Vec::new();let mut scanned=0;let mut exhausted=false;
-            let search=query.search.as_deref().unwrap_or("").to_lowercase();
-            while jobs.len()<=limit && scanned<1024 {
-                let rows=statement.query_map(params![query.source_id,query.status,query.handled,query.archived,cursor.as_ref().map(|c|c.0),cursor.as_ref().map(|c|c.1.as_str()),query.view],|row|row.get::<_,String>(0)).map_err(error)?;
+            let max_scan = if search.is_empty() { 1024 } else { 4096 };
+            while jobs.len()<=limit && scanned<max_scan {
+                let rows=statement.query_map(params![query.source_id,query.status,query.handled,query.archived,cursor.as_ref().map(|c|c.0),cursor.as_ref().map(|c|c.1.as_str()),query.view,search_param.as_deref()],|row|row.get::<_,String>(0)).map_err(error)?;
                 let mut count=0;
                 for raw in rows {
                     let job:Job=decode(raw.map_err(error)?)?;count+=1;

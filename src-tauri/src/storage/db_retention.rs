@@ -6,7 +6,17 @@ impl Database {
             let tx = c.transaction().map_err(error)?;
             receipts::retire_all(&tx)?;
             tx.execute_batch("DELETE FROM mail_language_cache;DELETE FROM external_batches;DELETE FROM mail_visibility;DELETE FROM mail_review_scope_delivery;DELETE FROM mail_review_members;DELETE FROM mail_reviews;UPDATE mail_ledger SET message_json=NULL,header_json=NULL,body_state='expired',body_error=NULL,analysis_json=NULL,error=NULL,claimed_run=NULL,reminded_at=NULL,analysis_state=CASE WHEN analysis_state='done' THEN 'expired' ELSE 'pending' END;DELETE FROM briefing_members;DELETE FROM events WHERE NOT EXISTS(SELECT 1 FROM jobs j,json_each(j.data,'$.event_ids') ids WHERE ids.value=events.id AND json_extract(j.data,'$.kind')='reminder');DELETE FROM jobs WHERE json_extract(data,'$.kind')!='reminder';UPDATE control_operations SET state='cancelled' WHERE principal='automation' AND state='accepted';UPDATE automation_dispatches SET rule_json=NULL,payload_json=NULL;DELETE FROM automation_runs;DELETE FROM meta WHERE key IN ('backlog_pending','backlog_episode');").map_err(error)?;
-            tx.commit().map_err(error)
+            search::prune_orphans(&tx)?;
+            tx.commit().map_err(error)?;
+            let mode: i64 = c
+                .query_row("PRAGMA auto_vacuum", [], |row| row.get(0))
+                .unwrap_or(0);
+            if mode == 2 {
+                let _ = c.execute_batch("PRAGMA incremental_vacuum(64);");
+            } else {
+                let _ = c.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; VACUUM;");
+            }
+            Ok(())
         }).await
     }
     // Remove old records, but leave jobs that are currently playing or preparing audio.
@@ -32,7 +42,11 @@ impl Database {
             tx.execute("DELETE FROM external_batches WHERE first_at<?1 AND state IN ('done','cancelled','filtered','expired') AND NOT EXISTS(SELECT 1 FROM jobs WHERE jobs.id=external_batches.id)",[cutoff]).map_err(error)?;
             tx.execute("UPDATE mail_review_scope_delivery SET summary_text=NULL,detail_text=NULL WHERE NOT EXISTS(SELECT 1 FROM jobs WHERE jobs.id=mail_review_scope_delivery.job_id OR jobs.id=mail_review_scope_delivery.last_replay_job)",[]).map_err(error)?;
             receipts::retire_missing(&tx)?;
-            tx.commit().map_err(error)
+            search::prune_orphans(&tx)?;
+            usage::prune_old(&tx, 30)?;
+            tx.commit().map_err(error)?;
+            let _ = c.execute_batch("PRAGMA incremental_vacuum(64);");
+            Ok(())
         })
         .await
     }

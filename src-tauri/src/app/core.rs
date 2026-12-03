@@ -7,7 +7,7 @@ mod snapshot;
 mod sources;
 mod voice_preview;
 
-pub use playback::{automatic_block_reason, gate, subtitle_fallback_notice};
+pub use playback::{automatic_block_reason, gate, gate_for_source, subtitle_fallback_notice};
 #[cfg(test)]
 pub(crate) use presence::input_clock_advanced;
 pub use runtime::{invalidate, Runtime};
@@ -93,6 +93,7 @@ pub struct Core {
     pub refresh_epoch: Arc<AtomicU64>,
     pub refresh_changed: Notify,
     pub presence_changed: Notify,
+    pub delivery_wake: Notify,
     pub mail_interrupts: Arc<std::sync::Mutex<HashMap<String, std::net::TcpStream>>>,
 }
 impl Core {
@@ -213,9 +214,27 @@ impl Core {
             refresh_epoch: Arc::new(AtomicU64::new(0)),
             refresh_changed: Notify::new(),
             presence_changed: Notify::new(),
+            delivery_wake: Notify::new(),
             mail_interrupts: Arc::new(std::sync::Mutex::new(HashMap::new())),
         });
         core.bootstrap_sources().await?;
+        let usage_db = core.db.clone();
+        let usage_exec = core.executor.clone();
+        services::set_usage_hook(Arc::new(move |record| {
+            let db = usage_db.clone();
+            usage_exec.spawn(async move {
+                let _ = db
+                    .record_usage(
+                        record.provider,
+                        record.kind,
+                        record.input_chars,
+                        record.output_chars,
+                        record.tokens_in,
+                        record.tokens_out,
+                    )
+                    .await;
+            });
+        }));
         crate::integrations::codex_hook::bootstrap(&core).await?;
         Ok(core)
     }
@@ -260,11 +279,13 @@ impl Core {
     // Runtime-only changes let clients refresh indicators without reloading message pages.
     pub fn runtime_changed(&self) {
         self.tray_changed.notify_one();
+        self.delivery_wake.notify_one();
         self.host.runtime_changed();
     }
     // Content or configuration changes invalidate the broader workspace view.
     pub fn changed(&self) {
         self.tray_changed.notify_one();
+        self.delivery_wake.notify_one();
         self.host.changed();
     }
     pub async fn finish_refresh(

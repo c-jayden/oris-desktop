@@ -15,7 +15,13 @@ pub struct Status {
 fn variable(name: &str) -> Result<String, String> {
     if !matches!(
         name,
-        "minimax" | "minimax_cn" | "minimax_global" | "minimax_custom" | "tts_openai" | "summary"
+        "minimax"
+            | "minimax_cn"
+            | "minimax_global"
+            | "minimax_custom"
+            | "tts_openai"
+            | "summary"
+            | "summary_fallback"
     ) {
         return Err("Unknown provider credential".into());
     }
@@ -138,6 +144,7 @@ impl Database {
                 "minimax_custom",
                 "tts_openai",
                 "summary",
+                "summary_fallback",
             ] {
                 result.insert(
                     name.into(),

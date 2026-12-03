@@ -11,6 +11,12 @@ import "@testing-library/jest-dom/vitest"
 import { api, previewSnapshot, type Snapshot } from "@/lib/api"
 import { SettingsPage } from "./settings"
 
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
 const successMessages: string[] = []
 let snapshot: Snapshot = { ...previewSnapshot }
 vi.mock("@/lib/workspace", () => ({

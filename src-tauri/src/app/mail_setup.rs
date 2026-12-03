@@ -122,7 +122,13 @@ where
             .ok_or("凭据引用无效")?;
     }
     let mut value = serde_json::to_value(&config).map_err(|_| "无法保存草稿")?;
-    for key in ["include_keywords", "exclude_keywords", "urgent_keywords"] {
+    for key in [
+        "include_keywords",
+        "exclude_keywords",
+        "urgent_keywords",
+        "vip_senders",
+        "muted_senders",
+    ] {
         let words: Vec<_> = draft
             .config
             .get(key)
@@ -134,6 +140,13 @@ where
             .take(50)
             .collect();
         value[key] = json!(words);
+    }
+    if let Some(bypass) = draft
+        .config
+        .get("vip_bypass_quiet")
+        .and_then(serde_json::Value::as_bool)
+    {
+        value["vip_bypass_quiet"] = json!(bypass);
     }
     draft.config = value;
     draft.sensitivity = "normal".into();

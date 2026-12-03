@@ -570,6 +570,7 @@ impl Server {
                                 | "minimax_custom"
                                 | "tts_openai"
                                 | "summary"
+                                | "summary_fallback"
                         )
                     }),
                 )),
@@ -611,6 +612,7 @@ impl Server {
                                 | "minimax_global"
                                 | "minimax_custom"
                                 | "tts_openai"
+                                | "summary_fallback"
                         )
                     }),
                 )),

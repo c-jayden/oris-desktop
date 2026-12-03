@@ -1,11 +1,16 @@
 import { t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
 // Configure and test the AI provider while keeping credential editing separate from ordinary settings.
-import { BusyButton, TextField } from "@/components/oris/form-controls"
+import {
+  BusyButton,
+  ChoiceField,
+  Preference,
+  TextField,
+} from "@/components/oris/form-controls"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { FieldGroup } from "@/components/ui/field"
 import { Separator } from "@/components/ui/separator"
-import { api } from "@/lib/api"
+import { api, type SummaryStyle } from "@/lib/api"
 import { useWorkspace } from "@/lib/workspace"
 import { LockKeyhole } from "lucide-react"
 import { useRef, useState } from "react"
@@ -13,22 +18,24 @@ import { useRef, useState } from "react"
 // Show where a secret comes from without loading its saved value into the form.
 function SecretField({
   name,
+  label = "API Key",
   value,
   onChange,
 }: {
-  name: "minimax" | "summary"
+  name: "minimax" | "summary" | "summary_fallback"
+  label?: string
   value: string
   onChange: (value: string) => void
 }) {
   useLanguage()
 
   const { snapshot, perform, pending } = useWorkspace()
-  const configured = snapshot.secret_status[name]
+  const configured = Boolean(snapshot.secret_status[name])
   const origin = snapshot.secret_origins?.[name]
   return (
     <div className="flex flex-col gap-3">
       <TextField
-        label="API Key"
+        label={label}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         disabled={origin === "env" || origin === "process_env"}
@@ -80,10 +87,28 @@ export function SummarySettings() {
   useLanguage()
 
   const { snapshot, perform, pending } = useWorkspace()
-  const [settings, setSettings] = useState(snapshot.settings.summary)
+  const [settings, setSettings] = useState({
+    ...snapshot.settings.summary,
+    style: (snapshot.settings.summary.style ?? "standard") as SummaryStyle,
+    fallback_enabled: Boolean(snapshot.settings.summary.fallback_enabled),
+    fallback_base_url: snapshot.settings.summary.fallback_base_url ?? "",
+    fallback_model: snapshot.settings.summary.fallback_model ?? "",
+    fallback_reuse_key: snapshot.settings.summary.fallback_reuse_key !== false,
+  })
   const [draftRevision, setDraftRevision] = useState(snapshot.settings_revision)
   const [secret, setSecret] = useState("")
+  const [fallbackSecret, setFallbackSecret] = useState("")
   const secretRevision = useRef(snapshot.secret_revisions?.summary ?? 0)
+  const fallbackSecretRevision = useRef(
+    snapshot.secret_revisions?.summary_fallback ?? 0
+  )
+  const savedFallbackReady =
+    Boolean(snapshot.settings.summary.fallback_enabled) &&
+    Boolean(snapshot.settings.summary.fallback_model?.trim()) &&
+    (snapshot.settings.summary.fallback_reuse_key !== false
+      ? Boolean(snapshot.secret_status.summary)
+      : Boolean(snapshot.secret_status.summary_fallback))
+
   return (
     <section
       id="summary-settings-target"
@@ -111,10 +136,23 @@ export function SummarySettings() {
                 if (result && secretRevision.current === expected)
                   secretRevision.current = result.revision
               }
+              if (!settings.fallback_reuse_key && fallbackSecret.trim()) {
+                const expected = fallbackSecretRevision.current
+                const result = await api.secret(
+                  "summary_fallback",
+                  fallbackSecret,
+                  expected
+                )
+                if (result && fallbackSecretRevision.current === expected)
+                  fallbackSecretRevision.current = result.revision
+              }
             },
             t("摘要设置已保存")
           ).then((ok) => {
-            if (ok) setSecret("")
+            if (ok) {
+              setSecret("")
+              setFallbackSecret("")
+            }
           })
         }}
       >
@@ -140,6 +178,19 @@ export function SummarySettings() {
             required
             spellCheck={false}
           />
+          <ChoiceField
+            label={t("摘要风格")}
+            value={settings.style}
+            onChange={(value) =>
+              setSettings({ ...settings, style: value as SummaryStyle })
+            }
+            options={[
+              { value: "concise", label: t("精简（1 句核心要点）") },
+              { value: "standard", label: t("标准（1–3 句自然播报）") },
+              { value: "detailed", label: t("详细（保留背景与具体细节）") },
+            ]}
+            description={t("控制播报摘要的详略程度，原文始终完整保留。")}
+          />
           <SecretField
             name="summary"
             value={secret}
@@ -152,6 +203,72 @@ export function SummarySettings() {
               setSecret(value)
             }}
           />
+          <Separator className="form-separator" />
+          <Preference
+            label={t("启用故障回退模型")}
+            description={t(
+              "主模型超时、限流或不可用时自动切换至备用模型重试一次。"
+            )}
+            checked={settings.fallback_enabled}
+            onChange={(checked) =>
+              setSettings({ ...settings, fallback_enabled: checked })
+            }
+          />
+          {settings.fallback_enabled && (
+            <>
+              <TextField
+                label={t("回退模型")}
+                value={settings.fallback_model}
+                onChange={(event) =>
+                  setSettings({
+                    ...settings,
+                    fallback_model: event.target.value,
+                  })
+                }
+                placeholder={t("例如：gpt-4o-mini 或 qwen-turbo")}
+                required
+                spellCheck={false}
+              />
+              <TextField
+                label={t("回退服务地址（选填）")}
+                value={settings.fallback_base_url}
+                onChange={(event) =>
+                  setSettings({
+                    ...settings,
+                    fallback_base_url: event.target.value,
+                  })
+                }
+                type="url"
+                placeholder={t("留空则复用主 AI 摘要服务地址")}
+                spellCheck={false}
+              />
+              <Preference
+                label={t("复用主 AI 摘要 API Key")}
+                description={t(
+                  "若备用模型与主模型在同一个中转站或账号下，可直接复用现有密钥。"
+                )}
+                checked={settings.fallback_reuse_key}
+                onChange={(checked) =>
+                  setSettings({ ...settings, fallback_reuse_key: checked })
+                }
+              />
+              {!settings.fallback_reuse_key && (
+                <SecretField
+                  name="summary_fallback"
+                  label={t("回退模型 API Key")}
+                  value={fallbackSecret}
+                  onChange={(value) => {
+                    if (!fallbackSecret)
+                      fallbackSecretRevision.current = Math.max(
+                        fallbackSecretRevision.current,
+                        snapshot.secret_revisions?.summary_fallback ?? 0
+                      )
+                    setFallbackSecret(value)
+                  }}
+                />
+              )}
+            </>
+          )}
         </FieldGroup>
         <div className="form-footer">
           <BusyButton type="submit" busy={pending.has("summary-save")}>
@@ -176,6 +293,24 @@ export function SummarySettings() {
           >
             {t("测试配置")}
           </BusyButton>
+          {settings.fallback_enabled && (
+            <BusyButton
+              type="button"
+              variant="outline"
+              busy={pending.has("test-summary-fallback")}
+              tooltip={t("测试已保存的回退模型配置")}
+              disabled={!savedFallbackReady}
+              onClick={() => {
+                void perform(
+                  "test-summary-fallback",
+                  () => api.test("summary_fallback"),
+                  t("回退模型测试成功")
+                )
+              }}
+            >
+              {t("测试回退模型")}
+            </BusyButton>
+          )}
         </div>
       </form>
       <Separator className="form-separator" />

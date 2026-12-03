@@ -109,7 +109,16 @@ async fn synthesize_minimax(
             SpeechError::config(failure.message)
         }
     })?;
-    decode_minimax_response(&response)
+    let audio = decode_minimax_response(&response)?;
+    super::emit_usage(super::UsageRecord {
+        provider: "minimax".into(),
+        kind: "tts".into(),
+        input_chars: text.chars().count() as u64,
+        output_chars: 0,
+        tokens_in: 0,
+        tokens_out: 0,
+    });
+    Ok(audio)
 }
 
 pub(super) fn openai_speech_endpoint(base: &str) -> Result<Url, String> {
@@ -290,6 +299,14 @@ async fn synthesize_openai(
     }
     rodio::Decoder::new_mp3(std::io::Cursor::new(audio.clone()))
         .map_err(|_| SpeechError::config("OpenAI TTS returned invalid MP3 audio"))?;
+    super::emit_usage(super::UsageRecord {
+        provider: "openai".into(),
+        kind: "tts".into(),
+        input_chars: text.chars().count() as u64,
+        output_chars: 0,
+        tokens_in: 0,
+        tokens_out: 0,
+    });
     Ok(audio)
 }
 

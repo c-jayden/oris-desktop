@@ -98,6 +98,39 @@ export type CaptionMode =
 
 export type SpeechProvider = "minimax" | "openai"
 
+export type SummaryStyle = "concise" | "standard" | "detailed"
+
+export interface UsageDayBucket {
+  day: string
+  summary_requests: number
+  summary_tokens_in: number
+  summary_tokens_out: number
+  tts_requests: number
+  tts_chars: number
+  subtitle_only_deliveries: number
+}
+
+export interface UsageProviderBreakdown {
+  provider: string
+  kind: string
+  requests: number
+  input_chars: number
+  tokens_in: number
+  tokens_out: number
+}
+
+export interface UsageSummary7d {
+  summary_requests: number
+  summary_fallback_requests: number
+  summary_tokens_in: number
+  summary_tokens_out: number
+  tts_requests: number
+  tts_chars: number
+  subtitle_only_deliveries: number
+  days: UsageDayBucket[]
+  providers: UsageProviderBreakdown[]
+}
+
 export interface OpenAiVoiceProfile {
   voice_id: string
   speed: number
@@ -129,7 +162,16 @@ export interface Settings {
     profiles?: Partial<Record<"zh" | "en", SpeechProfile>>
     openai?: Partial<OpenAiSpeechSettings>
   }
-  summary: { base_url: string; model: string; context_tokens?: number }
+  summary: {
+    base_url: string
+    model: string
+    context_tokens?: number
+    style?: SummaryStyle
+    fallback_enabled?: boolean
+    fallback_base_url?: string
+    fallback_model?: string
+    fallback_reuse_key?: boolean
+  }
   server: { enabled: boolean; host: string; port: number }
   notifications_enabled: boolean
   presence_enabled: boolean
@@ -473,10 +515,26 @@ export interface Snapshot {
       revision: number
     } | null
   >
-  secret_status: { minimax: boolean; tts_openai?: boolean; summary: boolean }
-  secret_revisions?: { minimax: number; tts_openai?: number; summary: number }
-  secret_origins?: { minimax: string; tts_openai?: string; summary: string }
+  secret_status: {
+    minimax: boolean
+    tts_openai?: boolean
+    summary: boolean
+    summary_fallback?: boolean
+  }
+  secret_revisions?: {
+    minimax: number
+    tts_openai?: number
+    summary: number
+    summary_fallback?: number
+  }
+  secret_origins?: {
+    minimax: string
+    tts_openai?: string
+    summary: string
+    summary_fallback?: string
+  }
   tts_billing_blocked?: string | null
+  usage_7d?: UsageSummary7d
   presence: Presence
   sources: Source[]
   jobs: Job[]

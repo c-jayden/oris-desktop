@@ -389,6 +389,14 @@ impl Core {
 }
 // Automatic delivery does not depend on history protection or camera identity caches.
 pub fn automatic_block_reason(settings: &Settings, rt: &Runtime) -> Option<String> {
+    automatic_block_reason_with_quiet_bypass(settings, rt, false)
+}
+
+fn automatic_block_reason_with_quiet_bypass(
+    settings: &Settings,
+    rt: &Runtime,
+    bypass_quiet: bool,
+) -> Option<String> {
     if rt.presence.locked {
         return Some("电脑已锁屏或休眠".into());
     }
@@ -407,7 +415,7 @@ pub fn automatic_block_reason(settings: &Settings, rt: &Runtime) -> Option<Strin
     if !settings.presence_enabled {
         return Some("自动播报未开启，可手动播放".into());
     }
-    if config::quiet_now(settings) {
+    if !bypass_quiet && config::quiet_now(settings) {
         return Some("勿扰时段，消息继续积累".into());
     }
     if settings.pause_during_meetings && rt.presence.microphone_busy {
@@ -472,7 +480,32 @@ pub fn subtitle_fallback_notice(
     }
     None
 }
-pub fn gate(settings: &Settings, rt: &Runtime, job: &Job, _legacy_private: bool) -> Option<String> {
+pub fn gate(settings: &Settings, rt: &Runtime, job: &Job, legacy_private: bool) -> Option<String> {
+    gate_with_quiet_bypass(settings, rt, job, legacy_private, false)
+}
+
+pub fn gate_for_source(
+    settings: &Settings,
+    rt: &Runtime,
+    job: &Job,
+    source: &Source,
+) -> Option<String> {
+    let bypass_quiet = job.priority == "urgent"
+        && source
+            .config
+            .get("vip_bypass_quiet")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
+    gate_with_quiet_bypass(settings, rt, job, false, bypass_quiet)
+}
+
+fn gate_with_quiet_bypass(
+    settings: &Settings,
+    rt: &Runtime,
+    job: &Job,
+    _legacy_private: bool,
+    bypass_quiet: bool,
+) -> Option<String> {
     if rt.stopping {
         return Some("后台正在停止".into());
     }
@@ -512,5 +545,5 @@ pub fn gate(settings: &Settings, rt: &Runtime, job: &Job, _legacy_private: bool)
     if rt.manual_batch_jobs.contains(&job.id) {
         return None;
     }
-    automatic_block_reason(settings, rt)
+    automatic_block_reason_with_quiet_bypass(settings, rt, bypass_quiet)
 }

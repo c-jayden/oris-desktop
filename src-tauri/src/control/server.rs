@@ -100,6 +100,7 @@ fn configuration_expectation(
                         | "minimax_custom"
                         | "tts_openai"
                         | "summary"
+                        | "summary_fallback"
                 )
             }),
             None,

@@ -96,6 +96,14 @@ pub async fn provider_write(
     name: String,
     value: Option<String>,
 ) -> Result<Value, String> {
+    provider_write_for_origin(core, name, value, None).await
+}
+pub async fn provider_write_for_origin(
+    core: App<'_>,
+    name: String,
+    value: Option<String>,
+    expected_origin: Option<String>,
+) -> Result<Value, String> {
     core.require_history_unlocked().await?;
     if !matches!(
         name.as_str(),
@@ -114,13 +122,41 @@ pub async fn provider_write(
         feature = "isolated-release"
     ))]
     {
+        let origin_bound_slot =
+            matches!(name.as_str(), "tts_openai" | "summary" | "summary_fallback");
+        // Hold settings_control across origin check, secret write, and origin rebind
+        // so concurrent URL updates from another client can never attach a key to the wrong host.
+        let _settings_guard = if origin_bound_slot {
+            Some(core.settings_control.lock().await)
+        } else {
+            None
+        };
+        let effective_change =
+            value.is_none() || value.as_deref().is_some_and(|v| !v.trim().is_empty());
+        if origin_bound_slot && effective_change {
+            if let Some(raw_expected) = expected_origin
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let expected_norm = OpenAiSpeechSettings::origin_of_url(raw_expected)
+                    .ok_or_else(|| "无效的服务地址来源".to_string())?;
+                let active_norm = core.active_origin_for_secret_slot(&name).await;
+                if active_norm.as_deref() != Some(expected_norm.as_str()) {
+                    return Err(
+                        "CONFIGURATION_CONFLICT: 服务地址已变更，请重新加载后再保存密钥".into(),
+                    );
+                }
+            }
+        }
         let expected = super::context::expected_configuration("credential", &name);
         let status = core
             .db
             .write_provider(&name, value.clone(), expected)
             .await?;
-        if name == "tts_openai" {
-            core.bind_openai_tts_credential_origin(value.is_none())
+        // Blank/whitespace input is a storage no-op that retains the old key; NEVER rebind origin on no-op.
+        if origin_bound_slot && effective_change {
+            core.bind_provider_credential_origin_locked(&name, value.is_none())
                 .await?;
         }
         // File assignments, including empty tombstones, already suppress legacy import.
@@ -133,15 +169,24 @@ pub async fn provider_write(
         feature = "isolated-release"
     )))]
     {
-        let _ = value;
+        let _ = (value, expected_origin);
         Err("Versioned provider storage is not available in this host yet".into())
     }
 }
-pub async fn save_secret(core: App<'_>, name: String, value: String) -> Result<(), String> {
-    provider_write(core, name, Some(value)).await.map(|_| ())
+pub async fn save_secret_for_origin(
+    core: App<'_>,
+    name: String,
+    value: String,
+    expected_origin: Option<String>,
+) -> Result<(), String> {
+    provider_write_for_origin(core, name, Some(value), expected_origin)
+        .await
+        .map(|_| ())
 }
 pub async fn remove_secret(core: App<'_>, name: String) -> Result<(), String> {
-    provider_write(core, name, None).await.map(|_| ())
+    provider_write_for_origin(core, name, None, None)
+        .await
+        .map(|_| ())
 }
 
 pub async fn create_source(core: App<'_>, name: String, kind: String) -> Result<Value, String> {

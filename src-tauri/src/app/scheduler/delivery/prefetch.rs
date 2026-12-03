@@ -38,21 +38,22 @@ pub(super) fn inflight_key(job_id: &str, part_key: &str) -> String {
     format!("{job_id}:{part_key}")
 }
 
-/// If a background lookahead synthesis is already running for this chunk, await its result
-/// instead of triggering a duplicate paid TTS request.
-pub(super) async fn await_inflight_prefetch(
+pub(super) fn take_inflight_receiver(
     core: &Arc<Core>,
     job_id: &str,
     part_key: &str,
-) -> Option<Vec<u8>> {
+) -> Option<crate::app::core::SpeechPrefetchRx> {
     let key = inflight_key(job_id, part_key);
-    let mut rx = {
-        let map = core
-            .speech_inflight
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        map.get(&key).cloned()
-    }?;
+    let map = core
+        .speech_inflight
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    map.get(&key).cloned()
+}
+
+pub(super) async fn wait_inflight_receiver(
+    mut rx: crate::app::core::SpeechPrefetchRx,
+) -> Option<Vec<u8>> {
     loop {
         if let Some(result) = rx.borrow().clone() {
             return result.ok();
@@ -61,6 +62,18 @@ pub(super) async fn await_inflight_prefetch(
             return None;
         }
     }
+}
+
+/// If a background lookahead synthesis is already running for this chunk, await its result
+/// instead of triggering a duplicate paid TTS request.
+#[cfg(test)]
+pub(super) async fn await_inflight_prefetch(
+    core: &Arc<Core>,
+    job_id: &str,
+    part_key: &str,
+) -> Option<Vec<u8>> {
+    let rx = take_inflight_receiver(core, job_id, part_key)?;
+    wait_inflight_receiver(rx).await
 }
 
 pub(super) fn spawn_next_part_prefetch(

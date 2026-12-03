@@ -174,6 +174,8 @@ export interface Settings {
     fallback_base_url?: string
     fallback_model?: string
     fallback_reuse_key?: boolean
+    credential_origin?: string | null
+    fallback_credential_origin?: string | null
   }
   server: { enabled: boolean; host: string; port: number }
   notifications_enabled: boolean

@@ -222,11 +222,15 @@ extern "C" fn caption_action(raw_action: *const std::ffi::c_char, raw_id: *const
         return;
     }
     core.clone().spawn_background(async move {
-        let mut rt = core.runtime.lock().await;
-        if rt.caption_job_id.as_deref() == Some(id.as_str()) {
-            rt.caption_job_id = None;
-        }
-        drop(rt);
+        let was_subtitle_only = {
+            let mut rt = core.runtime.lock().await;
+            let active_caption = rt.caption_job_id.as_deref() == Some(id.as_str());
+            let active_audio = rt.playback.job_id.as_deref() == Some(id.as_str());
+            if active_caption {
+                rt.caption_job_id = None;
+            }
+            active_caption && !active_audio
+        };
         match action.as_str() {
             "skip" => {
                 let _ = core.player_action("skip").await;
@@ -240,6 +244,10 @@ extern "C" fn caption_action(raw_action: *const std::ffi::c_char, raw_id: *const
             }
             "close" => {
                 native::hide_caption();
+                if was_subtitle_only {
+                    let _ = core.db.complete_job(&id).await;
+                    core.changed();
+                }
             }
             _ => {}
         }

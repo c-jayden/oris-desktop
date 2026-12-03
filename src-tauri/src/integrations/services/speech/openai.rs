@@ -136,25 +136,30 @@ pub(crate) async fn synthesize_openai(
             "OpenAI TTS speed must be between 0.25 and 4.0",
         ));
     }
-    let (raw_url, secret_slot) = if openai.reuse_summary_credentials {
-        (settings.summary.base_url.as_str(), "summary")
+    let (raw_url, secret_slot, bound_origin, mismatch_msg) = if openai.reuse_summary_credentials {
+        (
+            settings.summary.base_url.as_str(),
+            "summary",
+            settings.summary.bound_origin_for_slot("summary"),
+            "AI 摘要服务地址已更换，请先在 AI 摘要中重新保存对应的 API Key",
+        )
     } else {
-        (openai.base_url.as_str(), "tts_openai")
+        (
+            openai.base_url.as_str(),
+            "tts_openai",
+            openai
+                .credential_origin
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+            "OpenAI TTS 服务地址已更换，请为新地址重新保存对应的 API Key",
+        )
     };
     let url = openai_speech_endpoint(raw_url).map_err(SpeechError::config)?;
-    if !openai.reuse_summary_credentials {
-        if let Some(bound_origin) = openai
-            .credential_origin
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let target_origin = url.origin().ascii_serialization();
-            if bound_origin != target_origin {
-                return Err(SpeechError::config(
-                    "OpenAI TTS 服务地址已更换，请为新地址重新保存对应的 API Key",
-                ));
-            }
+    if let Some(bound_origin) = bound_origin {
+        let target_origin = url.origin().ascii_serialization();
+        if bound_origin != target_origin {
+            return Err(SpeechError::config(mismatch_msg));
         }
     }
     let secret = get_secret(secret_slot)

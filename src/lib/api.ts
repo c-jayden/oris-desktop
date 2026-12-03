@@ -213,10 +213,20 @@ export const api = {
       patch,
       ...(expected_revision === undefined ? {} : { expected_revision }),
     }),
-  secret: (name: string, value: string, revision = 0) =>
+  secret: (
+    name: string,
+    value: string,
+    revision = 0,
+    expected_origin?: string
+  ) =>
     command<{ configured: boolean; origin: string; revision: number } | void>(
       "save_secret_revision",
-      { name, value, revision }
+      {
+        name,
+        value,
+        revision,
+        ...(expected_origin ? { expected_origin } : {}),
+      }
     ),
   createSource: (name: string, kind: SourceKind) =>
     command<{ source: Source; token: string | null }>("create_source", {

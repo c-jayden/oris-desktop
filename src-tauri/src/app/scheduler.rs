@@ -73,15 +73,7 @@ pub fn start(core: Arc<Core>) -> Workers {
 }
 
 async fn update_wait(core: &Core, id: &str, reason: Option<String>) {
-    let _ = core
-        .db
-        .edit_job(id, move |j| {
-            if matches!(j.status.as_str(), "queued" | "paused" | "pending_summary") {
-                j.wait_reason = reason;
-            }
-            Ok(())
-        })
-        .await;
+    let _ = core.db.update_wait_reason(id, reason).await;
 }
 async fn fail(core: &Core, id: &str, e: String) {
     let _ = core

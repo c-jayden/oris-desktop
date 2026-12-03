@@ -205,7 +205,8 @@ it("keeps a summary key draft bound to the credential version from its first inp
     expect(api.secret).toHaveBeenCalledWith(
       "summary",
       "summary-fixture-draft",
-      7
+      7,
+      "https://fixture.test/v1"
     )
   )
   expect(input).toHaveValue("summary-fixture-draft")

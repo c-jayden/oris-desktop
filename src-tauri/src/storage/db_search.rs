@@ -80,9 +80,10 @@ pub(super) fn initialize(conn: &Connection) -> Result<(), String> {
                 .map_err(error)?;
             rows.map(|r| r.map_err(error)).collect::<Result<_, _>>()?
         };
+        // Tables were just cleared: insert directly in O(N) without per-row DELETE scans on UNINDEXED job_id.
         for raw in all_active {
             if let Ok(job) = decode::<Job>(raw) {
-                sync_job(conn, &job)?;
+                insert_job_unchecked(conn, &job)?;
             }
         }
         conn.execute(
@@ -160,6 +161,24 @@ fn build_fts_content(conn: &Connection, job: &Job) -> String {
     content
 }
 
+fn insert_job_unchecked(conn: &Connection, job: &Job) -> Result<(), String> {
+    if job.deleted {
+        return Ok(());
+    }
+    let content = build_fts_content(conn, job);
+    conn.execute(
+        "INSERT INTO jobs_fts(job_id, content) VALUES(?1, ?2)",
+        params![job.id, content],
+    )
+    .map_err(error)?;
+    conn.execute(
+        "INSERT OR REPLACE INTO jobs_fts_indexed(job_id) VALUES(?1)",
+        [&job.id],
+    )
+    .map_err(error)?;
+    Ok(())
+}
+
 pub(super) fn sync_job(conn: &Connection, job: &Job) -> Result<(), String> {
     // Skip quietly in minimal unit-test fixtures that do not initialize jobs_fts.
     let fts_exists: bool = conn
@@ -176,19 +195,7 @@ pub(super) fn sync_job(conn: &Connection, job: &Job) -> Result<(), String> {
         .map_err(error)?;
     conn.execute("DELETE FROM jobs_fts_indexed WHERE job_id=?1", [&job.id])
         .map_err(error)?;
-    if !job.deleted {
-        let content = build_fts_content(conn, job);
-        conn.execute(
-            "INSERT INTO jobs_fts(job_id, content) VALUES(?1, ?2)",
-            params![job.id, content],
-        )
-        .map_err(error)?;
-        conn.execute(
-            "INSERT OR REPLACE INTO jobs_fts_indexed(job_id) VALUES(?1)",
-            [&job.id],
-        )
-        .map_err(error)?;
-    }
+    insert_job_unchecked(conn, job)?;
     Ok(())
 }
 

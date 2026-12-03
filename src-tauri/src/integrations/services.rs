@@ -292,6 +292,60 @@ pub async fn test_summary(config: &SummarySettings, language: &str) -> Result<St
     Ok("Summary provider returned a valid summary with its source ID".into())
 }
 
+pub(super) fn check_summary_origin(
+    bound_origin: Option<&str>,
+    raw_url: &str,
+    label: &str,
+) -> Result<(), SummaryFailure> {
+    let Some(bound) = bound_origin.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    let target =
+        crate::domain::model::OpenAiSpeechSettings::origin_of_url(raw_url).ok_or_else(|| {
+            SummaryFailure::new(FailureKind::Configuration, format!("{label}服务地址无效"))
+        })?;
+    if bound != target {
+        return Err(SummaryFailure::new(
+            FailureKind::Configuration,
+            format!("{label}服务地址已更换，请重新保存新地址对应的 API Key"),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn snapshot_fallback_credentials_with<F>(
+    config: &SummarySettings,
+    read_secret: F,
+) -> Option<(SummarySettings, String)>
+where
+    F: FnOnce(&str) -> Result<Option<String>, String>,
+{
+    let (fb_url, fb_model, fb_slot) = config.fallback_target()?;
+    let bound = if fb_slot == "summary" {
+        config
+            .bound_origin_for_slot("summary")
+            .map(str::to_owned)
+            .or_else(|| crate::domain::model::OpenAiSpeechSettings::origin_of_url(&config.base_url))
+    } else {
+        config.bound_origin_for_slot(fb_slot).map(str::to_owned)
+    };
+    if check_summary_origin(bound.as_deref(), &fb_url, "回退模型").is_err() {
+        return None;
+    }
+    let fb_secret = read_secret(fb_slot).ok().flatten()?;
+    let mut fallback = config.clone();
+    fallback.base_url = fb_url;
+    fallback.model = fb_model;
+    fallback.fallback_enabled = false;
+    Some((fallback, fb_secret))
+}
+
+pub(super) fn snapshot_fallback_credentials(
+    config: &SummarySettings,
+) -> Option<(SummarySettings, String)> {
+    snapshot_fallback_credentials_with(config, get_secret)
+}
+
 pub async fn test_summary_fallback(
     config: &SummarySettings,
     language: &str,
@@ -299,6 +353,15 @@ pub async fn test_summary_fallback(
     let Some((base_url, model, slot)) = config.fallback_target() else {
         return Err("请先开启回退模型并填写模型标识".into());
     };
+    let bound = if slot == "summary" {
+        config
+            .bound_origin_for_slot("summary")
+            .map(str::to_owned)
+            .or_else(|| crate::domain::model::OpenAiSpeechSettings::origin_of_url(&config.base_url))
+    } else {
+        config.bound_origin_for_slot(slot).map(str::to_owned)
+    };
+    check_summary_origin(bound.as_deref(), &base_url, "回退模型").map_err(|e| e.message)?;
     let secret = get_secret(slot)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| {
@@ -375,7 +438,15 @@ pub(crate) async fn content_json(
     if config.model.trim().is_empty() {
         return Err("Summary model is required".into());
     }
+    check_summary_origin(
+        config.bound_origin_for_slot("summary"),
+        &config.base_url,
+        "AI 摘要",
+    )?;
     let secret = get_secret("summary")?.ok_or("Summary API key is not configured")?;
+    // Snapshot fallback endpoint + secret BEFORE awaiting primary so concurrent key rotation
+    // can never send a newly saved fallback key to a stale fallback endpoint.
+    let fallback_snapshot = snapshot_fallback_credentials(config);
     static CONTENT_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let queued = Instant::now();
     static BACKGROUND_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
@@ -435,23 +506,17 @@ pub(crate) async fn content_json(
                     | FailureKind::InvalidResponse
             ) =>
         {
-            if let Some((fb_url, fb_model, fb_slot)) = config.fallback_target() {
-                if let Ok(Some(fb_secret)) = get_secret(fb_slot) {
-                    log::warn!("CONTENT_FALLBACK_TRIGGERED primary_kind={:?}", err.kind);
-                    let mut fallback = config.clone();
-                    fallback.base_url = fb_url;
-                    fallback.model = fb_model;
-                    fallback.fallback_enabled = false;
-                    return content_json_attempt(
-                        &fallback,
-                        &fb_secret,
-                        prompt,
-                        &input,
-                        token_limit,
-                        "summary_fallback",
-                    )
-                    .await;
-                }
+            if let Some((fallback, fb_secret)) = fallback_snapshot {
+                log::warn!("CONTENT_FALLBACK_TRIGGERED primary_kind={:?}", err.kind);
+                return content_json_attempt(
+                    &fallback,
+                    &fb_secret,
+                    prompt,
+                    &input,
+                    token_limit,
+                    "summary_fallback",
+                )
+                .await;
             }
             Err(err)
         }

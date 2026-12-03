@@ -33,8 +33,11 @@ pub async fn plan(
         return Err("请选择邮箱来源".into());
     }
     let config: MailConfig = serde_json::from_value(source.config).map_err(|_| "邮箱配置无效")?;
-    let index = mail::history_index(&config, &from, &through).await?;
-    let headers = mail::history_headers(&config, index.uid_validity, index.uids.clone()).await?;
+    let primary_mailbox = config.primary_mailbox();
+    let review_cfg = config.for_mailbox(&primary_mailbox);
+    let index = mail::history_index(&review_cfg, &from, &through).await?;
+    let headers =
+        mail::history_headers(&review_cfg, index.uid_validity, index.uids.clone()).await?;
     core.require_history_unlocked().await?;
     let run = ReviewRun {
         output_language: core.settings.read().await.output_language.clone(),
@@ -44,8 +47,8 @@ pub async fn plan(
         account_label: format!("{} · {}:{}", config.username, config.host, config.port),
         from,
         through,
-        account: account(&config),
-        mailbox: config.mailbox,
+        account: account(&review_cfg),
+        mailbox: primary_mailbox,
         uid_validity: index.uid_validity,
         state: "ready".into(),
         total: index.uids.len(),
@@ -145,13 +148,8 @@ async fn work(
             .map_err(|_| "来源已删除，回顾停止；已完成结果保留")?;
         let config: MailConfig =
             serde_json::from_value(source.config).map_err(|_| "邮箱配置无效")?;
-        if account(&config) != run.account
-            || !(config.mailbox == run.mailbox
-                || config.mailbox.eq_ignore_ascii_case("INBOX")
-                    && run.mailbox.eq_ignore_ascii_case("INBOX"))
-        {
-            return Err("邮箱账号或文件夹已改变，请重新检查日期范围".into());
-        }
+        let folder_config = resolve_review_mailbox_config(&config, run)
+            .map_err(|_| "邮箱账号或文件夹已改变，请重新检查日期范围".to_string())?;
         let missing: Vec<_> = batch
             .iter()
             .filter(|(_, _, state, cached)| {
@@ -160,7 +158,7 @@ async fn work(
             .map(|(_, uid, _, _)| *uid)
             .collect();
         if !missing.is_empty() {
-            match mail::history_messages(&config, run.uid_validity, missing.clone()).await {
+            match mail::history_messages(&folder_config, run.uid_validity, missing.clone()).await {
                 Ok(messages) => {
                     let current = core.db.review(&run.id).await?;
                     if current.attempt != run.attempt || current.state == "cancelled" {
@@ -276,6 +274,20 @@ pub async fn ensure_headers(core: &Core, run: &ReviewRun, uids: Vec<u32>) -> Res
         .cache_review_headers(run.clone(), headers, uids)
         .await
 }
+fn resolve_review_mailbox_config(
+    config: &MailConfig,
+    run: &ReviewRun,
+) -> Result<MailConfig, String> {
+    if account(config) != run.account
+        || !config
+            .mailboxes()
+            .iter()
+            .any(|folder| MailConfig::same_mailbox(folder, &run.mailbox))
+    {
+        return Err("邮箱账号或文件夹已改变，请重新检查范围".into());
+    }
+    Ok(config.for_mailbox(&run.mailbox))
+}
 async fn review_config(core: &Core, run: &ReviewRun) -> Result<MailConfig, String> {
     let source = core
         .db
@@ -283,14 +295,7 @@ async fn review_config(core: &Core, run: &ReviewRun) -> Result<MailConfig, Strin
         .await
         .map_err(|_| "原邮箱来源已删除，无法从服务器重新读取")?;
     let config: MailConfig = serde_json::from_value(source.config).map_err(|_| "邮箱配置无效")?;
-    if account(&config) != run.account
-        || !(config.mailbox == run.mailbox
-            || config.mailbox.eq_ignore_ascii_case("INBOX")
-                && run.mailbox.eq_ignore_ascii_case("INBOX"))
-    {
-        return Err("邮箱账号或文件夹已改变，请重新检查范围".into());
-    }
-    Ok(config)
+    resolve_review_mailbox_config(&config, run)
 }
 pub async fn load_body(
     core: &Core,

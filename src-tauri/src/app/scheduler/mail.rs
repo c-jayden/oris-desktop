@@ -58,8 +58,9 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
         let multi_folder = folders.len() > 1;
         let mut any_has_more = false;
         let mut any_initialized = false;
+        let mut succeeded_folders = 0usize;
+        let mut folder_errors: Vec<String> = Vec::new();
         let mut combined_warning: Option<String> = None;
-        let mut poll_error: Option<String> = None;
         let mut ingest_failed = false;
 
         for folder in &folders {
@@ -150,6 +151,7 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
                             break;
                         }
                     }
+                    succeeded_folders += 1;
                     any_has_more |= batch.has_more;
                     any_initialized |= batch.initialized;
                     if combined_warning.is_none() {
@@ -157,11 +159,19 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
                     }
                 }
                 Err(e) => {
-                    poll_error = Some(e);
-                    break;
+                    log::warn!("MAIL_FOLDER_POLL_FAILED source={id} folder={folder} reason={e}");
+                    folder_errors.push(if multi_folder {
+                        format!("{folder}: {e}")
+                    } else {
+                        e
+                    });
+                    continue;
                 }
             }
         }
+
+        let poll_error =
+            merge_folder_poll_outcome(succeeded_folders, &folder_errors, &mut combined_warning);
 
         if ingest_failed {
             core.runtime
@@ -247,5 +257,56 @@ async fn mail_worker(core: Arc<Core>, id: &str) {
                 idle_backoff = (idle_backoff * 2).min(60);
             }
         }
+    }
+}
+
+pub(crate) fn merge_folder_poll_outcome(
+    succeeded_folders: usize,
+    folder_errors: &[String],
+    combined_warning: &mut Option<String>,
+) -> Option<String> {
+    if folder_errors.is_empty() {
+        return None;
+    }
+    if succeeded_folders == 0 {
+        return Some(folder_errors.join("；"));
+    }
+    let partial = format!(
+        "部分文件夹检查失败（{}），其余文件夹正常监听",
+        folder_errors.join("；")
+    );
+    *combined_warning = Some(match combined_warning.take() {
+        Some(existing) => format!("{existing}；{partial}"),
+        None => partial,
+    });
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_folder_poll_outcome;
+
+    #[test]
+    fn multi_folder_poll_isolates_broken_folder_without_starving_healthy_folders() {
+        let mut warning = None;
+        let err = merge_folder_poll_outcome(
+            2,
+            &["DeletedFolder: mailbox not found".into()],
+            &mut warning,
+        );
+        assert!(err.is_none());
+        assert!(warning
+            .as_deref()
+            .unwrap_or("")
+            .contains("DeletedFolder: mailbox not found"));
+
+        let mut warning2 = None;
+        let hard_err = merge_folder_poll_outcome(
+            0,
+            &["INBOX: timeout".into(), "Work: timeout".into()],
+            &mut warning2,
+        );
+        assert!(hard_err.as_deref().unwrap_or("").contains("INBOX: timeout"));
+        assert!(warning2.is_none());
     }
 }

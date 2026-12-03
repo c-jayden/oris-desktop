@@ -10,6 +10,19 @@ fn subtitle_duration_ms(language: &str, text: &str) -> u64 {
     }
 }
 
+pub(super) async fn mark_subtitle_interrupted(core: &Core, job_id: &str) {
+    let _ = core
+        .db
+        .edit_job(job_id, |j| {
+            if !j.terminal() && !j.handled && !j.deleted && j.status != "queued" {
+                j.status = "queued".into();
+                j.wait_reason = Some("字幕展示被中断，等待恢复".into());
+            }
+            Ok(())
+        })
+        .await;
+}
+
 pub(super) async fn deliver_subtitle_only(
     core: &Arc<Core>,
     settings: &Settings,
@@ -40,6 +53,7 @@ pub(super) async fn deliver_subtitle_only(
     core.db
         .edit_job(&job.id, move |j| {
             if !j.terminal() && !j.handled {
+                j.status = "playing".into();
                 j.delivery_mode = Some("subtitle_only".into());
                 j.error = None;
                 j.wait_reason = Some(notice_owned.clone());
@@ -65,7 +79,14 @@ pub(super) async fn deliver_subtitle_only(
         tokio::time::sleep(Duration::from_millis(200)).await;
         if core.is_stopping() || native::snapshot()["locked"].as_bool().unwrap_or(true) {
             native::hide_caption();
-            core.runtime.lock().await.caption_job_id = None;
+            {
+                let mut rt = core.runtime.lock().await;
+                if rt.caption_job_id.as_deref() == Some(&job.id) {
+                    rt.caption_job_id = None;
+                }
+            }
+            mark_subtitle_interrupted(core, &job.id).await;
+            core.changed();
             return Ok(true);
         }
         let still_active = core.runtime.lock().await.caption_job_id.as_deref() == Some(&job.id);
@@ -90,6 +111,9 @@ pub(super) async fn deliver_subtitle_only(
     }
     if !dismissed_early {
         let _ = core.db.complete_job(&job.id).await?;
+    } else {
+        // Ensure a caption interrupted by stop/requeue never stays stuck in `playing` or `synthesizing`.
+        mark_subtitle_interrupted(core, &job.id).await;
     }
     core.changed();
     Ok(true)

@@ -32,6 +32,31 @@ impl Database {
         })
         .await
     }
+    /// Update `wait_reason` only when it actually changes, avoiding redundant SQLite
+    /// commits and FTS5 reindexing while a job sits behind an active delivery gate.
+    pub async fn update_wait_reason(
+        &self,
+        id: &str,
+        reason: Option<String>,
+    ) -> Result<bool, String> {
+        let id = id.to_string();
+        self.call(move |c| {
+            let tx = c.transaction().map_err(error)?;
+            let mut j = job_from(&tx, &id)?;
+            if !matches!(j.status.as_str(), "queued" | "paused" | "pending_summary")
+                || j.wait_reason == reason
+            {
+                return Ok(false);
+            }
+            j.wait_reason = reason;
+            j.updated_at = now_ms();
+            write_job(&tx, &j)?;
+            briefings::after_job_edit(&tx, &j)?;
+            tx.commit().map_err(error)?;
+            Ok(true)
+        })
+        .await
+    }
     // Read, change, and save one job on the database worker.
     pub async fn edit_job<T, F>(&self, id: &str, f: F) -> Result<T, String>
     where

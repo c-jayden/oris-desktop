@@ -36,6 +36,18 @@ impl HistoryLock {
     pub fn is_locked(&self) -> bool {
         self.is_locked_for(super::context::active_session_id(), Instant::now())
     }
+    /// Used by session-less local desktop shortcuts (which have no active IPC session ID)
+    /// while still denying access whenever a history password is set and no active GUI
+    /// session has unlocked it (or the screen/idle lock has revoked all grants).
+    pub fn is_unlocked_anywhere(&self) -> bool {
+        if self.hash.is_none() {
+            return true;
+        }
+        let now = Instant::now();
+        self.grants
+            .values()
+            .any(|(expiry, version)| *expiry > now && *version == self.version)
+    }
     fn is_locked_for(&self, connection: Option<uuid::Uuid>, now: Instant) -> bool {
         if self.hash.is_none() {
             return false;

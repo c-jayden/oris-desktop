@@ -142,6 +142,15 @@ pub(crate) fn pre_meeting_ttl_seconds(start_ms: i64, now: i64) -> u64 {
     ((start_ms - now) / 1000).clamp(30, 1800) as u64
 }
 
+pub(crate) fn build_pre_meeting_alert_text(language: &str, title: &str, start_ms: i64) -> String {
+    let clock = format_clock(start_ms);
+    if language == "en" {
+        format!("Upcoming meeting: {title} starts at {clock}.")
+    } else {
+        format!("即将开会：「{title}」将于 {clock} 开始。")
+    }
+}
+
 async fn calendar_tick(core: &Arc<Core>) -> Result<(), String> {
     let settings = core.settings.read().await.clone();
     let mut events = Vec::new();
@@ -184,24 +193,12 @@ async fn calendar_tick(core: &Arc<Core>) -> Result<(), String> {
                 due_pre_meeting_events(&fetched, now, settings.calendar_pre_meeting_minutes)
             {
                 let key = format!("calendar_pre:{}:{}", upcoming.id, upcoming.start_ms);
-                let mins = ((upcoming.start_ms - now + 59_999) / 60_000).max(1);
                 let ttl_seconds = pre_meeting_ttl_seconds(upcoming.start_ms, now);
-                let text = if settings.output_language == "en" {
-                    format!(
-                        "Upcoming meeting: {} starts at {} (in about {} {}).",
-                        upcoming.title,
-                        format_clock(upcoming.start_ms),
-                        mins,
-                        if mins == 1 { "minute" } else { "minutes" }
-                    )
-                } else {
-                    format!(
-                        "即将开会：「{}」将于 {} 开始（约 {} 分钟后）。",
-                        upcoming.title,
-                        format_clock(upcoming.start_ms),
-                        mins
-                    )
-                };
+                let text = build_pre_meeting_alert_text(
+                    &settings.output_language,
+                    &upcoming.title,
+                    upcoming.start_ms,
+                );
                 if let Ok(source) = core.db.source("local-ui").await {
                     let _ = core
                         .ingest(
@@ -373,5 +370,13 @@ mod tests {
         // Pre-meeting TTL expires at meeting start rather than 30 minutes later.
         assert_eq!(pre_meeting_ttl_seconds(now + 240_000, now), 240);
         assert_eq!(pre_meeting_ttl_seconds(now + 10_000, now), 30);
+
+        // Pre-meeting alert text speaks absolute start clock time only (no stale relative countdown).
+        let zh_pre = build_pre_meeting_alert_text("zh", "产品评审", now + 240_000);
+        assert!(zh_pre.contains("产品评审"));
+        assert!(!zh_pre.contains("分钟后"));
+        let en_pre = build_pre_meeting_alert_text("en", "Standup", now + 240_000);
+        assert!(en_pre.contains("Standup"));
+        assert!(!en_pre.contains("in about"));
     }
 }

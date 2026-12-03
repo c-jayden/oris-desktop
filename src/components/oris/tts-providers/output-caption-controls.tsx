@@ -58,9 +58,15 @@ export function OutputCaptionControls({
       )}
       <Preference
         label={t("仅在接入耳机或外接音频时自动播报")}
-        description={t(
-          "切回本机外放扬声器或指定耳机断开时自动暂缓并积累消息，连回后汇总播报。"
-        )}
+        description={
+          platform === "macos"
+            ? t(
+                "切回本机外放扬声器或指定耳机断开时自动暂缓并积累消息，连回后汇总播报。"
+              )
+            : t(
+                "请先在上方“输出设备”明确选择你的耳机；选择系统默认输出时将保守暂缓自动播报，耳机断开后自动积累消息。"
+              )
+        }
         checked={requireHeadphones}
         disabled={busySettings}
         onChange={(value) => onSaveSettings({ require_headphones: value })}

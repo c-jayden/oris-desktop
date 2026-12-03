@@ -14,6 +14,10 @@ pub struct SummarySettings {
     pub fallback_base_url: String,
     pub fallback_model: String,
     pub fallback_reuse_key: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_credential_origin: Option<String>,
 }
 impl Default for SummarySettings {
     fn default() -> Self {
@@ -26,19 +30,35 @@ impl Default for SummarySettings {
             fallback_base_url: String::new(),
             fallback_model: String::new(),
             fallback_reuse_key: true,
+            credential_origin: None,
+            fallback_credential_origin: None,
         }
     }
 }
 impl SummarySettings {
+    pub fn effective_fallback_base_url(&self) -> String {
+        if self.fallback_base_url.trim().is_empty() {
+            self.base_url.trim().to_owned()
+        } else {
+            self.fallback_base_url.trim().to_owned()
+        }
+    }
+
+    pub fn bound_origin_for_slot(&self, slot: &str) -> Option<&str> {
+        match slot {
+            "summary" => self.credential_origin.as_deref(),
+            "summary_fallback" => self.fallback_credential_origin.as_deref(),
+            _ => None,
+        }
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    }
+
     pub fn fallback_target(&self) -> Option<(String, String, &'static str)> {
         if !self.fallback_enabled || self.fallback_model.trim().is_empty() {
             return None;
         }
-        let base_url = if self.fallback_base_url.trim().is_empty() {
-            self.base_url.trim().to_owned()
-        } else {
-            self.fallback_base_url.trim().to_owned()
-        };
+        let base_url = self.effective_fallback_base_url();
         let slot = if self.fallback_reuse_key {
             "summary"
         } else {

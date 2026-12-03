@@ -82,6 +82,17 @@ function SecretField({
   )
 }
 
+function urlOrigin(raw: string): string | null {
+  try {
+    const parsed = new URL(raw.trim())
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? parsed.origin
+      : null
+  } catch {
+    return null
+  }
+}
+
 // Configure the AI used for summaries separately from the speech service.
 export function SummarySettings() {
   useLanguage()
@@ -98,16 +109,59 @@ export function SummarySettings() {
   const [draftRevision, setDraftRevision] = useState(snapshot.settings_revision)
   const [secret, setSecret] = useState("")
   const [fallbackSecret, setFallbackSecret] = useState("")
+  const [formError, setFormError] = useState("")
   const secretRevision = useRef(snapshot.secret_revisions?.summary ?? 0)
   const fallbackSecretRevision = useRef(
     snapshot.secret_revisions?.summary_fallback ?? 0
+  )
+  const summaryExternalKey =
+    snapshot.secret_origins?.summary === "env" ||
+    snapshot.secret_origins?.summary === "process_env"
+  const fallbackExternalKey =
+    snapshot.secret_origins?.summary_fallback === "env" ||
+    snapshot.secret_origins?.summary_fallback === "process_env"
+  const savedSummaryOrigin = urlOrigin(snapshot.settings.summary.base_url)
+  const draftSummaryOrigin = urlOrigin(settings.base_url)
+  const summaryOriginChanged = Boolean(
+    savedSummaryOrigin &&
+    draftSummaryOrigin &&
+    savedSummaryOrigin !== draftSummaryOrigin
+  )
+  const summaryOriginMismatch = Boolean(
+    !summaryExternalKey &&
+    snapshot.settings.summary.credential_origin &&
+    savedSummaryOrigin &&
+    snapshot.settings.summary.credential_origin !== savedSummaryOrigin
+  )
+  const effectiveFallbackUrl =
+    settings.fallback_base_url.trim() || settings.base_url.trim()
+  const savedFallbackUrl =
+    snapshot.settings.summary.fallback_base_url?.trim() ||
+    snapshot.settings.summary.base_url
+  const savedFallbackOrigin = urlOrigin(savedFallbackUrl)
+  const draftFallbackOrigin = urlOrigin(effectiveFallbackUrl)
+  const fallbackOriginChanged = Boolean(
+    settings.fallback_enabled &&
+    !settings.fallback_reuse_key &&
+    savedFallbackOrigin &&
+    draftFallbackOrigin &&
+    savedFallbackOrigin !== draftFallbackOrigin
+  )
+  const fallbackOriginMismatch = Boolean(
+    settings.fallback_enabled &&
+    !settings.fallback_reuse_key &&
+    !fallbackExternalKey &&
+    snapshot.settings.summary.fallback_credential_origin &&
+    savedFallbackOrigin &&
+    snapshot.settings.summary.fallback_credential_origin !== savedFallbackOrigin
   )
   const savedFallbackReady =
     Boolean(snapshot.settings.summary.fallback_enabled) &&
     Boolean(snapshot.settings.summary.fallback_model?.trim()) &&
     (snapshot.settings.summary.fallback_reuse_key !== false
-      ? Boolean(snapshot.secret_status.summary)
-      : Boolean(snapshot.secret_status.summary_fallback))
+      ? Boolean(snapshot.secret_status.summary) && !summaryOriginMismatch
+      : Boolean(snapshot.secret_status.summary_fallback) &&
+        !fallbackOriginMismatch)
 
   return (
     <section
@@ -121,6 +175,31 @@ export function SummarySettings() {
       <form
         onSubmit={(event) => {
           event.preventDefault()
+          setFormError("")
+          if (
+            !summaryExternalKey &&
+            (summaryOriginChanged || summaryOriginMismatch) &&
+            !secret.trim()
+          ) {
+            setFormError(
+              t("更换服务地址后，请填写新地址对应的 API Key 再保存。")
+            )
+            return
+          }
+          if (
+            settings.fallback_enabled &&
+            !settings.fallback_reuse_key &&
+            !fallbackExternalKey &&
+            (fallbackOriginChanged || fallbackOriginMismatch) &&
+            !fallbackSecret.trim()
+          ) {
+            setFormError(
+              t(
+                "更换回退服务地址后，请填写新地址对应的回退模型 API Key 再保存。"
+              )
+            )
+            return
+          }
           void perform(
             "summary-save",
             async () => {
@@ -132,7 +211,12 @@ export function SummarySettings() {
               )
               if (secret.trim()) {
                 const expected = secretRevision.current
-                const result = await api.secret("summary", secret, expected)
+                const result = await api.secret(
+                  "summary",
+                  secret,
+                  expected,
+                  settings.base_url.trim()
+                )
                 if (result && secretRevision.current === expected)
                   secretRevision.current = result.revision
               }
@@ -141,7 +225,8 @@ export function SummarySettings() {
                 const result = await api.secret(
                   "summary_fallback",
                   fallbackSecret,
-                  expected
+                  expected,
+                  effectiveFallbackUrl
                 )
                 if (result && fallbackSecretRevision.current === expected)
                   fallbackSecretRevision.current = result.revision
@@ -270,6 +355,18 @@ export function SummarySettings() {
             </>
           )}
         </FieldGroup>
+        {formError && (
+          <p className="form-hint mt-2 text-destructive" role="alert">
+            {formError}
+          </p>
+        )}
+        {(summaryOriginMismatch || fallbackOriginMismatch) && (
+          <p className="form-hint mt-2 text-destructive" role="alert">
+            {t(
+              "服务地址已变更，旧 API Key 已停止发送到新地址，请填写并保存新地址对应的 API Key。"
+            )}
+          </p>
+        )}
         <div className="form-footer">
           <BusyButton type="submit" busy={pending.has("summary-save")}>
             {t("保存设置")}

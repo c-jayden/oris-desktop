@@ -180,7 +180,10 @@ pub(super) async fn presence_loop(core: Arc<Core>) {
             }
             None => {
                 rt.presence.output_builtin_speaker = false;
-                rt.presence.output_speaker_unknown = true;
+                // On platforms without built-in speaker classification (Windows/Linux),
+                // keep "default" conservatively blocked, but honor an explicitly chosen
+                // headset device whose connection is verified by `output_device_available`.
+                rt.presence.output_speaker_unknown = settings.output_device == "default";
             }
         }
         rt.presence.output_device_available =

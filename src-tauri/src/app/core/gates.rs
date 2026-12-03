@@ -166,6 +166,40 @@ pub fn job_bypasses_backlog(
         && gate_for_source(settings, rt, job, source).is_none()
 }
 
+/// Backlog-bypass predicate for `pending_summary` jobs (which do not have a finalized
+/// `output_language` yet) so newly arriving VIP urgent messages and mute-subtitle messages
+/// are summarized immediately instead of waiting behind backlog accumulation.
+pub fn summary_bypasses_backlog(
+    settings: &Settings,
+    rt: &Runtime,
+    job: &Job,
+    source: &Source,
+    captions_supported: bool,
+) -> bool {
+    if rt.manual_grant.as_deref() == Some(&job.id) {
+        return true;
+    }
+    if rt.stopping {
+        return false;
+    }
+    let billing_blocked = rt.tts_billing_blocked.is_some();
+    if captions_supported && subtitle_fallback_notice(settings, rt, billing_blocked).is_some() {
+        return true;
+    }
+    let vip_bypass = job.priority == "urgent"
+        && source
+            .config
+            .get("vip_bypass_quiet")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
+    if !vip_bypass {
+        return false;
+    }
+    let opts = GateOptions { bypass_quiet: true };
+    automatic_block_reason(settings, rt).is_some()
+        && automatic_block_reason_with_options(settings, rt, opts).is_none()
+}
+
 #[cfg(test)]
 pub fn gate(settings: &Settings, rt: &Runtime, job: &Job, legacy_private: bool) -> Option<String> {
     gate_with_options(settings, rt, job, legacy_private, GateOptions::default())

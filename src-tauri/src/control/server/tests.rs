@@ -157,3 +157,234 @@ async fn mcp_write_tools_succeed_against_real_control_server_and_history_lock_re
     let replay_err = core.replay_last_spoken().await.unwrap_err();
     assert!(replay_err.contains("解锁"));
 }
+
+#[tokio::test]
+async fn secret_origin_binding_rejects_mismatch_ignores_blank_writes_and_blocks_reused_or_fallback_cross_origin(
+) {
+    use super::*;
+    use crate::app::core::Core;
+
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::new_for_test(dir.path()).await;
+    let session = Session::new(uuid::Uuid::new_v4(), Arc::new(AtomicBool::new(true)));
+    let call = Call {
+        session,
+        expected_settings_revision: None,
+        operation_id: None,
+        expected_configuration: None,
+    };
+
+    context::CALL
+        .scope(call, async {
+            // 1. Configure primary summary URL + save matching key with expected_origin.
+            core.update_settings(json!({
+                "summary": {
+                    "base_url": "https://primary.example/v1",
+                    "model": "gpt-4o-mini"
+                },
+                "speech": {
+                    "provider": "openai",
+                    "openai": {
+                        "reuse_summary_credentials": true,
+                        "model": "tts-1"
+                    }
+                }
+            }))
+            .await
+            .unwrap();
+            crate::app::actions::save_secret_for_origin(
+                crate::app::actions::App::new(&core),
+                "summary".into(),
+                "sk-primary-secret-12345".into(),
+                Some("https://primary.example/v1".into()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                core.settings
+                    .read()
+                    .await
+                    .summary
+                    .credential_origin
+                    .as_deref(),
+                Some("https://primary.example")
+            );
+
+            // 2. Mismatched expected_origin is rejected before writing.
+            let mismatch = crate::app::actions::save_secret_for_origin(
+                crate::app::actions::App::new(&core),
+                "summary".into(),
+                "sk-other-host-secret".into(),
+                Some("https://stale.example/v1".into()),
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                mismatch.contains("CONFIGURATION_CONFLICT"),
+                "err={mismatch}"
+            );
+
+            // 3. Changing summary base_url keeps credential_origin pinned to old origin.
+            core.update_settings(json!({
+                "summary": {
+                    "base_url": "https://new-host.example/v1"
+                }
+            }))
+            .await
+            .unwrap();
+            assert_eq!(
+                core.settings
+                    .read()
+                    .await
+                    .summary
+                    .credential_origin
+                    .as_deref(),
+                Some("https://primary.example")
+            );
+
+            // 4. Whitespace/blank secret write must NOT rebind credential_origin to new-host.
+            crate::app::actions::save_secret_for_origin(
+                crate::app::actions::App::new(&core),
+                "summary".into(),
+                "   ".into(),
+                Some("https://new-host.example/v1".into()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                core.settings
+                    .read()
+                    .await
+                    .summary
+                    .credential_origin
+                    .as_deref(),
+                Some("https://primary.example")
+            );
+
+            // 5. Both summary test AND reused OpenAI TTS refuse to send old key to new-host.
+            let settings = core.settings.read().await.clone();
+            let sum_err = crate::integrations::services::test_summary(&settings.summary, "zh")
+                .await
+                .unwrap_err();
+            assert!(sum_err.contains("已更换"), "sum_err={sum_err}");
+            let tts_err =
+                crate::integrations::services::synthesize_for_settings(&settings, "zh", "你好")
+                    .await
+                    .unwrap_err();
+            assert!(
+                tts_err.message.contains("已更换"),
+                "tts_err={}",
+                tts_err.message
+            );
+
+            // 6. Fallback model with separate key enforces fallback_credential_origin and snapshots upfront.
+            core.update_settings(json!({
+                "summary": {
+                    "fallback_enabled": true,
+                    "fallback_model": "gpt-4o-mini",
+                    "fallback_base_url": "https://fb-a.example/v1",
+                    "fallback_reuse_key": false
+                }
+            }))
+            .await
+            .unwrap();
+            crate::app::actions::save_secret_for_origin(
+                crate::app::actions::App::new(&core),
+                "summary_fallback".into(),
+                "sk-fallback-a-secret".into(),
+                Some("https://fb-a.example/v1".into()),
+            )
+            .await
+            .unwrap();
+            let fb_settings = core.settings.read().await.summary.clone();
+            assert_eq!(
+                fb_settings.fallback_credential_origin.as_deref(),
+                Some("https://fb-a.example")
+            );
+            let snap = crate::integrations::services::snapshot_fallback_credentials_with(
+                &fb_settings,
+                |slot| {
+                    assert_eq!(slot, "summary_fallback");
+                    Ok(Some("sk-fallback-a-secret".into()))
+                },
+            );
+            assert!(snap.is_some());
+            let (snap_cfg, snap_key) = snap.unwrap();
+            assert_eq!(snap_cfg.base_url, "https://fb-a.example/v1");
+            assert_eq!(snap_key, "sk-fallback-a-secret");
+
+            // Changing fallback_base_url without saving a new fallback key invalidates fallback snapshot.
+            core.update_settings(json!({
+                "summary": {
+                    "fallback_base_url": "https://fb-b.example/v1"
+                }
+            }))
+            .await
+            .unwrap();
+            let rotated = core.settings.read().await.summary.clone();
+            assert!(
+                crate::integrations::services::snapshot_fallback_credentials_with(
+                    &rotated,
+                    |_| Ok(Some("sk-fallback-a-secret".into())),
+                )
+                .is_none()
+            );
+            let fb_err = crate::integrations::services::test_summary_fallback(&rotated, "zh")
+                .await
+                .unwrap_err();
+            assert!(fb_err.contains("已更换"), "fb_err={fb_err}");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn global_shortcut_replay_follows_gui_unlock_and_blocks_when_locked_or_screen_locked() {
+    use super::*;
+    use crate::app::core::Core;
+
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::new_for_test(dir.path()).await;
+    let session = Session::new(uuid::Uuid::new_v4(), Arc::new(AtomicBool::new(true)));
+    let call = Call {
+        session: session.clone(),
+        expected_settings_revision: None,
+        operation_id: None,
+        expected_configuration: None,
+    };
+
+    // Configure history password inside an active GUI session (automatically grants unlock to it).
+    context::CALL
+        .scope(call, async {
+            core.configure_history_password("correct-horse-battery".into())
+                .await
+                .unwrap();
+        })
+        .await;
+
+    // Outside any session (global hotkey), screen unlocked + GUI unlocked -> passes history lock!
+    {
+        let mut rt = core.runtime.lock().await;
+        rt.presence.locked = false;
+        assert!(rt.history.is_unlocked_anywhere());
+    }
+    let err = core.replay_last_spoken().await.unwrap_err();
+    assert!(
+        err.contains("暂无可重听"),
+        "expected no-spoken-job error after passing history gate, got: {err}"
+    );
+
+    // Screen lock immediately blocks global shortcut replay.
+    core.runtime.lock().await.presence.locked = true;
+    let err = core.replay_last_spoken().await.unwrap_err();
+    assert!(err.contains("解锁"), "err={err}");
+
+    // Locking history revokes all grants so global shortcut is blocked even when screen unlocked.
+    {
+        let mut rt = core.runtime.lock().await;
+        rt.presence.locked = false;
+        rt.history.lock();
+        assert!(!rt.history.is_unlocked_anywhere());
+    }
+    let err = core.replay_last_spoken().await.unwrap_err();
+    assert!(err.contains("解锁"), "err={err}");
+}

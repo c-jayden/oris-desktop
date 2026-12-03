@@ -89,8 +89,15 @@ export function OpenAiTtsSettings() {
     savedOrigin &&
     openai.credential_origin !== savedOrigin
   )
+  const summaryOriginMismatch = Boolean(
+    reuse &&
+    snapshot.settings.summary.credential_origin &&
+    urlOrigin(snapshot.settings.summary.base_url) &&
+    snapshot.settings.summary.credential_origin !==
+      urlOrigin(snapshot.settings.summary.base_url)
+  )
   const keyReady = reuse
-    ? snapshot.secret_status.summary
+    ? snapshot.secret_status.summary && !summaryOriginMismatch
     : Boolean(snapshot.secret_status.tts_openai) && !keyOriginMismatch
   const isPreset = OPENAI_VOICES.includes(current.voice_id)
 
@@ -118,24 +125,42 @@ export function OpenAiTtsSettings() {
         void perform(
           "openai-tts-save",
           async () => {
-            await api.settings({
-              speech: {
-                provider: "openai",
-                openai: {
-                  base_url: baseUrl.trim(),
-                  model: model.trim(),
-                  reuse_summary_credentials: reuse,
-                  instructions: instructions.trim(),
-                  profiles,
-                },
-              },
-            })
+            const targetBaseUrl = baseUrl.trim()
+            await (snapshot.settings_revision === undefined
+              ? api.settings({
+                  speech: {
+                    provider: "openai",
+                    openai: {
+                      base_url: targetBaseUrl,
+                      model: model.trim(),
+                      reuse_summary_credentials: reuse,
+                      instructions: instructions.trim(),
+                      profiles,
+                    },
+                  },
+                })
+              : api.settings(
+                  {
+                    speech: {
+                      provider: "openai",
+                      openai: {
+                        base_url: targetBaseUrl,
+                        model: model.trim(),
+                        reuse_summary_credentials: reuse,
+                        instructions: instructions.trim(),
+                        profiles,
+                      },
+                    },
+                  },
+                  snapshot.settings_revision
+                ))
             if (!reuse && secret.trim()) {
               const expected = secretRevision.current
               const result = await api.secret(
                 "tts_openai",
                 secret.trim(),
-                expected
+                expected,
+                targetBaseUrl
               )
               if (result && secretRevision.current === expected)
                 secretRevision.current = result.revision
@@ -295,6 +320,13 @@ export function OpenAiTtsSettings() {
         <p className="form-hint text-destructive" role="alert">
           {t(
             "服务地址已变更，旧 API Key 已停止发送到新地址，请填写并保存新地址对应的 API Key。"
+          )}
+        </p>
+      )}
+      {summaryOriginMismatch && (
+        <p className="form-hint text-destructive" role="alert">
+          {t(
+            "AI 摘要服务地址已变更，请先在“AI 摘要”中重新保存对应的新 API Key。"
           )}
         </p>
       )}

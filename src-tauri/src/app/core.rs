@@ -12,6 +12,7 @@ mod voice_preview;
 pub use gates::gate;
 pub use gates::{
     automatic_block_reason, gate_for_source, job_bypasses_backlog, subtitle_fallback_notice,
+    summary_bypasses_backlog,
 };
 #[cfg(test)]
 pub(crate) use presence::input_clock_advanced;

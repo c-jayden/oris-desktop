@@ -3,6 +3,9 @@ import { spawnSync } from "node:child_process"
 export function signingIdentity() {
   const configured =
     process.env.ORIS_DEV_SIGNING_IDENTITY || process.env.APPLE_SIGNING_IDENTITY
+  if (configured === "-" && process.env.ORIS_ALLOW_ADHOC_SIGN === "1") {
+    return "-"
+  }
   const listing = spawnSync(
     "security",
     ["find-identity", "-v", "-p", "codesigning"],

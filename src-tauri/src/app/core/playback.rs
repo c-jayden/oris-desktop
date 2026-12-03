@@ -380,7 +380,12 @@ impl Core {
     pub async fn replay_last_spoken(self: &Arc<Self>) -> Result<(), String> {
         {
             let rt = self.runtime.lock().await;
-            if rt.history.is_locked() {
+            let history_locked = if crate::app::context::active_session_id().is_some() {
+                rt.history.is_locked()
+            } else {
+                rt.presence.locked || !rt.history.is_unlocked_anywhere()
+            };
+            if history_locked {
                 return Err("请先解锁历史消息".into());
             }
             if rt.playback.job_id.is_some() {

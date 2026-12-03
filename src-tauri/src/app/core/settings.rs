@@ -165,16 +165,42 @@ impl Core {
         value["paused"] = json!(false);
         value["quiet"] = json!(false);
         let old_openai_origin = old.speech.openai.credential_origin.clone();
+        let old_summary_origin = old.summary.credential_origin.clone();
+        let old_fallback_origin = old.summary.fallback_credential_origin.clone();
         let mut persisted: Settings = serde_json::from_value(value).map_err(|e| e.to_string())?;
-        // Never allow client patches to forge credential_origin; bind existing keys to their original host on cross-origin URL changes.
+        // Never allow client patches to forge credential origins; pin existing secrets to their original host on cross-origin URL changes.
         persisted.speech.openai.credential_origin = old_openai_origin;
-        let old_url_origin = OpenAiSpeechSettings::origin_of_url(&old.speech.openai.base_url);
-        let new_url_origin = OpenAiSpeechSettings::origin_of_url(&persisted.speech.openai.base_url);
-        if old_url_origin != new_url_origin
+        persisted.summary.credential_origin = old_summary_origin;
+        persisted.summary.fallback_credential_origin = old_fallback_origin;
+        let old_tts_url_origin = OpenAiSpeechSettings::origin_of_url(&old.speech.openai.base_url);
+        let new_tts_url_origin =
+            OpenAiSpeechSettings::origin_of_url(&persisted.speech.openai.base_url);
+        if old_tts_url_origin != new_tts_url_origin
             && persisted.speech.openai.credential_origin.is_none()
             && secrets::get_secret("tts_openai").ok().flatten().is_some()
         {
-            persisted.speech.openai.credential_origin = old_url_origin;
+            persisted.speech.openai.credential_origin = old_tts_url_origin;
+        }
+        let old_sum_url_origin = OpenAiSpeechSettings::origin_of_url(&old.summary.base_url);
+        let new_sum_url_origin = OpenAiSpeechSettings::origin_of_url(&persisted.summary.base_url);
+        if old_sum_url_origin != new_sum_url_origin
+            && persisted.summary.credential_origin.is_none()
+            && secrets::get_secret("summary").ok().flatten().is_some()
+        {
+            persisted.summary.credential_origin = old_sum_url_origin;
+        }
+        let old_fb_url_origin =
+            OpenAiSpeechSettings::origin_of_url(&old.summary.effective_fallback_base_url());
+        let new_fb_url_origin =
+            OpenAiSpeechSettings::origin_of_url(&persisted.summary.effective_fallback_base_url());
+        if old_fb_url_origin != new_fb_url_origin
+            && persisted.summary.fallback_credential_origin.is_none()
+            && secrets::get_secret("summary_fallback")
+                .ok()
+                .flatten()
+                .is_some()
+        {
+            persisted.summary.fallback_credential_origin = old_fb_url_origin;
         }
         if explicit_unmute {
             persisted.muted_until = None;
@@ -361,8 +387,23 @@ impl Core {
         }
         Ok(())
     }
-    pub async fn bind_openai_tts_credential_origin(&self, clear: bool) -> Result<(), String> {
-        let _control = self.settings_control.lock().await;
+    pub(crate) async fn active_origin_for_secret_slot(&self, slot: &str) -> Option<String> {
+        let guard = self.settings.read().await;
+        match slot {
+            "tts_openai" => OpenAiSpeechSettings::origin_of_url(&guard.speech.openai.base_url),
+            "summary" => OpenAiSpeechSettings::origin_of_url(&guard.summary.base_url),
+            "summary_fallback" => {
+                OpenAiSpeechSettings::origin_of_url(&guard.summary.effective_fallback_base_url())
+            }
+            _ => None,
+        }
+    }
+    /// Must be called while holding `self.settings_control` so URL and secret origin updates stay atomic.
+    pub(crate) async fn bind_provider_credential_origin_locked(
+        &self,
+        slot: &str,
+        clear: bool,
+    ) -> Result<(), String> {
         let mut guard = self.settings.write().await;
         #[cfg(all(
             any(target_os = "macos", target_os = "windows"),
@@ -381,18 +422,50 @@ impl Core {
         let next_origin = if clear {
             None
         } else {
-            OpenAiSpeechSettings::origin_of_url(&guard.speech.openai.base_url)
+            match slot {
+                "tts_openai" => OpenAiSpeechSettings::origin_of_url(&guard.speech.openai.base_url),
+                "summary" => OpenAiSpeechSettings::origin_of_url(&guard.summary.base_url),
+                "summary_fallback" => OpenAiSpeechSettings::origin_of_url(
+                    &guard.summary.effective_fallback_base_url(),
+                ),
+                _ => return Ok(()),
+            }
         };
-        if persisted.speech.openai.credential_origin == next_origin
-            && guard.speech.openai.credential_origin == next_origin
-        {
+        let already_matches = match slot {
+            "tts_openai" => {
+                persisted.speech.openai.credential_origin == next_origin
+                    && guard.speech.openai.credential_origin == next_origin
+            }
+            "summary" => {
+                persisted.summary.credential_origin == next_origin
+                    && guard.summary.credential_origin == next_origin
+            }
+            "summary_fallback" => {
+                persisted.summary.fallback_credential_origin == next_origin
+                    && guard.summary.fallback_credential_origin == next_origin
+            }
+            _ => true,
+        };
+        if already_matches {
             return Ok(());
         }
-        persisted.speech.openai.credential_origin = next_origin.clone();
+        match slot {
+            "tts_openai" => persisted.speech.openai.credential_origin = next_origin.clone(),
+            "summary" => persisted.summary.credential_origin = next_origin.clone(),
+            "summary_fallback" => {
+                persisted.summary.fallback_credential_origin = next_origin.clone()
+            }
+            _ => return Ok(()),
+        }
         self.db
             .save_settings_intent(&persisted, None, false, false)
             .await?;
-        guard.speech.openai.credential_origin = next_origin;
+        match slot {
+            "tts_openai" => guard.speech.openai.credential_origin = next_origin,
+            "summary" => guard.summary.credential_origin = next_origin,
+            "summary_fallback" => guard.summary.fallback_credential_origin = next_origin,
+            _ => {}
+        }
         drop(guard);
         self.changed();
         Ok(())

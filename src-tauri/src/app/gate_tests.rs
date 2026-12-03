@@ -363,3 +363,114 @@ fn backlog_bypass_allows_supported_mute_subtitles_and_vip_quiet_override_only() 
         &settings, &runtime, &normal, &source, true
     ));
 }
+
+#[tokio::test]
+async fn new_vip_mail_and_mute_subtitle_bypass_backlog_from_pending_summary_stage() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = super::core::Core::new_for_test(dir.path()).await;
+    let source = core
+        .db
+        .save_source(
+            &Source {
+                revision: 0,
+                id: "mail-vip-e2e".into(),
+                name: "Work Mail".into(),
+                kind: "mail".into(),
+                enabled: true,
+                sensitivity: "normal".into(),
+                summary_enabled: true,
+                token_hint: None,
+                config: serde_json::json!({
+                    "vip_senders": ["ceo@corp.example"],
+                    "vip_bypass_quiet": true
+                }),
+                created_at: 1,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+    // 1. Ingest a brand-new VIP email; it starts in `pending_summary` with `output_language = ""`.
+    let vip_job = core
+        .ingest(
+            source.clone(),
+            crate::domain::model::Incoming {
+                title: "Production Incident".into(),
+                body: "发件人：ceo@corp.example\nPlease join war room immediately.".into(),
+                conversation_id: "vip-thread".into(),
+                ..Default::default()
+            },
+            "event",
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(vip_job.status, "pending_summary");
+    assert_eq!(vip_job.priority, "urgent");
+
+    // 2. Ingest a regular non-VIP email from the same source.
+    let normal_job = core
+        .ingest(
+            source.clone(),
+            crate::domain::model::Incoming {
+                title: "Weekly Digest".into(),
+                body: "发件人：digest@corp.example\nRegular newsletter.".into(),
+                conversation_id: "digest-thread".into(),
+                ..Default::default()
+            },
+            "event",
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(normal_job.status, "pending_summary");
+    assert_eq!(normal_job.priority, "normal");
+
+    // 3. During quiet hours (backlog = true), VIP pending_summary bypasses summary skip, normal does not.
+    let (mut settings, mut runtime) = present();
+    settings.quiet_schedule_enabled = true;
+    settings.quiet_start = "00:00".into();
+    settings.quiet_end = "23:59".into();
+    assert!(super::core::summary_bypasses_backlog(
+        &settings, &runtime, &vip_job, &source, true
+    ));
+    assert!(!super::core::summary_bypasses_backlog(
+        &settings,
+        &runtime,
+        &normal_job,
+        &source,
+        true
+    ));
+
+    // 4. Once summarized into `queued`, the VIP job also passes delivery backlog & gate checks.
+    let mut ready_vip = vip_job.clone();
+    ready_vip.status = "queued".into();
+    ready_vip.text = "CEO 发来生产故障紧急通知。".into();
+    ready_vip.output_language = "zh".into();
+    ready_vip.summary_mode = Some("ai".into());
+    assert!(super::core::job_bypasses_backlog(
+        &settings, &runtime, &ready_vip, &source, true
+    ));
+    assert!(super::core::gate_for_source(&settings, &runtime, &ready_vip, &source).is_none());
+
+    // 5. While muted with `when_muted_or_unavailable`, even normal pending_summary bypasses summary skip
+    //    on caption-capable platforms, but NOT when captions are unsupported.
+    settings.quiet_schedule_enabled = false;
+    settings.caption_mode = "when_muted_or_unavailable".into();
+    runtime.muted = true;
+    assert!(super::core::summary_bypasses_backlog(
+        &settings,
+        &runtime,
+        &normal_job,
+        &source,
+        true
+    ));
+    assert!(!super::core::summary_bypasses_backlog(
+        &settings,
+        &runtime,
+        &normal_job,
+        &source,
+        false
+    ));
+}

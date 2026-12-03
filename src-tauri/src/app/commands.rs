@@ -88,13 +88,14 @@ pub async fn save_secret_revision(
     name: String,
     value: String,
     revision: u64,
+    expected_origin: Option<String>,
 ) -> Result<Value, String> {
-    core.call_revision(
-        "secrets.set",
-        serde_json::json!({"name":name,"value":value}),
-        Some(revision),
-    )
-    .await
+    let mut payload = serde_json::json!({"name":name,"value":value});
+    if let Some(origin) = expected_origin {
+        payload["expected_origin"] = serde_json::json!(origin);
+    }
+    core.call_revision("secrets.set", payload, Some(revision))
+        .await
 }
 #[tauri::command(rename_all = "snake_case")]
 pub async fn remove_secret_revision(

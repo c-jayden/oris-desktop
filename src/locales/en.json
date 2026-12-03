@@ -2228,5 +2228,8 @@
   "每天首次回到电脑前时，用一句简短语音概括今日日程与待处理消息（每天最多一次）。": "Speaks a short summary of today's schedule and pending items the first time you arrive each day (at most once daily).",
   "日历日程进行中，会议保护中": "Calendar meeting in progress; meeting protection active",
   "更换服务地址后，请填写新地址对应的 API Key 再保存。": "Enter the API key for the new endpoint before saving a changed base URL.",
-  "服务地址已变更，旧 API Key 已停止发送到新地址，请填写并保存新地址对应的 API Key。": "Endpoint changed. The previous API key will not be sent to the new host; enter and save a key for this endpoint."
+  "服务地址已变更，旧 API Key 已停止发送到新地址，请填写并保存新地址对应的 API Key。": "Endpoint changed. The previous API key will not be sent to the new host; enter and save a key for this endpoint.",
+  "AI 摘要服务地址已变更，请先在“AI 摘要”中重新保存对应的新 API Key。": "AI summary endpoint changed. Save the matching API key in AI Summary settings first.",
+  "更换回退服务地址后，请填写新地址对应的回退模型 API Key 再保存。": "Enter the fallback API key for the new fallback endpoint before saving.",
+  "请先在上方“输出设备”明确选择你的耳机；选择系统默认输出时将保守暂缓自动播报，耳机断开后自动积累消息。": "Select your headset in Output Device above first; System Default holds automatic speech conservatively, and unplugging the selected headset queues messages."
 }

@@ -49,20 +49,29 @@ async fn summary_tick(core: &Arc<Core>) -> Result<(), String> {
             core.changed();
             continue;
         }
-        let notification_source = core
-            .db
-            .source(&job.source_id)
-            .await
-            .is_ok_and(|source| source.kind == "notification");
+        let source = match core.db.source(&job.source_id).await {
+            Ok(source) if source.enabled => source,
+            _ => continue,
+        };
+        let notification_source = source.kind == "notification";
         if backlog
             && !notification_source
             && job.kind == "event"
             && job.summary_retry.attempts == 0
             && job.wait_reason.as_deref() != Some("summary_retry_requested")
             && !core.db.timeline_member(&job.id).await?
-            && core.runtime.lock().await.manual_grant.as_deref() != Some(&job.id)
         {
-            continue;
+            let settings = core.settings.read().await;
+            let rt = core.runtime.lock().await;
+            if !crate::app::core::summary_bypasses_backlog(
+                &settings,
+                &rt,
+                &job,
+                &source,
+                native::captions_supported(),
+            ) {
+                continue;
+            }
         }
         if job.kind == "briefing" && !core.db.validate_briefing(&job.id).await? {
             continue;
@@ -85,10 +94,6 @@ async fn summary_tick(core: &Arc<Core>) -> Result<(), String> {
             .await;
             continue;
         }
-        let source = match core.db.source(&job.source_id).await {
-            Ok(source) if source.enabled => source,
-            _ => continue,
-        };
         if job.kind != "briefing" && !source.summary_enabled {
             update_wait(
                 core,
@@ -243,7 +248,11 @@ async fn run_summary_attempt(
     let result = if guard.output_language != settings.output_language
         || guard.summary.base_url != settings.summary.base_url
         || guard.summary.model != settings.summary.model
+        || guard.summary.style != settings.summary.style
         || guard.summary.context_tokens != settings.summary.context_tokens
+        || guard.summary.fallback_base_url != settings.summary.fallback_base_url
+        || guard.summary.fallback_model != settings.summary.fallback_model
+        || guard.summary.fallback_reuse_key != settings.summary.fallback_reuse_key
         || credential_tag
             != crate::storage::secrets::get_secret("summary")
                 .ok()

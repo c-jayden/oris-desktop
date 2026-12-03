@@ -5,8 +5,31 @@ mod subtitle;
 
 use super::*;
 use active::tick_active_playback;
-use prefetch::{await_inflight_prefetch, spawn_next_part_prefetch};
+#[cfg(test)]
+use prefetch::await_inflight_prefetch;
+use prefetch::{spawn_next_part_prefetch, take_inflight_receiver, wait_inflight_receiver};
 use subtitle::deliver_subtitle_only;
+
+pub(super) fn speech_account_fingerprint(settings: &Settings) -> String {
+    let endpoint = if settings.speech.provider == "openai" {
+        if settings.speech.openai.reuse_summary_credentials {
+            settings.summary.base_url.trim()
+        } else {
+            settings.speech.openai.base_url.trim()
+        }
+    } else {
+        settings.speech.base_url.trim()
+    };
+    let key_hash = crate::storage::secrets::get_secret(settings.speech.active_credential())
+        .ok()
+        .flatten()
+        .map(|s| crate::storage::db::token_hash(&s))
+        .unwrap_or_default();
+    crate::storage::db::token_hash(&format!(
+        "{}:{}:{key_hash}",
+        settings.speech.provider, endpoint
+    ))
+}
 
 fn source_allows_speech(source: &Source, kind: &str) -> bool {
     source.enabled
@@ -39,13 +62,17 @@ pub(super) async fn delivery_loop(core: Arc<Core>) {
         if core.is_stopping() {
             break;
         }
-        if let Err(error) = delivery_tick(&core).await {
-            log::warn!(
-                "DELIVERY_FAILED category={}",
-                crate::app::diagnostics::category(&error)
-            );
-        }
-        let wait = next_delivery_sleep(&core).await;
+        let progressed = match delivery_tick(&core).await {
+            Ok(progressed) => progressed,
+            Err(error) => {
+                log::warn!(
+                    "DELIVERY_FAILED category={}",
+                    crate::app::diagnostics::category(&error)
+                );
+                false
+            }
+        };
+        let wait = next_delivery_sleep(&core, progressed).await;
         tokio::select! {
             _ = core.delivery_wake.notified() => {}
             _ = tokio::time::sleep(wait) => {}
@@ -53,7 +80,7 @@ pub(super) async fn delivery_loop(core: Arc<Core>) {
     }
 }
 
-async fn next_delivery_sleep(core: &Arc<Core>) -> Duration {
+pub(super) async fn next_delivery_sleep(core: &Arc<Core>, progressed: bool) -> Duration {
     let active_playback = {
         let rt = core.runtime.lock().await;
         rt.playback.job_id.is_some() || rt.caption_job_id.is_some()
@@ -79,19 +106,24 @@ async fn next_delivery_sleep(core: &Arc<Core>) -> Duration {
         }
     }
     match next_due {
-        Some(due) if due <= now => Duration::from_millis(250),
+        // Only poll quickly when the previous tick made progress; otherwise all due
+        // jobs are currently gated, so wait for `delivery_wake` (or 5s fallback).
+        Some(due) if due <= now => Duration::from_millis(if progressed { 250 } else { 5_000 }),
         Some(due) => Duration::from_millis(((due - now) as u64).clamp(100, 5_000)),
         None => Duration::from_millis(5_000),
     }
 }
 
-async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
+async fn delivery_tick(core: &Arc<Core>) -> Result<bool, String> {
+    let mut progressed = false;
     if core.db.emit_reminders(now_ms()).await? > 0 {
         core.changed();
+        progressed = true;
     }
     let settings = core.settings.read().await.clone();
     if settings.muted_until.is_some_and(|until| until <= now_ms()) {
         let _ = core.update_settings(json!({"muted_until": null})).await;
+        progressed = true;
     }
     let settings = core.settings.read().await.clone();
     core.runtime.lock().await.presence.output_muted = native::snapshot()["output_muted"]
@@ -153,7 +185,8 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         (rt.playback.job_id.clone(), rt.generation)
     };
     if let Some(id) = active {
-        return tick_active_playback(core, &settings, id, active_generation).await;
+        tick_active_playback(core, &settings, id, active_generation).await?;
+        return Ok(true);
     }
     // Select the next eligible job only after handling the current playback state.
     let mut jobs = core.db.pending_jobs().await?;
@@ -266,7 +299,11 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
             }
             continue;
         }
-        let billing_blocked = rt.tts_billing_blocked.is_some();
+        let current_account_fp = speech_account_fingerprint(&settings);
+        let billing_blocked = rt
+            .tts_billing_blocked
+            .as_ref()
+            .is_some_and(|(fp, _)| fp == &current_account_fp);
         if let Some(reason) = crate::app::core::gate_for_source(&settings, &rt, &job, &source) {
             let subtitle_notice = if native::captions_supported() {
                 crate::app::core::subtitle_fallback_notice(&settings, &rt, billing_blocked)
@@ -276,7 +313,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
             drop(rt);
             if let Some(notice) = subtitle_notice {
                 if deliver_subtitle_only(core, &settings, &job, &notice).await? {
-                    return Ok(());
+                    return Ok(true);
                 }
             }
             update_wait(core, &job.id, Some(reason)).await;
@@ -297,7 +334,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
             if subtitle_notice.is_some()
                 && deliver_subtitle_only(core, &settings, &job, &notice).await?
             {
-                return Ok(());
+                return Ok(true);
             }
             update_wait(core, &job.id, Some(notice)).await;
             continue;
@@ -394,14 +431,22 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         rt.speech_part = Some((speech_key.clone(), index));
         drop(rt);
         core.changed();
+        // Grab any in-flight prefetch receiver BEFORE checking DB so a prefetch that
+        // finishes between the DB miss and the in-flight check can never trigger duplicate synthesis.
+        let inflight_rx = take_inflight_receiver(core, &job.id, &part.key);
         let mut cached = core.db.speech_audio(&job.id, &part.key).await?;
         if cached.is_none() {
-            if let Some(prefetched) = await_inflight_prefetch(core, &job.id, &part.key).await {
-                let _ = core
-                    .db
-                    .cache_speech_audio(&job.id, &part.key, prefetched.clone())
-                    .await;
-                cached = Some(prefetched);
+            if let Some(rx) = inflight_rx {
+                if let Some(prefetched) = wait_inflight_receiver(rx).await {
+                    let _ = core
+                        .db
+                        .cache_speech_audio(&job.id, &part.key, prefetched.clone())
+                        .await;
+                    cached = Some(prefetched);
+                }
+            }
+            if cached.is_none() {
+                cached = core.db.speech_audio(&job.id, &part.key).await?;
             }
         }
         let mut prepared = None;
@@ -409,7 +454,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
             {
                 let rt = core.runtime.lock().await;
                 if rt.generation != generation || rt.playback.job_id.as_deref() != Some(&job.id) {
-                    return Ok(());
+                    return Ok(true);
                 }
             }
             let player = core.player.clone();
@@ -426,11 +471,12 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
                 }
                 Err(error) => {
                     fail_active(core, &job.id, generation, error).await?;
-                    return Ok(());
+                    return Ok(true);
                 }
             }
         }
         if prepared.is_none() {
+            let attempted_account_fp = speech_account_fingerprint(&settings);
             let audio = match services::synthesize_for_settings(
                 &settings,
                 &settings.output_language,
@@ -445,20 +491,21 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
                         .await
                     {
                         fail_active(core, &job.id, generation, error).await?;
-                        return Ok(());
+                        return Ok(true);
                     }
                     audio
                 }
                 Err(error) if error.is_billing() => {
                     let billing_notice = error.message.clone();
-                    let current_provider = core.settings.read().await.speech.provider.clone();
+                    let active_account_fp =
+                        speech_account_fingerprint(&*core.settings.read().await);
                     let take_subtitle = {
                         let mut rt = core.runtime.lock().await;
                         let same_attempt = rt.generation == generation
                             && rt.playback.job_id.as_deref() == Some(&job.id);
-                        if current_provider == settings.speech.provider {
+                        if active_account_fp == attempted_account_fp {
                             rt.tts_billing_blocked =
-                                Some((settings.speech.provider.clone(), billing_notice.clone()));
+                                Some((attempted_account_fp, billing_notice.clone()));
                         }
                         if !same_attempt {
                             None
@@ -481,17 +528,17 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
                     } else if take_subtitle == Some(false) {
                         fail_active(core, &job.id, generation, billing_notice).await?;
                     }
-                    return Ok(());
+                    return Ok(true);
                 }
                 Err(error) => {
                     fail_active(core, &job.id, generation, error.message).await?;
-                    return Ok(());
+                    return Ok(true);
                 }
             };
             {
                 let rt = core.runtime.lock().await;
                 if rt.generation != generation || rt.playback.job_id.as_deref() != Some(&job.id) {
-                    return Ok(());
+                    return Ok(true);
                 }
             }
             let player = core.player.clone();
@@ -504,12 +551,12 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
                     .and_then(|result| result);
             if let Err(error) = result {
                 fail_active(core, &job.id, generation, error).await?;
-                return Ok(());
+                return Ok(true);
             }
         }
         if job.kind == "briefing" && !core.db.validate_briefing(&job.id).await? {
             core.stop_if_active(&job.id).await?;
-            return Ok(());
+            return Ok(true);
         }
         let settings = core.settings.read().await;
         let mut rt = core.runtime.lock().await;
@@ -517,14 +564,14 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         if !core.db.notification_playback_allowed(&latest).await? {
             drop(rt);
             core.stop_if_active(&job.id).await?;
-            return Ok(());
+            return Ok(true);
         }
         if rt.generation != generation || rt.playback.job_id.as_deref() != Some(&job.id) {
             // This buffer belongs to revoked work; do not requeue a newer control action.
             if rt.playback.job_id.is_none() || rt.playback.job_id.as_deref() == Some(&job.id) {
                 core.player.stop_now();
             }
-            return Ok(());
+            return Ok(true);
         }
         let enabled = core
             .db
@@ -551,7 +598,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
             drop(rt);
             core.requeue_active(reason.as_deref().unwrap_or("播放条件已改变"))
                 .await?;
-            return Ok(());
+            return Ok(true);
         }
         core.db
             .edit_job(&job.id, |j| {
@@ -566,7 +613,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         if let Err(error) = core.player.resume(settings.duck_other_audio) {
             drop(rt);
             fail_active(core, &job.id, generation, error).await?;
-            return Ok(());
+            return Ok(true);
         }
         rt.playback.status = "playing".into();
         let show_live_caption = settings.caption_mode == "always"
@@ -605,9 +652,9 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
             );
         }
         core.changed();
-        return Ok(());
+        return Ok(true);
     }
-    Ok(())
+    Ok(progressed)
 }
 
 #[cfg(test)]
@@ -653,5 +700,110 @@ mod tests {
 
         let received = waiter.await.unwrap();
         assert_eq!(received.as_deref(), Some(&b"MP3-BYTES"[..]));
+    }
+
+    #[test]
+    fn speech_account_fingerprint_distinguishes_endpoints_under_same_openai_provider() {
+        let mut a = Settings::default();
+        a.speech.provider = "openai".into();
+        a.speech.openai.reuse_summary_credentials = false;
+        a.speech.openai.base_url = "https://tts-a.example/v1".into();
+
+        let mut b = a.clone();
+        b.speech.openai.base_url = "https://tts-b.example/v1".into();
+
+        assert_ne!(
+            speech_account_fingerprint(&a),
+            speech_account_fingerprint(&b)
+        );
+
+        let mut c = a.clone();
+        c.speech.openai.reuse_summary_credentials = true;
+        c.summary.base_url = "https://summary-gateway.example/v1".into();
+        assert_ne!(
+            speech_account_fingerprint(&a),
+            speech_account_fingerprint(&c)
+        );
+    }
+
+    #[tokio::test]
+    async fn update_wait_reason_skips_redundant_writes_and_delivery_sleep_avoids_busy_spin() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::new_for_test(dir.path()).await;
+        let source = core.db.source("local-ui").await.unwrap();
+        let job = core
+            .ingest(
+                source,
+                Incoming {
+                    text: "Queued announcement".into(),
+                    ..Default::default()
+                },
+                "speak",
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert!(core
+            .db
+            .update_wait_reason(&job.id, Some("已静音".into()))
+            .await
+            .unwrap());
+        assert!(!core
+            .db
+            .update_wait_reason(&job.id, Some("已静音".into()))
+            .await
+            .unwrap());
+        assert!(core
+            .db
+            .update_wait_reason(&job.id, Some("定时勿扰".into()))
+            .await
+            .unwrap());
+
+        // When a due job exists but delivery tick did not progress (gate-blocked),
+        // sleep 5s (waiting on delivery_wake) instead of spinning every 250ms.
+        assert_eq!(
+            next_delivery_sleep(&core, false).await,
+            Duration::from_secs(5)
+        );
+        assert_eq!(
+            next_delivery_sleep(&core, true).await,
+            Duration::from_millis(250)
+        );
+    }
+
+    #[tokio::test]
+    async fn subtitle_interruption_transitions_synthesizing_job_back_to_queued() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::new_for_test(dir.path()).await;
+        let source = core.db.source("local-ui").await.unwrap();
+        let job = core
+            .ingest(
+                source,
+                Incoming {
+                    text: "Billing fallback subtitle".into(),
+                    ..Default::default()
+                },
+                "speak",
+                None,
+            )
+            .await
+            .unwrap();
+        core.db
+            .edit_job(&job.id, |j| {
+                j.status = "synthesizing".into();
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        subtitle::mark_subtitle_interrupted(&core, &job.id).await;
+        let updated = core.db.job(&job.id).await.unwrap();
+        assert_eq!(updated.status, "queued");
+        assert!(updated
+            .wait_reason
+            .as_deref()
+            .unwrap_or("")
+            .contains("字幕展示被中断"));
     }
 }

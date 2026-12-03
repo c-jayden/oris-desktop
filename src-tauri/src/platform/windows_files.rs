@@ -313,7 +313,21 @@ pub fn write(path: &Path, value: &[u8], expected: Option<&[u8]>) -> Result<(), S
                 0
             };
         if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) } == 0 {
-            return Err("Private file publication failed; inspect state before retrying".into());
+            // MoveFileEx cannot replace some open destinations even with delete sharing.
+            // std::fs::rename supports their POSIX-style replacement on modern NTFS.
+            let error = std::io::Error::last_os_error();
+            if expected.is_some() && error.kind() == std::io::ErrorKind::PermissionDenied {
+                return std::fs::rename(&temporary, path).map_err(|e| {
+                    format!(
+                        "Private file replacement failed (OS {:?})",
+                        e.raw_os_error()
+                    )
+                });
+            }
+            return Err(format!(
+                "Private file publication failed (OS {:?})",
+                error.raw_os_error()
+            ));
         }
         Ok(())
     })();

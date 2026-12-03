@@ -255,6 +255,29 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $env:ORIS_OPENCV_PREFIX = "$PWD\.native-build\opencv-4.12.0-windows-x64-install"
+          # Elevated runners otherwise create temp fixtures owned by Administrators.
+          # Use the runner user's SID, matching ORIS's normal per-user session.
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class FixtureToken {
+              [DllImport("advapi32.dll", SetLastError = true)]
+              public static extern bool SetTokenInformation(IntPtr token, int kind, ref IntPtr owner, int length);
+          }
+          '@
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent([Security.Principal.TokenAccessLevels]'Query,AdjustDefault')
+          $sid = [byte[]]::new($identity.User.BinaryLength)
+          $identity.User.GetBinaryForm($sid, 0)
+          $owner = [Runtime.InteropServices.Marshal]::AllocHGlobal($sid.Length)
+          try {
+            [Runtime.InteropServices.Marshal]::Copy($sid, 0, $owner, $sid.Length)
+            if (-not [FixtureToken]::SetTokenInformation($identity.Token, 4, [ref]$owner, [IntPtr]::Size)) {
+              throw [ComponentModel.Win32Exception]::new([Runtime.InteropServices.Marshal]::GetLastWin32Error())
+            }
+          } finally {
+            [Runtime.InteropServices.Marshal]::FreeHGlobal($owner)
+            $identity.Dispose()
+          }
           $env:PATH = "$(Resolve-Path 'src-tauri/resources/native-windows');$env:PATH"
           cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --features isolated-release --lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

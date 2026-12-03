@@ -79,6 +79,7 @@ pub(super) async fn await_inflight_prefetch(
 pub(super) fn spawn_next_part_prefetch(
     core: &Arc<Core>,
     settings: Settings,
+    expected_account_fp: String,
     job_id: String,
     generation: u64,
     next_part: crate::domain::content::SpeechPart,
@@ -122,9 +123,19 @@ pub(super) fn spawn_next_part_prefetch(
                 return;
             }
         }
-        match services::synthesize_for_settings(
-            &settings,
-            &settings.output_language,
+        let Ok(speech_auth) = prefetch_core.snapshot_speech_auth().await else {
+            drop(guard);
+            return;
+        };
+        if speech_auth.settings.output_language != settings.output_language
+            || speech_auth.account_fingerprint != expected_account_fp
+        {
+            drop(guard);
+            return;
+        }
+        match services::synthesize_with_auth(
+            &speech_auth,
+            &speech_auth.settings.output_language,
             &next_part.text,
         )
         .await

@@ -10,27 +10,11 @@ use prefetch::await_inflight_prefetch;
 use prefetch::{spawn_next_part_prefetch, take_inflight_receiver, wait_inflight_receiver};
 use subtitle::deliver_subtitle_only;
 #[cfg(test)]
-pub(crate) use subtitle::mark_subtitle_interrupted;
+pub(crate) use subtitle::{mark_subtitle_interrupted, release_subtitle_runtime};
 
+#[cfg(test)]
 pub(super) fn speech_account_fingerprint(settings: &Settings) -> String {
-    let endpoint = if settings.speech.provider == "openai" {
-        if settings.speech.openai.reuse_summary_credentials {
-            settings.summary.base_url.trim()
-        } else {
-            settings.speech.openai.base_url.trim()
-        }
-    } else {
-        settings.speech.base_url.trim()
-    };
-    let key_hash = crate::storage::secrets::get_secret(settings.speech.active_credential())
-        .ok()
-        .flatten()
-        .map(|s| crate::storage::db::token_hash(&s))
-        .unwrap_or_default();
-    crate::storage::db::token_hash(&format!(
-        "{}:{}:{key_hash}",
-        settings.speech.provider, endpoint
-    ))
+    services::speech_account_fingerprint_with(settings, crate::storage::secrets::get_secret)
 }
 
 fn source_allows_speech(source: &Source, kind: &str) -> bool {
@@ -282,6 +266,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<bool, String> {
                 .await?;
             continue;
         }
+        let current_account_fp = core.speech_account_fingerprint().await;
         let mut rt = core.runtime.lock().await;
         if !core.db.notification_playback_allowed(&job).await? {
             drop(rt);
@@ -301,7 +286,6 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<bool, String> {
             }
             continue;
         }
-        let current_account_fp = speech_account_fingerprint(&settings);
         let billing_blocked = rt
             .tts_billing_blocked
             .as_ref()
@@ -351,10 +335,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<bool, String> {
                 &settings.speech,
                 &job.text,
                 &settings.output_language,
-                crate::storage::secrets::get_secret(settings.speech.active_credential())
-                    .ok()
-                    .flatten()
-                    .map(|s| crate::storage::db::token_hash(&s)),
+                &current_account_fp,
             ))
             .map_err(|e| e.to_string())?,
         );
@@ -486,10 +467,24 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<bool, String> {
                     return Ok(true);
                 }
             }
-            let attempted_account_fp = speech_account_fingerprint(&settings);
-            let audio = match services::synthesize_for_settings(
-                &settings,
-                &settings.output_language,
+            // Atomically snapshot live TTS endpoint + secret under `settings_control` right before
+            // foreground synthesis (including after awaiting a failed prefetch) so rotating summary
+            // or OpenAI TTS credentials mid-flight can never send a new key to an old URL.
+            let speech_auth = match core.snapshot_speech_auth().await {
+                Ok(auth) => auth,
+                Err(error) => {
+                    fail_active(core, &job.id, generation, error.message).await?;
+                    return Ok(true);
+                }
+            };
+            if speech_auth.settings.output_language != settings.output_language {
+                core.requeue_active("播报语言已更新，等待重新准备").await?;
+                return Ok(true);
+            }
+            let attempted_account_fp = speech_auth.account_fingerprint.clone();
+            let audio = match services::synthesize_with_auth(
+                &speech_auth,
+                &speech_auth.settings.output_language,
                 &part.text,
             )
             .await
@@ -507,8 +502,7 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<bool, String> {
                 }
                 Err(error) if error.is_billing() => {
                     let billing_notice = error.message.clone();
-                    let active_account_fp =
-                        speech_account_fingerprint(&*core.settings.read().await);
+                    let active_account_fp = core.speech_account_fingerprint().await;
                     #[derive(PartialEq, Eq)]
                     enum BillingOutcome {
                         Stale,
@@ -673,9 +667,11 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<bool, String> {
             );
         }
         if let Some(next_part) = next_part {
+            let prefetch_account_fp = core.speech_account_fingerprint().await;
             spawn_next_part_prefetch(
                 core,
                 prefetch_settings,
+                prefetch_account_fp,
                 job.id.clone(),
                 generation,
                 next_part,

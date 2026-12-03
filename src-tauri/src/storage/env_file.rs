@@ -362,6 +362,66 @@ pub(crate) fn legacy_document(
 }
 
 impl EnvStore {
+    /// Strict allowlist of launch-environment variables accepted by the isolated Service host.
+    /// Ambient OS variables and unknown `ORIS_*` keys are never imported.
+    pub fn is_supported_process_override(key: &str) -> bool {
+        if crate::storage::config::ENV_FIELDS
+            .iter()
+            .any(|(allowed, _)| *allowed == key)
+        {
+            return true;
+        }
+        if matches!(
+            key,
+            "ORIS_MINIMAX_API_KEY"
+                | "ORIS_MINIMAX_CN_API_KEY"
+                | "ORIS_MINIMAX_GLOBAL_API_KEY"
+                | "ORIS_MINIMAX_CUSTOM_API_KEY"
+                | "ORIS_OPENAI_TTS_API_KEY"
+                | "ORIS_SUMMARY_API_KEY"
+                | "ORIS_SUMMARY_FALLBACK_API_KEY"
+                | "ORIS_CALENDAR_ICS_URL"
+        ) {
+            return true;
+        }
+        if let Some(middle) = key
+            .strip_prefix("ORIS_MAIL_")
+            .and_then(|rest| rest.strip_suffix("_PASSWORD"))
+        {
+            return !middle.is_empty()
+                && middle
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        }
+        false
+    }
+
+    pub fn filter_process_overrides<I, K, V>(vars: I) -> BTreeMap<String, String>
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<str>,
+        V: AsRef<str>,
+    {
+        let mut out = BTreeMap::new();
+        for (k, v) in vars {
+            let key = k.as_ref();
+            let val = v.as_ref();
+            if Self::is_supported_process_override(key)
+                && !val.trim().is_empty()
+                && val.len() <= 32768
+                && !val.chars().any(char::is_control)
+            {
+                out.insert(key.to_owned(), val.to_owned());
+            }
+        }
+        out
+    }
+
+    #[allow(dead_code)]
+    pub fn capture_process_overrides() -> BTreeMap<String, String> {
+        Self::filter_process_overrides(std::env::vars())
+    }
+
     pub fn open(root: &Path, process: BTreeMap<String, String>) -> Result<Arc<Self>, String> {
         Self::open_encoded(root, process, Encoding::platform())
     }

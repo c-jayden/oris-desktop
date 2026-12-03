@@ -582,6 +582,34 @@ impl Core {
         }
         Ok(auth)
     }
+    /// Compute a synchronized TTS account fingerprint under `settings_control`.
+    pub(crate) async fn speech_account_fingerprint(&self) -> String {
+        let _control = self.settings_control.lock().await;
+        let settings = self.settings.read().await.clone();
+        services::speech_account_fingerprint_with(&settings, |slot| self.read_managed_secret(slot))
+    }
+    /// Atomically snapshot a same-version `(settings, secret, account_fingerprint)` for TTS
+    /// synthesis under `settings_control` so prefetch, foreground retry, and voice preview can
+    /// never pair an old TTS/summary URL with a newly saved API key.
+    pub(crate) async fn snapshot_speech_auth(
+        &self,
+    ) -> Result<services::SpeechRequestAuth, services::SpeechError> {
+        let _control = self.settings_control.lock().await;
+        let settings = self.settings.read().await.clone();
+        services::build_speech_request_auth(&settings, |slot| self.read_managed_secret(slot))
+    }
+    pub(crate) async fn snapshot_speech_auth_with_transform<F>(
+        &self,
+        transform: F,
+    ) -> Result<services::SpeechRequestAuth, services::SpeechError>
+    where
+        F: FnOnce(&mut Settings) -> Result<(), String>,
+    {
+        let _control = self.settings_control.lock().await;
+        let mut settings = self.settings.read().await.clone();
+        transform(&mut settings).map_err(services::SpeechError::config)?;
+        services::build_speech_request_auth(&settings, |slot| self.read_managed_secret(slot))
+    }
     pub async fn begin_shutdown(&self) {
         self.stopping.store(true, Ordering::SeqCst);
         self.player.set_muted(true);

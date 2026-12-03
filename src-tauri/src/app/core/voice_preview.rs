@@ -12,28 +12,35 @@ impl Core {
             }
             return Ok("stopped".into());
         }
-        let mut settings = self.settings.read().await.clone();
-        let preview_language = if let Some(lang) = site.strip_prefix("lang_") {
-            if !matches!(lang, "zh" | "en") {
-                return Err("Unsupported preview language".into());
-            }
-            settings.speech = settings.speech.for_language(lang);
-            lang.to_owned()
-        } else {
-            if site != "active" {
-                settings.speech = settings.speech.for_site(site)?;
-            }
-            settings.output_language.clone()
-        };
-        if settings.muted || settings.speech.volume <= 0.0 {
-            return Err("请先取消静音并调高播报音量".into());
-        }
+        let site_owned = site.to_owned();
+        let mut preview_language = String::new();
+        let speech_auth = self
+            .snapshot_speech_auth_with_transform(|settings| {
+                preview_language = if let Some(lang) = site_owned.strip_prefix("lang_") {
+                    if !matches!(lang, "zh" | "en") {
+                        return Err("Unsupported preview language".into());
+                    }
+                    settings.speech = settings.speech.for_language(lang);
+                    lang.to_owned()
+                } else {
+                    if site_owned != "active" {
+                        settings.speech = settings.speech.for_site(&site_owned)?;
+                    }
+                    settings.output_language.clone()
+                };
+                if settings.muted || settings.speech.volume <= 0.0 {
+                    return Err("请先取消静音并调高播报音量".into());
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|error| error.message)?;
         let player = speech::AudioPlayer::new()?;
         if let Some((_, previous)) = self.preview.lock().await.replace((id, player.clone())) {
             previous.stop_now();
         }
         let result = self
-            .play_preview(id, &settings, &preview_language, player)
+            .play_preview(id, &speech_auth, &preview_language, player)
             .await;
         let mut slot = self.preview.lock().await;
         if slot.as_ref().is_some_and(|(current, _)| *current == id) {
@@ -44,17 +51,18 @@ impl Core {
     async fn play_preview(
         &self,
         id: uuid::Uuid,
-        settings: &Settings,
+        speech_auth: &services::SpeechRequestAuth,
         preview_language: &str,
         player: speech::AudioPlayer,
     ) -> Result<String, String> {
+        let settings = &speech_auth.settings;
         let signature = super::sources::voice_test_signature(settings);
         let greeting = if preview_language == "en" {
             "Hello, this is ORIS."
         } else {
             "你好，我是 ORIS。"
         };
-        let bytes = services::synthesize_for_settings(settings, preview_language, greeting)
+        let bytes = services::synthesize_with_auth(speech_auth, preview_language, greeting)
             .await
             .map_err(|error| error.message)?;
         let device = settings.output_device.clone();

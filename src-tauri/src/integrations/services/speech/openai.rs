@@ -113,29 +113,10 @@ pub(crate) fn classify_openai_error(status: u16, body: &[u8]) -> SpeechError {
     }
 }
 
-pub(crate) async fn synthesize_openai(
+pub(super) fn resolve_openai_target(
     settings: &Settings,
-    language: &str,
-    text: &str,
-) -> Result<Vec<u8>, SpeechError> {
-    let text = text.trim();
-    if text.is_empty() || text.chars().count() > 10_000 {
-        return Err(SpeechError::config(
-            "Speech text must contain between 1 and 10,000 characters",
-        ));
-    }
+) -> Result<(Url, &'static str), SpeechError> {
     let openai = &settings.speech.openai;
-    let profile = openai.profile_for(language);
-    if openai.model.trim().is_empty() || profile.voice_id.trim().is_empty() {
-        return Err(SpeechError::config(
-            "OpenAI TTS model and voice are required",
-        ));
-    }
-    if !profile.speed.is_finite() || !(0.25..=4.0).contains(&profile.speed) {
-        return Err(SpeechError::config(
-            "OpenAI TTS speed must be between 0.25 and 4.0",
-        ));
-    }
     let (raw_url, secret_slot, bound_origin, mismatch_msg) = if openai.reuse_summary_credentials {
         (
             settings.summary.base_url.as_str(),
@@ -162,22 +143,59 @@ pub(crate) async fn synthesize_openai(
             return Err(SpeechError::config(mismatch_msg));
         }
     }
+    Ok((url, secret_slot))
+}
+
+pub(crate) async fn synthesize_openai(
+    settings: &Settings,
+    language: &str,
+    text: &str,
+) -> Result<Vec<u8>, SpeechError> {
+    let (_, secret_slot) = resolve_openai_target(settings)?;
     let secret = get_secret(secret_slot)
         .map_err(SpeechError::config)?
         .ok_or_else(|| {
-            SpeechError::config(if openai.reuse_summary_credentials {
+            SpeechError::config(if settings.speech.openai.reuse_summary_credentials {
                 "AI 摘要 API Key 尚未配置，无法复用给 OpenAI TTS"
             } else {
                 "OpenAI TTS API Key 尚未配置"
             })
         })?;
+    synthesize_openai_with_secret(settings, &secret, language, text).await
+}
+
+pub(crate) async fn synthesize_openai_with_secret(
+    settings: &Settings,
+    secret: &str,
+    language: &str,
+    text: &str,
+) -> Result<Vec<u8>, SpeechError> {
+    let text = text.trim();
+    if text.is_empty() || text.chars().count() > 10_000 {
+        return Err(SpeechError::config(
+            "Speech text must contain between 1 and 10,000 characters",
+        ));
+    }
+    let openai = &settings.speech.openai;
+    let profile = openai.profile_for(language);
+    if openai.model.trim().is_empty() || profile.voice_id.trim().is_empty() {
+        return Err(SpeechError::config(
+            "OpenAI TTS model and voice are required",
+        ));
+    }
+    if !profile.speed.is_finite() || !(0.25..=4.0).contains(&profile.speed) {
+        return Err(SpeechError::config(
+            "OpenAI TTS speed must be between 0.25 and 4.0",
+        ));
+    }
+    let (url, _) = resolve_openai_target(settings)?;
     let payload = openai_speech_payload(settings, language, text);
     let body_bytes = serde_json::to_vec(&payload)
         .map_err(|_| SpeechError::config("Could not encode TTS request"))?;
     let mut response = client()
         .map_err(SpeechError::transient)?
         .post(url)
-        .bearer_auth(&secret)
+        .bearer_auth(secret)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(body_bytes)
         .send()

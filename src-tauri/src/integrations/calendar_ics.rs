@@ -5,7 +5,7 @@
 use crate::platform::native::CalendarEvent;
 use chrono::{
     DateTime, Datelike, Duration as ChronoDuration, FixedOffset, Local, NaiveDate, NaiveDateTime,
-    TimeZone, Utc, Weekday,
+    TimeZone, Timelike, Utc, Weekday,
 };
 use chrono_tz::Tz;
 use std::collections::{HashMap, HashSet};
@@ -272,8 +272,28 @@ impl ParsedTime {
     fn project_date(&self, date: NaiveDate, local_offset: FixedOffset) -> Option<DateTime<Utc>> {
         match *self {
             ParsedTime::AllDay(_) => None,
-            ParsedTime::Instant { origin, naive, .. } => {
-                let target_naive = date.and_time(naive.time());
+            ParsedTime::Instant { naive, .. } => self.project_date_time(
+                date,
+                naive.hour(),
+                naive.minute(),
+                naive.second(),
+                local_offset,
+            ),
+        }
+    }
+
+    fn project_date_time(
+        &self,
+        date: NaiveDate,
+        hour: u32,
+        minute: u32,
+        second: u32,
+        local_offset: FixedOffset,
+    ) -> Option<DateTime<Utc>> {
+        match *self {
+            ParsedTime::AllDay(_) => None,
+            ParsedTime::Instant { origin, .. } => {
+                let target_naive = date.and_hms_opt(hour, minute, second)?;
                 match origin {
                     TimeOrigin::Iana(tz) => tz
                         .from_local_datetime(&target_naive)
@@ -545,6 +565,177 @@ fn monthly_period_dates(
         }
     }
     filter_bysetpos(&matched, bysetpos)
+}
+
+fn parse_u32_set(parts: &HashMap<String, String>, key: &str, max: u32) -> Option<Vec<u32>> {
+    let raw = parts.get(key)?;
+    let mut vals: Vec<u32> = raw
+        .split(',')
+        .filter_map(|s| s.trim().parse::<u32>().ok())
+        .filter(|&v| v <= max)
+        .collect();
+    if vals.is_empty() {
+        return None;
+    }
+    vals.sort_unstable();
+    vals.dedup();
+    Some(vals)
+}
+
+fn expand_day_times(
+    start_time: ParsedTime,
+    date: NaiveDate,
+    parts: &HashMap<String, String>,
+    local_offset: FixedOffset,
+) -> Vec<DateTime<Utc>> {
+    let ParsedTime::Instant { naive, .. } = start_time else {
+        return Vec::new();
+    };
+    let hours = parse_u32_set(parts, "BYHOUR", 23).unwrap_or_else(|| vec![naive.hour()]);
+    let minutes = parse_u32_set(parts, "BYMINUTE", 59).unwrap_or_else(|| vec![naive.minute()]);
+    let seconds = parse_u32_set(parts, "BYSECOND", 59).unwrap_or_else(|| vec![naive.second()]);
+    let mut out = Vec::new();
+    for h in hours {
+        for &m in &minutes {
+            for &s in &seconds {
+                if let Some(dt) = start_time.project_date_time(date, h, m, s, local_offset) {
+                    out.push(dt);
+                    if out.len() >= 1440 {
+                        return out;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Expand all RFC 5545 RRULE instances falling on `candidate` (in the event's origin calendar),
+/// expanding intra-day `BYHOUR`/`BYMINUTE`/`BYSECOND` BEFORE applying `BYSETPOS` per RFC 5545 §3.3.10.
+fn expand_rrule_on_date(
+    rrule: &str,
+    start_time: ParsedTime,
+    candidate: NaiveDate,
+    local_offset: FixedOffset,
+) -> Vec<DateTime<Utc>> {
+    let ParsedTime::Instant { utc: start_utc, .. } = start_time else {
+        return Vec::new();
+    };
+    let origin_date = start_time.origin_date();
+    if candidate < origin_date {
+        return Vec::new();
+    }
+    let mut parts: HashMap<String, String> = HashMap::new();
+    for item in rrule.split(';') {
+        if let Some((k, v)) = item.split_once('=') {
+            parts.insert(k.trim().to_ascii_uppercase(), v.trim().to_owned());
+        }
+    }
+    let Some(freq) = parts.get("FREQ").map(|s| s.to_ascii_uppercase()) else {
+        return Vec::new();
+    };
+    let until = parts
+        .get("UNTIL")
+        .and_then(|raw| parse_ics_time("", raw, local_offset));
+    let within_until = |dt: DateTime<Utc>| match until {
+        None => true,
+        Some(ParsedTime::Instant { utc: until_utc, .. }) => dt <= until_utc,
+        Some(ParsedTime::AllDay(until_date)) => candidate <= until_date,
+    };
+
+    if freq == "DAILY" {
+        let interval = parts
+            .get("INTERVAL")
+            .and_then(|s| s.parse::<i64>().ok())
+            .filter(|v| *v >= 1)
+            .unwrap_or(1);
+        let days_diff = (candidate - origin_date).num_days();
+        if days_diff % interval != 0 {
+            return Vec::new();
+        }
+        let count_limit = parts.get("COUNT").and_then(|s| s.parse::<i64>().ok());
+        if count_limit.is_some_and(|c| c <= 0) {
+            return Vec::new();
+        }
+        let byday_rules: Option<Vec<ByDayRule>> = parts
+            .get("BYDAY")
+            .map(|raw| raw.split(',').filter_map(parse_byday_rule).collect());
+        let allowed_days: Vec<Weekday> = byday_rules
+            .as_ref()
+            .map(|rules| rules.iter().map(|r| r.weekday).collect())
+            .unwrap_or_default();
+        if !allowed_days.is_empty() && !allowed_days.contains(&candidate.weekday()) {
+            return Vec::new();
+        }
+        let bysetpos: Option<Vec<i32>> = parts.get("BYSETPOS").map(|raw| {
+            raw.split(',')
+                .filter_map(|s| s.trim().parse::<i32>().ok())
+                .filter(|&p| p != 0 && (-366..=366).contains(&p))
+                .collect()
+        });
+        let day_times = expand_day_times(start_time, candidate, &parts, local_offset);
+        let picked: Vec<DateTime<Utc>> = filter_bysetpos(&day_times, bysetpos.as_deref())
+            .into_iter()
+            .filter(|&dt| dt >= start_utc && within_until(dt))
+            .collect();
+        if picked.is_empty() {
+            return Vec::new();
+        }
+        let Some(count) = count_limit else {
+            return picked;
+        };
+        let per_day = filter_bysetpos(&day_times, bysetpos.as_deref()).len() as i64;
+        if per_day <= 0 {
+            return Vec::new();
+        }
+        // Compute exact occurrences strictly before `candidate` (bounded loop for filtered BYDAY).
+        let prior_occurrences = if days_diff == 0 {
+            0i64
+        } else if !allowed_days.is_empty() && days_diff <= 3660 {
+            let mut seen = 0i64;
+            let mut step = 0i64;
+            while step < days_diff {
+                let d = origin_date + ChronoDuration::days(step);
+                if allowed_days.contains(&d.weekday()) {
+                    if step == 0 {
+                        let d0 = expand_day_times(start_time, d, &parts, local_offset);
+                        seen += filter_bysetpos(&d0, bysetpos.as_deref())
+                            .into_iter()
+                            .filter(|&dt| dt >= start_utc)
+                            .count() as i64;
+                    } else {
+                        seen += per_day;
+                    }
+                    if seen >= count {
+                        return Vec::new();
+                    }
+                }
+                step += interval;
+            }
+            seen
+        } else {
+            let d0 = expand_day_times(start_time, origin_date, &parts, local_offset);
+            let day0_count = filter_bysetpos(&d0, bysetpos.as_deref())
+                .into_iter()
+                .filter(|&dt| dt >= start_utc)
+                .count() as i64;
+            let full_middle_days = (days_diff / interval).saturating_sub(1);
+            day0_count.saturating_add(full_middle_days.saturating_mul(per_day))
+        };
+        if prior_occurrences >= count {
+            return Vec::new();
+        }
+        let remaining = (count - prior_occurrences) as usize;
+        return picked.into_iter().take(remaining).collect();
+    }
+
+    if !rrule_matches_date(rrule, start_time, candidate, local_offset) {
+        return Vec::new();
+    }
+    expand_day_times(start_time, candidate, &parts, local_offset)
+        .into_iter()
+        .filter(|&dt| dt >= start_utc && within_until(dt))
+        .collect()
 }
 
 fn rrule_matches_date(
@@ -983,20 +1174,18 @@ pub fn parse_ics_today(
 
                 if let Some(rule) = ev.rrule.as_deref() {
                     for cand in &candidate_dates {
-                        if !rrule_matches_date(rule, start, *cand, local_offset) {
-                            continue;
-                        }
-                        let Some(projected_start) = start.project_date(*cand, local_offset) else {
-                            continue;
-                        };
-                        if parsed_time_matches_instant(&ev.exdates, *cand, projected_start)
-                            || uid_overrides.is_some_and(|list| {
-                                parsed_time_matches_instant(list, *cand, projected_start)
-                            })
+                        for projected_start in
+                            expand_rrule_on_date(rule, start, *cand, local_offset)
                         {
-                            continue;
+                            if parsed_time_matches_instant(&ev.exdates, *cand, projected_start)
+                                || uid_overrides.is_some_and(|list| {
+                                    parsed_time_matches_instant(list, *cand, projected_start)
+                                })
+                            {
+                                continue;
+                            }
+                            instances.push((projected_start, projected_start + event_dur));
                         }
-                        instances.push((projected_start, projected_start + event_dur));
                     }
                 } else {
                     let suppressed =
@@ -1372,5 +1561,44 @@ mod tests {
         assert!(!parse_ics_today(ics, may31, shanghai, 0)
             .iter()
             .any(|e| e.id == "last-weekday-monthly"));
+    }
+
+    #[test]
+    fn daily_rrule_expands_byhour_before_bysetpos_per_rfc5545() {
+        let ics = concat!(
+            "BEGIN:VCALENDAR\r\n",
+            "VERSION:2.0\r\n",
+            "BEGIN:VEVENT\r\n",
+            "UID:daily-two-slots-pos2\r\n",
+            "SUMMARY:Afternoon Slot Only\r\n",
+            "DTSTART;TZID=Asia/Shanghai:20260101T090000\r\n",
+            "DURATION:PT30M\r\n",
+            "RRULE:FREQ=DAILY;BYHOUR=9,17;BYSETPOS=2\r\n",
+            "END:VEVENT\r\n",
+            "BEGIN:VEVENT\r\n",
+            "UID:daily-two-slots-dt17-pos2\r\n",
+            "SUMMARY:Afternoon Slot From 17:00 DTSTART\r\n",
+            "DTSTART;TZID=Asia/Shanghai:20260101T170000\r\n",
+            "DURATION:PT30M\r\n",
+            "RRULE:FREQ=DAILY;BYHOUR=9,17;BYSETPOS=2\r\n",
+            "END:VEVENT\r\n",
+            "END:VCALENDAR\r\n",
+        );
+
+        let shanghai = FixedOffset::east_opt(8 * 3600).unwrap();
+        let jan10 = NaiveDate::from_ymd_opt(2026, 1, 10).unwrap();
+        let events = parse_ics_today(ics, jan10, shanghai, 0);
+
+        for uid in ["daily-two-slots-pos2", "daily-two-slots-dt17-pos2"] {
+            let matching: Vec<_> = events.iter().filter(|e| e.id == uid).collect();
+            assert_eq!(matching.len(), 1, "uid={uid} events={matching:?}");
+            let hhmm = shanghai
+                .timestamp_millis_opt(matching[0].start_ms)
+                .single()
+                .unwrap()
+                .format("%H:%M")
+                .to_string();
+            assert_eq!(hhmm, "17:00", "uid={uid} picked wrong slot");
+        }
     }
 }

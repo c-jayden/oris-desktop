@@ -13,9 +13,12 @@ pub use classification::{
 use http::{client, endpoint, request_json, request_json_detailed};
 #[cfg(test)]
 use speech::speech_payload;
+#[cfg(test)]
+pub use speech::synthesize_for_settings;
 pub use speech::{
-    is_supported_provider as is_supported_speech_provider, synthesize_for_settings, test_minimax,
-    test_openai_tts,
+    build_speech_request_auth, is_supported_provider as is_supported_speech_provider,
+    speech_account_fingerprint_with, synthesize_with_auth, test_minimax, test_openai_tts,
+    SpeechError, SpeechRequestAuth,
 };
 
 #[cfg(test)]

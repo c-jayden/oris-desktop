@@ -931,3 +931,217 @@ async fn summary_auth_snapshot_aborts_on_primary_or_fallback_provider_or_key_rot
         "mismatched fallback origin must drop fallback rather than send old key to new host"
     );
 }
+
+#[tokio::test]
+async fn process_env_ics_override_boot_then_unset_reboot_restores_legacy_subscription() {
+    use crate::app::core::resolve_legacy_calendar_ics;
+    use crate::domain::model::Settings;
+    use crate::storage::{db::Database, env_file::EnvStore};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("oris.sqlite");
+    let legacy_a = "https://legacy-a.example.com/private/a-token/basic.ics";
+    let temp_b = "https://temp-b.example.com/private/b-token/basic.ics";
+
+    // Pre-upgrade state: legacy plaintext `calendar_ics_url` saved in `config.toml`.
+    {
+        let env0 = EnvStore::open(dir.path(), Default::default()).unwrap();
+        let db0 = Database::open(&db_path)
+            .unwrap()
+            .with_files(dir.path(), env0)
+            .await
+            .unwrap();
+        let s = Settings {
+            calendar_ics_url: legacy_a.into(),
+            ..Default::default()
+        };
+        db0.save_settings_intent(&s, None, false, false)
+            .await
+            .unwrap();
+    }
+
+    // Boot #1: started with temporary launch-env override B (and an unrelated OS var that must be filtered out).
+    let filtered = EnvStore::filter_process_overrides([
+        ("ORIS_CALENDAR_ICS_URL", temp_b),
+        ("UNRELATED_SHELL_SECRET", "must-ignore"),
+    ]);
+    assert_eq!(
+        filtered.get("ORIS_CALENDAR_ICS_URL").map(String::as_str),
+        Some(temp_b)
+    );
+    assert!(!filtered.contains_key("UNRELATED_SHELL_SECRET"));
+    {
+        let env1 = EnvStore::open(dir.path(), filtered).unwrap();
+        let db1 = Database::open(&db_path)
+            .unwrap()
+            .with_files(dir.path(), env1.clone())
+            .await
+            .unwrap();
+        let mut settings1 = db1.settings().await.unwrap();
+        assert_eq!(settings1.calendar_ics_url, legacy_a);
+        resolve_legacy_calendar_ics(&db1, &mut settings1, true).await;
+        // Temporary override B stays active, while legacy A is preserved in config.toml!
+        assert_eq!(env1.get("ORIS_CALENDAR_ICS_URL").as_deref(), Some(temp_b));
+        assert_eq!(settings1.calendar_ics_url, legacy_a);
+        assert_eq!(db1.settings().await.unwrap().calendar_ics_url, legacy_a);
+    }
+
+    // Boot #2: restarted WITHOUT temporary env override B -> legacy A migrates and is restored!
+    {
+        let env2 = EnvStore::open(dir.path(), Default::default()).unwrap();
+        let db2 = Database::open(&db_path)
+            .unwrap()
+            .with_files(dir.path(), env2.clone())
+            .await
+            .unwrap();
+        let mut settings2 = db2.settings().await.unwrap();
+        assert_eq!(settings2.calendar_ics_url, legacy_a);
+        resolve_legacy_calendar_ics(&db2, &mut settings2, true).await;
+        assert_eq!(env2.get("ORIS_CALENDAR_ICS_URL").as_deref(), Some(legacy_a));
+        assert!(settings2.calendar_ics_url.is_empty());
+        assert!(db2.settings().await.unwrap().calendar_ics_url.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn speech_auth_snapshot_reusing_summary_key_blocks_cross_origin_and_tracks_rotation() {
+    use crate::app::core::Core;
+
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::new_for_test(dir.path()).await;
+    core.db
+        .write_provider_with_settings("summary", Some("summary-key-a".into()), None, None, None)
+        .await
+        .unwrap();
+    {
+        let mut s = core.settings.write().await;
+        s.speech.provider = "openai".into();
+        s.speech.openai.reuse_summary_credentials = true;
+        s.summary.base_url = "https://gateway-a.example/v1".into();
+        s.summary.credential_origin = Some("https://gateway-a.example".into());
+    }
+
+    let auth_a = core.snapshot_speech_auth().await.unwrap();
+    assert_eq!(
+        auth_a.settings.summary.base_url,
+        "https://gateway-a.example/v1"
+    );
+    assert_eq!(auth_a.secret, "summary-key-a");
+
+    // Switching summary URL without saving a matching key must be rejected immediately.
+    {
+        let mut s = core.settings.write().await;
+        s.summary.base_url = "https://gateway-b.example/v1".into();
+    }
+    let err = match core.snapshot_speech_auth().await {
+        Ok(_) => panic!("expected origin mismatch error for reused summary TTS key"),
+        Err(err) => err,
+    };
+    assert!(err.message.contains("已更换"), "err={}", err.message);
+
+    // After saving matching key-b for gateway-b, foreground retry gets paired (gateway-b, key-b)
+    // and a new account fingerprint so stale prefetch from gateway-a aborts.
+    core.db
+        .write_provider_with_settings("summary", Some("summary-key-b".into()), None, None, None)
+        .await
+        .unwrap();
+    {
+        let mut s = core.settings.write().await;
+        s.summary.credential_origin = Some("https://gateway-b.example".into());
+    }
+    let auth_b = core.snapshot_speech_auth().await.unwrap();
+    assert_eq!(
+        auth_b.settings.summary.base_url,
+        "https://gateway-b.example/v1"
+    );
+    assert_eq!(auth_b.secret, "summary-key-b");
+    assert_ne!(auth_a.account_fingerprint, auth_b.account_fingerprint);
+}
+
+#[tokio::test]
+async fn sms_prepare_with_retry_keeps_claim_retryable_when_provider_changes_mid_batch() {
+    use crate::app::live_sms::{prepare_with_retry, PrepareFailure, Prepared};
+    use crate::domain::mail_policy::Purpose;
+    use crate::domain::mail_review::Analysis;
+    use crate::platform::sms::Message;
+
+    let dir = tempfile::tempdir().unwrap();
+    let core = crate::app::core::Core::new_for_test(dir.path()).await;
+    let source = crate::domain::model::Source {
+        id: "sms-source".into(),
+        name: "SMS".into(),
+        kind: "sms".into(),
+        enabled: true,
+        summary_enabled: true,
+        sensitivity: "normal".into(),
+        token_hint: None,
+        created_at: 1,
+        config: serde_json::json!({}),
+        revision: 0,
+    };
+    let message = Message {
+        guid: "sms-guid-retry-1".into(),
+        sender: "Bank".into(),
+        service: "SMS".into(),
+        received_at: crate::domain::model::now_ms(),
+        body: "【银行】您的账单已出，请于本周五前核对。".into(),
+    };
+
+    // First pass: provider switches between sms_claim and analyze -> RetryLater keeps claim open!
+    let first = prepare_with_retry(&core.db, &source, &message, || async {
+        Err(PrepareFailure::RetryLater)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(first, Prepared::RetryLater));
+
+    // Next poll cycle: MUST re-claim and classify (NOT return Duplicate!).
+    let second = prepare_with_retry(&core.db, &source, &message, || async {
+        Ok(Some(Analysis {
+            category: "important".into(),
+            summary: "银行账单提醒，需本周五前核对。".into(),
+            reason: "银行账单通知".into(),
+            evidence: "账单已出".into(),
+            deadline: None,
+            basis: "body".into(),
+            output_language: "zh".into(),
+            fallback_reason: None,
+            purpose: Some(Purpose {
+                kind: "service_notice".into(),
+                substantive_notice: true,
+                evidence: "账单已出".into(),
+            }),
+            verification: None,
+            presentation: None,
+        }))
+    })
+    .await
+    .unwrap();
+    assert!(
+        matches!(second, Prepared::Classified(_)),
+        "RetryLater SMS was permanently dropped instead of being retried"
+    );
+}
+
+#[test]
+fn subtitle_teardown_never_clears_another_jobs_manual_grant() {
+    let mut rt = crate::app::core::Runtime {
+        caption_job_id: Some("subtitle-a".into()),
+        manual_grant: Some("replay-b".into()),
+        user_paused: false,
+        ..Default::default()
+    };
+
+    crate::app::scheduler::release_subtitle_runtime(&mut rt, "subtitle-a", true);
+    assert!(rt.caption_job_id.is_none());
+    assert_eq!(
+        rt.manual_grant.as_deref(),
+        Some("replay-b"),
+        "subtitle A teardown must not clear replay B's manual_grant"
+    );
+
+    // When the grant belongs to subtitle A itself, teardown DOES clear it.
+    rt.manual_grant = Some("subtitle-a".into());
+    crate::app::scheduler::release_subtitle_runtime(&mut rt, "subtitle-a", false);
+    assert!(rt.manual_grant.is_none());
+}

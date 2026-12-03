@@ -13,10 +13,123 @@ pub use registry::{global_registry, TtsRegistry};
 
 use crate::domain::model::{Settings, SpeechSettings};
 
+#[derive(Clone)]
+pub struct SpeechRequestAuth {
+    pub settings: Settings,
+    pub secret: String,
+    pub account_fingerprint: String,
+}
+
+pub fn speech_account_fingerprint_with<F>(settings: &Settings, read_secret: F) -> String
+where
+    F: FnOnce(&str) -> Result<Option<String>, String>,
+{
+    let endpoint = if settings.speech.provider == "openai" {
+        if settings.speech.openai.reuse_summary_credentials {
+            settings.summary.base_url.trim()
+        } else {
+            settings.speech.openai.base_url.trim()
+        }
+    } else {
+        settings.speech.base_url.trim()
+    };
+    let key_hash = read_secret(settings.speech.active_credential())
+        .ok()
+        .flatten()
+        .filter(|v| !v.trim().is_empty())
+        .map(|s| crate::storage::db::token_hash(&s))
+        .unwrap_or_default();
+    crate::storage::db::token_hash(&format!(
+        "{}:{}:{key_hash}",
+        settings.speech.provider, endpoint
+    ))
+}
+
+/// Capture an indivisible same-version `(settings, secret, account_fingerprint)` snapshot after
+/// verifying provider endpoint + bound credential origin.
+pub fn build_speech_request_auth<F>(
+    settings: &Settings,
+    read_secret: F,
+) -> Result<SpeechRequestAuth, SpeechError>
+where
+    F: FnOnce(&str) -> Result<Option<String>, String>,
+{
+    let (endpoint_str, secret_slot, missing_msg) = if settings.speech.provider == "openai" {
+        let (url, slot) = openai::resolve_openai_target(settings)?;
+        let msg = if settings.speech.openai.reuse_summary_credentials {
+            "AI 摘要 API Key 尚未配置，无法复用给 OpenAI TTS"
+        } else {
+            "OpenAI TTS API Key 尚未配置"
+        };
+        (url.to_string(), slot, msg)
+    } else if settings.speech.provider == "minimax" {
+        (
+            settings.speech.base_url.trim().to_owned(),
+            settings.speech.credential(),
+            "MiniMax API key is not configured",
+        )
+    } else {
+        return Err(SpeechError::config(format!(
+            "Unsupported speech provider: {}",
+            settings.speech.provider
+        )));
+    };
+    let secret = read_secret(secret_slot)
+        .map_err(SpeechError::config)?
+        .filter(|v| !v.trim().is_empty())
+        .ok_or_else(|| SpeechError::config(missing_msg))?;
+    let endpoint_key = if settings.speech.provider == "openai" {
+        if settings.speech.openai.reuse_summary_credentials {
+            settings.summary.base_url.trim()
+        } else {
+            settings.speech.openai.base_url.trim()
+        }
+    } else {
+        endpoint_str.as_str()
+    };
+    let account_fingerprint = crate::storage::db::token_hash(&format!(
+        "{}:{}:{}",
+        settings.speech.provider,
+        endpoint_key,
+        crate::storage::db::token_hash(&secret)
+    ));
+    Ok(SpeechRequestAuth {
+        settings: settings.clone(),
+        secret,
+        account_fingerprint,
+    })
+}
+
+pub async fn synthesize_with_auth(
+    auth: &SpeechRequestAuth,
+    language: &str,
+    text: &str,
+) -> Result<Vec<u8>, SpeechError> {
+    match auth.settings.speech.provider.as_str() {
+        "openai" => {
+            openai::synthesize_openai_with_secret(&auth.settings, &auth.secret, language, text)
+                .await
+        }
+        "minimax" => {
+            minimax::synthesize_minimax_with_secret(
+                &auth.settings.speech,
+                &auth.secret,
+                language,
+                text,
+            )
+            .await
+        }
+        other => Err(SpeechError::config(format!(
+            "Unsupported speech provider: {other}"
+        ))),
+    }
+}
+
 pub fn is_supported_provider(id: &str) -> bool {
     global_registry().is_supported(id)
 }
 
+#[cfg(test)]
 pub async fn synthesize_for_settings(
     settings: &Settings,
     language: &str,

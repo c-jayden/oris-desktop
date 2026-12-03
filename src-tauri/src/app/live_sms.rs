@@ -23,9 +23,15 @@ pub enum Prepared {
     Duplicate,
     Excluded,
     Skipped,
+    RetryLater,
     Failed(String),
     Classified(crate::domain::mail_review::Analysis),
 }
+pub enum PrepareFailure {
+    RetryLater,
+    Failed(String),
+}
+#[cfg(test)]
 pub async fn prepare<F, Fut>(
     db: &crate::storage::db::Database,
     source: &Source,
@@ -35,6 +41,23 @@ pub async fn prepare<F, Fut>(
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Result<Option<crate::domain::mail_review::Analysis>, String>>,
+{
+    prepare_with_retry(db, source, message, || async {
+        analyze().await.map_err(PrepareFailure::Failed)
+    })
+    .await
+}
+pub async fn prepare_with_retry<F, Fut>(
+    db: &crate::storage::db::Database,
+    source: &Source,
+    message: &sms::Message,
+    analyze: F,
+) -> Result<Prepared, String>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<
+        Output = Result<Option<crate::domain::mail_review::Analysis>, PrepareFailure>,
+    >,
 {
     if !source.enabled {
         return Ok(Prepared::Skipped);
@@ -56,7 +79,12 @@ where
             db.sms_finish(&message.guid, "excluded").await?;
             Ok(Prepared::Excluded)
         }
-        Err(reason) => {
+        Err(PrepareFailure::RetryLater) => {
+            // Leave `sms_claims.state = 'claimed'` untouched so the next poll cycle re-claims
+            // and classifies this message under the updated provider configuration.
+            Ok(Prepared::RetryLater)
+        }
+        Err(PrepareFailure::Failed(reason)) => {
             db.sms_finish(&message.guid, "classification_failed")
                 .await?;
             Ok(Prepared::Failed(reason))
@@ -174,19 +202,19 @@ async fn tick(core: &Arc<Core>, source: &Source) -> Result<(), String> {
             return Ok(());
         }
         let topics = sms_policy::ignored_topics(&current);
-        let analysis = match prepare(&core.db, &current, &message, || async {
+        let analysis = match prepare_with_retry(&core.db, &current, &message, || async {
             let auth = core
                 .snapshot_summary_auth(Some(&batch_auth_fp))
                 .await
-                .map_err(|_| "短信分类服务或密钥已变更，等待下一轮重试".to_string())?;
+                .map_err(|_| PrepareFailure::RetryLater)?;
             tokio::time::timeout(
                 Duration::from_secs(20),
                 services::analyze_sms_with_auth(&auth, &auth.output_language, &message, &topics),
             )
             .await
-            .map_err(|_| "短信分类超时".to_string())?
+            .map_err(|_| PrepareFailure::Failed("短信分类超时".to_string()))?
             .map_err(|error| {
-                if error.content {
+                PrepareFailure::Failed(if error.content {
                     "短信分类结果格式或原文依据无效".to_string()
                 } else {
                     match error.failure.kind {
@@ -199,12 +227,13 @@ async fn tick(core: &Arc<Core>, source: &Source) -> Result<(), String> {
                         _ => "短信分类服务暂不可用，请检查配置与连接",
                     }
                     .to_string()
-                }
+                })
             })
         })
         .await?
         {
             Prepared::Duplicate => continue,
+            Prepared::RetryLater => return Ok(()),
             Prepared::Excluded => {
                 counts.excluded += 1;
                 continue;

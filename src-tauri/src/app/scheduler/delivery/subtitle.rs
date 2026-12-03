@@ -1,5 +1,6 @@
 //! Subtitle-only delivery path for caption-only mode and TTS billing fallback.
 use super::super::*;
+use crate::app::core::Runtime;
 
 fn subtitle_duration_ms(language: &str, text: &str) -> u64 {
     let chars = text.chars().count() as u64;
@@ -23,6 +24,25 @@ pub(crate) async fn mark_subtitle_interrupted(core: &Core, job_id: &str) {
             Ok(())
         })
         .await;
+}
+
+pub(crate) fn release_subtitle_runtime(
+    rt: &mut Runtime,
+    job_id: &str,
+    dismissed_early: bool,
+) -> bool {
+    let paused = rt.user_paused;
+    if rt.caption_job_id.as_deref() == Some(job_id) {
+        rt.caption_job_id = None;
+    }
+    if paused && rt.paused_caption_job_id.is_none() && !dismissed_early {
+        rt.paused_caption_job_id = Some(job_id.to_owned());
+    }
+    if rt.manual_grant.as_deref() == Some(job_id) {
+        rt.manual_grant = None;
+    }
+    rt.manual_batch_jobs.remove(job_id);
+    paused
 }
 
 pub(super) async fn deliver_subtitle_only(
@@ -115,16 +135,7 @@ pub(super) async fn deliver_subtitle_only(
     }
     let ended_paused = {
         let mut rt = core.runtime.lock().await;
-        let paused = rt.user_paused;
-        if rt.caption_job_id.as_deref() == Some(&job.id) {
-            rt.caption_job_id = None;
-        }
-        if paused && rt.paused_caption_job_id.is_none() && !dismissed_early {
-            rt.paused_caption_job_id = Some(job.id.clone());
-        }
-        rt.manual_grant = None;
-        rt.manual_batch_jobs.remove(&job.id);
-        paused
+        release_subtitle_runtime(&mut rt, &job.id, dismissed_early)
     };
     if !dismissed_early && !ended_paused {
         let _ = core.db.complete_job(&job.id).await?;

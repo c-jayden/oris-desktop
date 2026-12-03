@@ -1,9 +1,8 @@
 //! Registry of pluggable TTS providers (Registry pattern).
-use super::{
-    minimax::MiniMaxProvider,
-    openai::OpenAiCompatibleProvider,
-    provider::{SpeechError, TtsProvider},
-};
+#[cfg(test)]
+use super::provider::SpeechError;
+use super::{minimax::MiniMaxProvider, openai::OpenAiCompatibleProvider, provider::TtsProvider};
+#[cfg(test)]
 use crate::domain::model::Settings;
 use std::sync::OnceLock;
 
@@ -45,6 +44,7 @@ impl TtsRegistry {
         self.resolve(id).is_some()
     }
 
+    #[cfg(test)]
     pub async fn synthesize(
         &self,
         settings: &Settings,

@@ -127,7 +127,10 @@ pub fn run(arguments: Vec<String>) -> Result<(), String> {
     let logger = storage::service_log::install(&data.join("logs"))?;
     crate::app::diagnostics::install_panic_logging();
     storage::paths::install_service_data(data.clone())?;
-    let environment = storage::env_file::EnvStore::open(&data, Default::default())?;
+    let environment = storage::env_file::EnvStore::open(
+        &data,
+        storage::env_file::EnvStore::capture_process_overrides(),
+    )?;
     let env_path = environment.data_path().to_owned();
     storage::env_file::install(environment)?;
     let control = data.join("control");

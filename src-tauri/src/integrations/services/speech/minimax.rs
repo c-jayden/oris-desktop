@@ -36,6 +36,18 @@ pub(crate) async fn synthesize_minimax(
     language: &str,
     text: &str,
 ) -> Result<Vec<u8>, SpeechError> {
+    let secret = get_secret(config.credential())
+        .map_err(SpeechError::config)?
+        .ok_or_else(|| SpeechError::config("MiniMax API key is not configured"))?;
+    synthesize_minimax_with_secret(config, &secret, language, text).await
+}
+
+pub(crate) async fn synthesize_minimax_with_secret(
+    config: &SpeechSettings,
+    secret: &str,
+    language: &str,
+    text: &str,
+) -> Result<Vec<u8>, SpeechError> {
     let text = text.trim();
     if text.is_empty() || text.chars().count() > 10_000 {
         return Err(SpeechError::config(
@@ -55,15 +67,12 @@ pub(crate) async fn synthesize_minimax(
             "MiniMax speed must be 0.5–2 and pitch must be -12–12",
         ));
     }
-    let secret = get_secret(config.credential())
-        .map_err(SpeechError::config)?
-        .ok_or_else(|| SpeechError::config("MiniMax API key is not configured"))?;
     let url = endpoint(&config.base_url, "t2a_v2").map_err(SpeechError::config)?;
     let http_client = client().map_err(SpeechError::transient)?;
     let response = request_json_detailed(
         http_client,
         url,
-        &secret,
+        secret,
         speech_payload(config, language, text),
         MAX_AUDIO_BYTES * 2 + 64 * 1024,
     )

@@ -102,10 +102,11 @@ pub async fn remove_secret_revision(
     core: App<'_>,
     name: String,
     revision: u64,
+    expected_origin: Option<String>,
 ) -> Result<Value, String> {
     core.call_revision(
         "secrets.remove",
-        serde_json::json!({"name":name}),
+        serde_json::json!({"name":name,"expected_origin":expected_origin}),
         Some(revision),
     )
     .await
@@ -116,9 +117,14 @@ pub async fn remove_secret(
     core: App<'_>,
     name: String,
     revision: Option<u64>,
+    expected_origin: Option<String>,
 ) -> Result<Value, String> {
-    core.call_revision("remove_secret", serde_json::json!({"name":name}), revision)
-        .await
+    core.call_revision(
+        "remove_secret",
+        serde_json::json!({"name":name,"expected_origin":expected_origin}),
+        revision,
+    )
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]

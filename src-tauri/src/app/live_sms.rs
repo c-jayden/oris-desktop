@@ -66,17 +66,20 @@ where
         return Ok(Prepared::Duplicate);
     }
     if sms_policy::excluded(source, message) {
-        db.sms_finish(&message.guid, "excluded").await?;
+        db.sms_finish(&source.id, &message.guid, "excluded", None)
+            .await?;
         return Ok(Prepared::Excluded);
     }
     if !sms_policy::service_candidate(message) {
-        db.sms_finish(&message.guid, "private_or_other").await?;
+        db.sms_finish(&source.id, &message.guid, "private_or_other", None)
+            .await?;
         return Ok(Prepared::Skipped);
     }
     match analyze().await {
         Ok(Some(analysis)) => Ok(Prepared::Classified(analysis)),
         Ok(None) => {
-            db.sms_finish(&message.guid, "excluded").await?;
+            db.sms_finish(&source.id, &message.guid, "excluded", None)
+                .await?;
             Ok(Prepared::Excluded)
         }
         Err(PrepareFailure::RetryLater) => {
@@ -85,8 +88,13 @@ where
             Ok(Prepared::RetryLater)
         }
         Err(PrepareFailure::Failed(reason)) => {
-            db.sms_finish(&message.guid, "classification_failed")
-                .await?;
+            db.sms_finish(
+                &source.id,
+                &message.guid,
+                "classification_failed",
+                Some(&reason),
+            )
+            .await?;
             Ok(Prepared::Failed(reason))
         }
     }
@@ -156,35 +164,24 @@ pub(crate) async fn map_sms_analyze_outcome(
         tokio::time::error::Elapsed,
     >,
 ) -> Result<Option<crate::domain::mail_review::Analysis>, PrepareFailure> {
+    if core.summary_auth_fingerprint().await != batch_auth_fp {
+        return Err(PrepareFailure::RetryLater);
+    }
     match outcome {
         Ok(Ok(analysis)) => Ok(analysis),
-        Ok(Err(error)) => {
-            // If the user switched AI provider/key while this request was in flight, treat
-            // the stale provider's failure as retryable instead of permanently dropping the SMS.
-            if core.summary_auth_fingerprint().await != batch_auth_fp {
-                return Err(PrepareFailure::RetryLater);
-            }
-            Err(PrepareFailure::Failed(if error.content {
-                "短信分类结果格式或原文依据无效".to_string()
-            } else {
-                match error.failure.kind {
-                    crate::domain::summary_retry::FailureKind::Authentication => {
-                        "短信分类服务认证失败"
-                    }
-                    crate::domain::summary_retry::FailureKind::RateLimited => {
-                        "短信分类服务额度不足或请求过频"
-                    }
-                    _ => "短信分类服务暂不可用，请检查配置与连接",
+        Ok(Err(error)) => Err(PrepareFailure::Failed(if error.content {
+            "短信分类结果格式或原文依据无效".to_string()
+        } else {
+            match error.failure.kind {
+                crate::domain::summary_retry::FailureKind::Authentication => "短信分类服务认证失败",
+                crate::domain::summary_retry::FailureKind::RateLimited => {
+                    "短信分类服务额度不足或请求过频"
                 }
-                .to_string()
-            }))
-        }
-        Err(_) => {
-            if core.summary_auth_fingerprint().await != batch_auth_fp {
-                return Err(PrepareFailure::RetryLater);
+                _ => "短信分类服务暂不可用，请检查配置与连接",
             }
-            Err(PrepareFailure::Failed("短信分类超时".to_string()))
-        }
+            .to_string()
+        })),
+        Err(_) => Err(PrepareFailure::Failed("短信分类超时".to_string())),
     }
 }
 
@@ -223,9 +220,6 @@ async fn tick(core: &Arc<Core>, source: &Source) -> Result<(), String> {
     let batch = tokio::task::spawn_blocking(move || sms::read_batch(&path, previous, now_ms()))
         .await
         .map_err(|_| "短信读取未完成")??;
-    let mut counts = core.db.sms_counts(&source.id).await?;
-    counts.unsupported += batch.unsupported as u64;
-    counts.skipped += batch.skipped as u64;
     for message in batch.messages {
         let current = core.db.source(&source.id).await?;
         if !current.enabled || current.config != source.config {
@@ -256,23 +250,13 @@ async fn tick(core: &Arc<Core>, source: &Source) -> Result<(), String> {
         })
         .await?
         {
-            Prepared::Duplicate => continue,
+            Prepared::Duplicate | Prepared::Excluded | Prepared::Skipped => continue,
             Prepared::RetryLater => return Ok(()),
-            Prepared::Excluded => {
-                counts.excluded += 1;
-                continue;
-            }
-            Prepared::Skipped => {
-                counts.skipped += 1;
-                continue;
-            }
             Prepared::Failed(reason) => {
-                counts.failed += 1;
                 log::warn!(
                     "SMS_CLASSIFICATION_FAILED category={}",
                     crate::app::diagnostics::category(&reason)
                 );
-                counts.last_failure = Some(reason);
                 continue;
             }
             Prepared::Classified(analysis) => analysis,
@@ -286,20 +270,23 @@ async fn tick(core: &Arc<Core>, source: &Source) -> Result<(), String> {
         if access["available"] != true {
             native::set_sms_codes_allowed(false);
             core.db
-                .sms_finish(&message.guid, "permission_changed")
+                .sms_finish(&source.id, &message.guid, "permission_changed", None)
                 .await?;
             status(core, Some(source), access).await;
             return Ok(());
         }
         let current = core.db.source(&source.id).await?;
         if !policy_still_allows(&current, source, &message) {
-            core.db.sms_finish(&message.guid, "policy_changed").await?;
+            core.db
+                .sms_finish(&source.id, &message.guid, "policy_changed", None)
+                .await?;
             continue;
         }
-        counts.classified += 1;
         match sms_policy::decide(&message, &analysis, now_ms()) {
             Decision::Code(code) => {
-                core.db.sms_finish(&message.guid, "code").await?;
+                core.db
+                    .sms_finish(&source.id, &message.guid, "code", None)
+                    .await?;
                 let settings = core.settings.read().await.clone();
                 let allowed = code_allowed(&settings, &*core.runtime.lock().await);
                 native::set_sms_codes_allowed(allowed);
@@ -323,23 +310,31 @@ async fn tick(core: &Arc<Core>, source: &Source) -> Result<(), String> {
                 // All code-bearing/uncertain-code messages took the non-speech branch above.
                 core.ingest(
                     current,
-                    notice_input(&message, text, &settings.output_language),
+                    notice_input(&message, text, &analysis.output_language),
                     "event",
                     None,
                 )
                 .await?;
-                core.db.sms_finish(&message.guid, "notice").await?;
+                core.db
+                    .sms_finish(&source.id, &message.guid, "notice", None)
+                    .await?;
             }
             Decision::Ignore => {
-                counts.skipped += 1;
-                core.db.sms_finish(&message.guid, "ignored").await?;
+                core.db
+                    .sms_finish(&source.id, &message.guid, "ignored", None)
+                    .await?;
             }
         }
     }
     core.db
-        .sms_checkpoint(&source.id, epoch(source), &batch.watermark)
+        .sms_checkpoint(
+            &source.id,
+            epoch(source),
+            &batch.watermark,
+            batch.skipped,
+            batch.unsupported,
+        )
         .await?;
-    core.db.save_sms_counts(&source.id, &counts).await?;
     status(core,Some(source),json!({"available":true,"status":if has_ai{"watching"}else{"needs_ai"},"message":if !has_ai{"已开始等待新短信，请配置分类 AI。"}else if batch.initialized{"已开始等待新收到的服务短信；历史记录不会处理。"}else{"正在只读等待新短信；不支持的格式会跳过并计数，实际转发仍需用户验收。"}})).await;
     Ok(())
 }

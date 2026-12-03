@@ -56,7 +56,8 @@ impl Core {
         player: speech::AudioPlayer,
     ) -> Result<String, String> {
         let settings = &speech_auth.settings;
-        let signature = super::sources::voice_test_signature(settings);
+        let signature =
+            super::sources::voice_test_signature_with_secret(settings, &speech_auth.secret);
         let greeting = if preview_language == "en" {
             "Hello, this is ORIS."
         } else {
@@ -104,10 +105,7 @@ impl Core {
             }
         }
         self.db
-            .set_meta(
-                &format!("voice_site_test:{}", settings.speech.credential()),
-                &signature,
-            )
+            .set_meta(&super::sources::voice_proof_key(settings)?, &signature)
             .await?;
         self.db.set_meta("sample_completed", "true").await?;
         self.changed();

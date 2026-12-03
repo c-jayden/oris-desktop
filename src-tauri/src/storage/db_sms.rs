@@ -15,6 +15,62 @@ pub struct SmsCounts {
 pub(super) fn initialize(c: &Connection) -> Result<(), String> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS sms_claims(key TEXT PRIMARY KEY,state TEXT NOT NULL,created_at INTEGER NOT NULL);").map_err(error)
 }
+fn update_counts(
+    conn: &Connection,
+    source: &str,
+    update: impl FnOnce(&mut SmsCounts),
+) -> Result<(), String> {
+    let key = format!("sms-counts:{source}");
+    let mut counts: SmsCounts = conn
+        .query_row("SELECT value FROM meta WHERE key=?1", [&key], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(error)?
+        .map(decode)
+        .transpose()?
+        .unwrap_or_default();
+    update(&mut counts);
+    conn.execute(
+        "INSERT INTO meta(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        params![key, encode(&counts)?],
+    )
+    .map_err(error)?;
+    Ok(())
+}
+
+fn finish_claim(
+    conn: &Connection,
+    source: &str,
+    key: &str,
+    state: &str,
+    failure: Option<&str>,
+) -> Result<(), String> {
+    let changed = conn
+        .execute(
+            "UPDATE sms_claims SET state=?2 WHERE key=?1 AND state='claimed'",
+            params![key, state],
+        )
+        .map_err(error)?;
+    if changed == 0 {
+        return Ok(());
+    }
+    update_counts(conn, source, |counts| match state {
+        "code" | "notice" => counts.classified += 1,
+        "ignored" => {
+            counts.classified += 1;
+            counts.skipped += 1;
+        }
+        "private_or_other" => counts.skipped += 1,
+        "excluded" => counts.excluded += 1,
+        "classification_failed" => {
+            counts.failed += 1;
+            counts.last_failure = failure.map(str::to_owned);
+        }
+        _ => {}
+    })
+}
+
 impl Database {
     pub async fn sms_watermark(
         &self,
@@ -31,12 +87,26 @@ impl Database {
         source: &str,
         epoch: &str,
         watermark: &Watermark,
+        skipped: usize,
+        unsupported: usize,
     ) -> Result<(), String> {
-        self.set_meta(
-            &format!("sms-watermark:{source}:{epoch}"),
-            &encode(watermark)?,
-        )
-        .await
+        let source = source.to_owned();
+        let key = format!("sms-watermark:{source}:{epoch}");
+        let value = encode(watermark)?;
+        self.call(move |conn| {
+            let tx = conn.transaction().map_err(error)?;
+            let changed = tx.execute(
+                "INSERT INTO meta(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE meta.value!=excluded.value",
+                params![key, value],
+            ).map_err(error)?;
+            if changed != 0 && (skipped != 0 || unsupported != 0) {
+                update_counts(&tx, &source, |counts| {
+                    counts.skipped += skipped as u64;
+                    counts.unsupported += unsupported as u64;
+                })?;
+            }
+            tx.commit().map_err(error)
+        }).await
     }
     pub async fn sms_claim(&self, source: &str, guid: &str) -> Result<bool, String> {
         let source = source.to_owned();
@@ -67,24 +137,30 @@ impl Database {
                 )
                 .map_err(error)?;
             if accepted {
-                tx.execute("UPDATE sms_claims SET state='notice' WHERE key=?1", [&key])
-                    .map_err(error)?;
+                finish_claim(&tx, &source, &key, "notice", None)?;
             }
             tx.commit().map_err(error)?;
             Ok(!accepted)
         })
         .await
     }
-    pub async fn sms_finish(&self, guid: &str, state: &str) -> Result<(), String> {
+    pub async fn sms_finish(
+        &self,
+        source: &str,
+        guid: &str,
+        state: &str,
+        failure: Option<&str>,
+    ) -> Result<(), String> {
         let key = token_hash(guid);
-        let state = state.to_owned();
-        self.call(move |c| {
-            c.execute(
-                "UPDATE sms_claims SET state=?2 WHERE key=?1",
-                params![key, state],
-            )
-            .map(|_| ())
-            .map_err(error)
+        let (source, state, failure) = (
+            source.to_owned(),
+            state.to_owned(),
+            failure.map(str::to_owned),
+        );
+        self.call(move |conn| {
+            let tx = conn.transaction().map_err(error)?;
+            finish_claim(&tx, &source, &key, &state, failure.as_deref())?;
+            tx.commit().map_err(error)
         })
         .await
     }
@@ -94,10 +170,6 @@ impl Database {
             .map(decode)
             .transpose()
             .map(|v| v.unwrap_or_default())
-    }
-    pub async fn save_sms_counts(&self, source: &str, counts: &SmsCounts) -> Result<(), String> {
-        self.set_meta(&format!("sms-counts:{source}"), &encode(counts)?)
-            .await
     }
 }
 #[cfg(test)]
@@ -120,9 +192,30 @@ mod tests {
             "ignored",
         ] {
             assert!(db.sms_claim("source", state).await.unwrap());
-            db.sms_finish(state, state).await.unwrap();
+            let failure =
+                (state == "classification_failed").then_some("classification unavailable");
+            db.sms_finish("source", state, state, failure)
+                .await
+                .unwrap();
+            db.sms_finish("source", state, state, failure)
+                .await
+                .unwrap();
             assert!(!db.sms_claim("source", state).await.unwrap());
         }
+        let counts = db.sms_counts("source").await.unwrap();
+        assert_eq!(
+            (
+                counts.classified,
+                counts.excluded,
+                counts.failed,
+                counts.skipped
+            ),
+            (3, 1, 1, 2)
+        );
+        assert_eq!(
+            counts.last_failure.as_deref(),
+            Some("classification unavailable")
+        );
         db.close().await.unwrap();
     }
     #[tokio::test]
@@ -131,7 +224,9 @@ mod tests {
         let p = d.path().join("db");
         let db = Database::open(&p).unwrap();
         assert!(db.sms_claim("source", "fixture-guid").await.unwrap());
-        db.sms_finish("fixture-guid", "code").await.unwrap();
+        db.sms_finish("source", "fixture-guid", "code", None)
+            .await
+            .unwrap();
         let other = Database::open(&p).unwrap();
         assert!(!other.sms_claim("source", "fixture-guid").await.unwrap());
         let count = other
@@ -148,7 +243,19 @@ mod tests {
             since_ms: 1,
             observed_at: 1,
         };
-        other.sms_checkpoint("source", "epoch", &w).await.unwrap();
+        other
+            .sms_checkpoint("source", "epoch", &w, 2, 3)
+            .await
+            .unwrap();
+        other
+            .sms_checkpoint("source", "epoch", &w, 2, 3)
+            .await
+            .unwrap();
+        let counts = db.sms_counts("source").await.unwrap();
+        assert_eq!(
+            (counts.classified, counts.skipped, counts.unsupported),
+            (1, 2, 3)
+        );
         assert_eq!(
             db.sms_watermark("source", "epoch")
                 .await

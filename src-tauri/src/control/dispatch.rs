@@ -202,10 +202,18 @@ pub async fn invoke(core: &Arc<Core>, method: &str, params: Value) -> Result<Val
             #[serde(deny_unknown_fields)]
             struct Params {
                 name: String,
+                #[serde(default)]
+                expected_origin: Option<String>,
             }
             let p: Params =
                 serde_json::from_value(params).map_err(|_| "Invalid action parameters")?;
-            actions::provider_write(actions::App::new(core), p.name, None).await
+            actions::provider_write_for_origin(
+                actions::App::new(core),
+                p.name,
+                None,
+                p.expected_origin,
+            )
+            .await
         }
         "save_secret" => {
             #[derive(Deserialize)]
@@ -234,11 +242,19 @@ pub async fn invoke(core: &Arc<Core>, method: &str, params: Value) -> Result<Val
             #[serde(deny_unknown_fields)]
             struct Params {
                 name: String,
+                #[serde(default)]
+                expected_origin: Option<String>,
             }
             let p: Params =
                 serde_json::from_value(params).map_err(|_| "Invalid action parameters")?;
-            serde_json::to_value(actions::remove_secret(actions::App::new(core), p.name).await?)
-                .map_err(|_| "Response serialization failed".into())
+            actions::provider_write_for_origin(
+                actions::App::new(core),
+                p.name,
+                None,
+                p.expected_origin,
+            )
+            .await?;
+            Ok(Value::Null)
         }
         "create_source" => {
             #[derive(Deserialize)]

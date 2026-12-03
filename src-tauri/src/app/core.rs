@@ -1,5 +1,7 @@
 // Service-owned application state shared by client actions, collectors and playback workers.
 mod gates;
+#[cfg(all(test, any(target_os = "macos", windows), feature = "isolated-release"))]
+mod minimax_origin_tests;
 mod playback;
 mod presence;
 mod runtime;
@@ -376,6 +378,7 @@ impl Core {
         ))]
         {
             config::validate_environment()?;
+            db.migrate_minimax_credentials(&settings.speech).await?;
             if let Some(files) = db.files.as_ref() {
                 if reconcile_credential_origins_with(
                     &mut settings,
@@ -593,11 +596,28 @@ impl Core {
             })?;
         Ok((temp, secret, settings.output_language))
     }
+    pub(crate) fn read_speech_secret(
+        &self,
+        settings: &Settings,
+        slot: &str,
+    ) -> Result<Option<String>, String> {
+        if settings.speech.provider != "minimax" {
+            return self.read_managed_secret(slot);
+        }
+        #[cfg(all(any(target_os = "macos", windows), feature = "isolated-release"))]
+        if self.db.files.is_some() {
+            return self.db.minimax_secret(&settings.speech.base_url);
+        }
+        secrets::get_secret(&secrets::minimax_origin_slot(&settings.speech.base_url)?)
+    }
+
     /// Compute a synchronized TTS account fingerprint under `settings_control`.
     pub(crate) async fn speech_account_fingerprint(&self) -> String {
         let _control = self.settings_control.lock().await;
         let settings = self.settings.read().await.clone();
-        services::speech_account_fingerprint_with(&settings, |slot| self.read_managed_secret(slot))
+        services::speech_account_fingerprint_with(&settings, |slot| {
+            self.read_speech_secret(&settings, slot)
+        })
     }
     /// Atomically snapshot a same-version `(settings, secret, account_fingerprint)` for TTS
     /// synthesis under `settings_control` so prefetch, foreground retry, and voice preview can
@@ -607,7 +627,9 @@ impl Core {
     ) -> Result<services::SpeechRequestAuth, services::SpeechError> {
         let _control = self.settings_control.lock().await;
         let settings = self.settings.read().await.clone();
-        services::build_speech_request_auth(&settings, |slot| self.read_managed_secret(slot))
+        services::build_speech_request_auth(&settings, |slot| {
+            self.read_speech_secret(&settings, slot)
+        })
     }
     pub(crate) async fn snapshot_speech_auth_with_transform<F>(
         &self,
@@ -619,7 +641,9 @@ impl Core {
         let _control = self.settings_control.lock().await;
         let mut settings = self.settings.read().await.clone();
         transform(&mut settings).map_err(services::SpeechError::config)?;
-        services::build_speech_request_auth(&settings, |slot| self.read_managed_secret(slot))
+        services::build_speech_request_auth(&settings, |slot| {
+            self.read_speech_secret(&settings, slot)
+        })
     }
     pub async fn begin_shutdown(&self) {
         self.stopping.store(true, Ordering::SeqCst);

@@ -20,6 +20,21 @@ pub struct SpeechRequestAuth {
     pub account_fingerprint: String,
 }
 
+fn speech_credential_slot(settings: &Settings) -> Option<&'static str> {
+    let speech = &settings.speech;
+    let slot = speech.active_credential();
+    // Unmapped providers inherit the MiniMax slot for legacy callers; keep it private to MiniMax.
+    (speech.provider == "minimax" || slot != speech.credential()).then_some(slot)
+}
+
+fn account_fingerprint(provider: &str, endpoint: &str, secret: Option<&str>) -> String {
+    let key_hash = secret
+        .filter(|value| !value.trim().is_empty())
+        .map(crate::storage::db::token_hash)
+        .unwrap_or_default();
+    crate::storage::db::token_hash(&format!("{provider}:{endpoint}:{key_hash}"))
+}
+
 pub fn speech_account_fingerprint_with<F>(settings: &Settings, read_secret: F) -> String
 where
     F: FnOnce(&str) -> Result<Option<String>, String>,
@@ -33,16 +48,8 @@ where
     } else {
         settings.speech.base_url.trim()
     };
-    let key_hash = read_secret(settings.speech.active_credential())
-        .ok()
-        .flatten()
-        .filter(|v| !v.trim().is_empty())
-        .map(|s| crate::storage::db::token_hash(&s))
-        .unwrap_or_default();
-    crate::storage::db::token_hash(&format!(
-        "{}:{}:{key_hash}",
-        settings.speech.provider, endpoint
-    ))
+    let secret = speech_credential_slot(settings).and_then(|slot| read_secret(slot).ok().flatten());
+    account_fingerprint(&settings.speech.provider, endpoint, secret.as_deref())
 }
 
 /// Capture an indivisible same-version `(settings, secret, account_fingerprint)` snapshot after
@@ -92,23 +99,22 @@ where
         let secret = read_secret(settings.speech.credential())
             .map_err(SpeechError::config)?
             .filter(|v| !v.trim().is_empty())
-            .ok_or_else(|| SpeechError::config("MiniMax API key is not configured"))?;
+            .ok_or_else(|| SpeechError::config("请先为当前 MiniMax 服务地址保存 API Key"))?;
         (settings.speech.base_url.trim().to_owned(), secret)
     } else {
         // Custom registered TtsProvider: freeze any optional credential managed under its slot
         // and delegate actual synthesis/auth handling to the registered provider implementation.
-        let secret = read_secret(settings.speech.active_credential())
-            .ok()
-            .flatten()
-            .unwrap_or_default();
+        let secret = match speech_credential_slot(settings) {
+            Some(slot) => read_secret(slot)
+                .map_err(SpeechError::config)?
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_default(),
+            None => String::new(),
+        };
         (settings.speech.base_url.trim().to_owned(), secret)
     };
-    let account_fingerprint = crate::storage::db::token_hash(&format!(
-        "{}:{}:{}",
-        settings.speech.provider,
-        endpoint_key,
-        crate::storage::db::token_hash(&secret)
-    ));
+    let account_fingerprint =
+        account_fingerprint(&settings.speech.provider, &endpoint_key, Some(&secret));
     Ok(SpeechRequestAuth {
         settings: settings.clone(),
         secret,
@@ -299,8 +305,17 @@ mod tests {
 
         let mut settings = Settings::default();
         settings.speech.provider = "custom_mock".into();
-        let auth = build_speech_request_auth_for_registry(&registry, &settings, |_| Ok(None))
-            .expect("registered custom TTS provider must build SpeechRequestAuth");
+        let auth = build_speech_request_auth_for_registry(&registry, &settings, |slot| {
+            panic!("unmapped provider requested credential {slot}")
+        })
+        .expect("registered custom TTS provider must build SpeechRequestAuth");
+        assert!(auth.secret.is_empty());
+        assert_eq!(
+            auth.account_fingerprint,
+            super::speech_account_fingerprint_with(&settings, |slot| {
+                panic!("unmapped provider fingerprint requested credential {slot}")
+            })
+        );
         let audio = registry
             .synthesize_with_auth(&auth, "en", "hello")
             .await

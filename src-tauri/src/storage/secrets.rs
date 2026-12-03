@@ -9,10 +9,130 @@ type SecretResult = Result<Option<String>, String>;
 #[cfg(all(target_os = "macos", not(feature = "isolated-release")))]
 static CACHE: OnceLock<Mutex<HashMap<String, SecretResult>>> = OnceLock::new();
 
+pub(crate) fn is_minimax_alias(name: &str) -> bool {
+    matches!(
+        name,
+        "minimax" | "minimax_cn" | "minimax_global" | "minimax_custom"
+    )
+}
+
+pub(crate) fn minimax_origin(url: &str) -> Result<String, String> {
+    crate::domain::model::OpenAiSpeechSettings::origin_of_url(url)
+        .ok_or_else(|| "无效的 MiniMax 服务地址".into())
+}
+
+pub(crate) fn minimax_origin_slot(url: &str) -> Result<String, String> {
+    Ok(format!(
+        "minimax_origin_{}",
+        super::db::token_hash(&minimax_origin(url)?)
+    ))
+}
+
+pub(crate) fn requested_minimax_origin(
+    alias: &str,
+    expected_origin: Option<&str>,
+) -> Result<String, String> {
+    let fixed = match alias {
+        "minimax_cn" => Some("https://api.minimaxi.com"),
+        "minimax_global" => Some("https://api.minimax.io"),
+        _ => None,
+    };
+    let origin = minimax_origin(
+        expected_origin
+            .or(fixed)
+            .ok_or("保存或删除 MiniMax 密钥需要指定服务地址来源")?,
+    )?;
+    if fixed.is_some_and(|host| host != origin) {
+        return Err("CONFIGURATION_CONFLICT: MiniMax 站点与服务地址来源不符".into());
+    }
+    Ok(origin)
+}
+
+pub(crate) fn is_minimax_origin_slot(name: &str) -> bool {
+    name.strip_prefix("minimax_origin_").is_some_and(|hash| {
+        hash.len() == 64
+            && hash
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+pub(crate) fn voice_test_signature_with_secret(
+    speech: &crate::domain::model::SpeechSettings,
+    key: &str,
+) -> String {
+    let mut normalized = speech.clone();
+    normalized.original_endpoint = None;
+    super::db::token_hash(&format!(
+        "{}:{key}",
+        serde_json::to_string(&normalized).unwrap_or_default()
+    ))
+}
+
+pub(crate) fn legacy_minimax_voice_test_signature(
+    speech: &crate::domain::model::SpeechSettings,
+    key: &str,
+    include_original_endpoint: bool,
+) -> String {
+    // Pre-profile proofs hashed these exact JSON field names, declaration order and f32 values.
+    #[derive(serde::Serialize)]
+    struct Dictionary<'a> {
+        tone: &'a [String],
+    }
+    #[derive(serde::Serialize)]
+    struct LegacySpeech<'a> {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        original_endpoint: Option<&'a str>,
+        base_url: &'a str,
+        model: &'a str,
+        voice_id: &'a str,
+        speed: f32,
+        pitch: i32,
+        volume: f32,
+        pronunciation_dict: Dictionary<'a>,
+    }
+    let legacy = LegacySpeech {
+        original_endpoint: if include_original_endpoint {
+            speech.original_endpoint.as_deref()
+        } else {
+            None
+        },
+        base_url: &speech.base_url,
+        model: &speech.model,
+        voice_id: &speech.voice_id,
+        speed: speech.speed,
+        pitch: speech.pitch,
+        volume: speech.volume,
+        pronunciation_dict: Dictionary {
+            tone: &speech.pronunciation_dict.tone,
+        },
+    };
+    let json = serde_json::to_string(&legacy).expect("legacy speech settings serialize");
+    super::db::token_hash(&format!("{json}:{key}"))
+}
+
+#[test]
+fn legacy_minimax_proofs_match_the_pre_profile_json_bytes() {
+    use crate::domain::model::SpeechSettings;
+
+    let with_original = r#"{"original_endpoint":"https://original.example/v1","base_url":"https://voices.example/v1","model":"speech-2.8-hd","voice_id":"测试音色","speed":1.2,"pitch":-1,"volume":0.7,"pronunciation_dict":{"tone":["ORIS/Oris"]}}"#;
+    let without_original = r#"{"base_url":"https://voices.example/v1","model":"speech-2.8-hd","voice_id":"测试音色","speed":1.2,"pitch":-1,"volume":0.7,"pronunciation_dict":{"tone":["ORIS/Oris"]}}"#;
+    let speech: SpeechSettings = serde_json::from_str(with_original).unwrap();
+    for (include_original, expected) in [(false, without_original), (true, with_original)] {
+        assert_eq!(
+            legacy_minimax_voice_test_signature(&speech, "fixture-key", include_original),
+            super::db::token_hash(&format!("{expected}:fixture-key"))
+        );
+    }
+}
+
 pub(crate) fn environment_name(name: &str) -> Option<String> {
     match name {
         "minimax" => Some("ORIS_MINIMAX_API_KEY".into()),
         "minimax_cn" | "minimax_global" | "minimax_custom" => {
+            Some(format!("ORIS_{}_API_KEY", name.to_ascii_uppercase()))
+        }
+        name if is_minimax_origin_slot(name) => {
             Some(format!("ORIS_{}_API_KEY", name.to_ascii_uppercase()))
         }
         "tts_openai" => Some("ORIS_OPENAI_TTS_API_KEY".into()),

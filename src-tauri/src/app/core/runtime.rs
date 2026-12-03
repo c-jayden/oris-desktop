@@ -64,6 +64,12 @@ pub struct Runtime {
     pub mail: HashMap<String, String>,
 }
 impl Runtime {
+    pub fn clear_manual_grant_for(&mut self, job_id: &str) {
+        if self.manual_grant.as_deref() == Some(job_id) {
+            self.manual_grant = None;
+        }
+    }
+
     pub fn begin_camera(
         &mut self,
         automatic: bool,

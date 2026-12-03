@@ -1,6 +1,6 @@
 // Read-only system voice discovery. Never synthesize audio to activate a voice.
 use super::{endpoint, request_json};
-use crate::{domain::model::SpeechSettings, storage::secrets::get_secret};
+use crate::domain::model::SpeechSettings;
 use reqwest::Url;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -33,11 +33,11 @@ fn voice_endpoint(base: &str) -> Result<Url, String> {
 
 pub async fn available_voices(
     config: &SpeechSettings,
+    secret: &str,
     refresh: bool,
 ) -> Result<Vec<Voice>, String> {
     let url = voice_endpoint(&config.base_url)?;
-    let secret = get_secret(config.credential())?.ok_or("请先保存 MiniMax API Key")?;
-    cached_voices(url, &secret, refresh, |url, secret| async move {
+    cached_voices(url, secret, refresh, |url, secret| async move {
         query_voices(url, &secret).await
     })
     .await

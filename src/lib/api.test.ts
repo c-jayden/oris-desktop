@@ -15,6 +15,29 @@ beforeEach(() => {
 })
 
 describe("desktop boundary", () => {
+  it("pins MiniMax credential writes and removals to the target reviewed by the user", async () => {
+    tauri.isTauri.mockReturnValue(true)
+    const target = "https://example.test/v1/t2a_v2"
+    await api.secret("minimax_custom", "fixture-only-key", 2, target)
+    await api.removeSecret("minimax_custom", 3, target)
+    await api.removeSecret("calendar_ics", 1)
+    expect(tauri.invoke.mock.calls).toEqual([
+      [
+        "save_secret_revision",
+        {
+          name: "minimax_custom",
+          value: "fixture-only-key",
+          revision: 2,
+          expected_origin: target,
+        },
+      ],
+      [
+        "remove_secret_revision",
+        { name: "minimax_custom", revision: 3, expected_origin: target },
+      ],
+      ["remove_secret_revision", { name: "calendar_ics", revision: 1 }],
+    ])
+  })
   it("keeps history access separate from speech controls", async () => {
     tauri.isTauri.mockReturnValue(true)
     tauri.invoke.mockResolvedValue(undefined)

@@ -7,7 +7,7 @@ use crate::integrations::services::{
     http::{client, endpoint, request_json_detailed},
     UsageRecord, MAX_AUDIO_BYTES,
 };
-use crate::storage::secrets::get_secret;
+use crate::storage::secrets;
 use serde_json::{json, Value};
 
 pub struct MiniMaxProvider;
@@ -48,7 +48,8 @@ pub(crate) async fn synthesize_minimax(
     language: &str,
     text: &str,
 ) -> Result<Vec<u8>, SpeechError> {
-    let secret = get_secret(config.credential())
+    let slot = secrets::minimax_origin_slot(&config.base_url).map_err(SpeechError::config)?;
+    let secret = secrets::get_secret(&slot)
         .map_err(SpeechError::config)?
         .ok_or_else(|| SpeechError::config("MiniMax API key is not configured"))?;
     synthesize_minimax_with_secret(config, &secret, language, text).await

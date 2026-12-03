@@ -177,24 +177,6 @@ pub fn clean_environment(command: &mut Command) {
     }
 }
 
-/// Forward strictly allowlisted temporary process overrides (`EnvStore::filter_process_overrides`)
-/// onto a service command after `clean_environment`. Only invoked for explicit CLI `service start`
-/// / `restart` so GUI, installer, and supervisor launches remain isolated from ambient env vars.
-pub fn forward_process_overrides<I, K, V>(command: &mut Command, vars: I)
-where
-    I: IntoIterator<Item = (K, V)>,
-    K: AsRef<str>,
-    V: AsRef<str>,
-{
-    for (key, value) in crate::storage::env_file::EnvStore::filter_process_overrides(vars) {
-        command.env(key, value);
-    }
-}
-
-#[allow(dead_code)]
-pub fn forward_supported_process_overrides(command: &mut Command) {
-    forward_process_overrides(command, std::env::vars());
-}
 pub fn sibling_service() -> Result<PathBuf, String> {
     let executable = std::env::current_exe().map_err(|_| "Executable location unavailable")?;
     Ok(executable
@@ -303,20 +285,17 @@ mod tests {
     fn forward_process_overrides_forwards_only_allowlisted_vars_leaving_spec_command_clean() {
         let mut command = Command::new("oris-service");
         clean_environment(&mut command);
-        forward_process_overrides(
-            &mut command,
-            [
-                (
-                    "ORIS_CALENDAR_ICS_URL",
-                    "https://temp-b.example.com/private/token/basic.ics",
-                ),
-                ("ORIS_SUMMARY_API_KEY", "sk-temp-override"),
-                ("ORIS_UNKNOWN_FLAG", "must-drop"),
-                ("UNRELATED_SECRET", "must-drop"),
-                ("ORIS_MINIMAX_API_KEY", "bad\nnewline"),
-                ("ORIS_OPENAI_TTS_API_KEY", "   "),
-            ],
-        );
+        command.envs(crate::storage::config::filter_process_overrides([
+            (
+                "ORIS_CALENDAR_ICS_URL",
+                "https://temp-b.example.com/private/token/basic.ics",
+            ),
+            ("ORIS_SUMMARY_API_KEY", "sk-temp-override"),
+            ("ORIS_UNKNOWN_FLAG", "must-drop"),
+            ("UNRELATED_SECRET", "must-drop"),
+            ("ORIS_MINIMAX_API_KEY", "bad\nnewline"),
+            ("ORIS_OPENAI_TTS_API_KEY", "   "),
+        ]));
         let envs: std::collections::BTreeMap<String, String> = command
             .get_envs()
             .filter_map(|(k, v)| {

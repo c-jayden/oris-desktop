@@ -50,8 +50,7 @@ pub(crate) fn validate_draft(value: Value, batch_id: String, now: i64) -> Result
 }
 
 pub(crate) async fn draft_reminders(
-    config: &SummarySettings,
-    language: &str,
+    auth: impl std::future::Future<Output = Result<SummaryRequestAuth, SummaryFailure>>,
     text: String,
     clarification: String,
     timezone: String,
@@ -66,12 +65,14 @@ pub(crate) async fn draft_reminders(
     {
         return Err("请输入不超过 6000 字的提醒描述".into());
     }
-    if !review_missing(config, get_secret("summary").ok().flatten().is_some()).is_empty() {
-        return Err("请先在设置中配置 AI 服务，再使用一句话创建".into());
+    let setup_error = "请先在设置中配置 AI 服务，再使用一句话创建";
+    let auth = auth.await.map_err(|_| setup_error)?;
+    if !review_missing(&auth.summary, true).is_empty() {
+        return Err(setup_error.into());
     }
     let prompt = format!(
         "{PROMPT}\nWrite questions and reminder prose in {}.",
-        if language == "en" {
+        if auth.output_language == "en" {
             "English"
         } else {
             "Chinese"
@@ -80,7 +81,10 @@ pub(crate) async fn draft_reminders(
     let input = json!({"reminder_description":text,"clarification":clarification,"timezone":timezone,"local_now":chrono::Utc::now().with_timezone(&zone).to_rfc3339()});
     let response = tokio::time::timeout(
         Duration::from_secs(90),
-        CONTENT_STAGE.scope("reminder_draft".into(), content_json(config, prompt, input)),
+        CONTENT_STAGE.scope(
+            "reminder_draft".into(),
+            content_json_with_auth(&auth, prompt, input),
+        ),
     )
     .await
     .map_err(|_| "AI 整理超时，尚未创建任何提醒，请重试")?
@@ -95,6 +99,26 @@ pub(crate) async fn draft_reminders(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn invalid_draft_is_rejected_before_requesting_credentials() {
+        for (zone, expected) in [
+            ("invalid", "请选择有效的本地时区"),
+            ("UTC", "请输入不超过 6000 字的提醒描述"),
+        ] {
+            let error = draft_reminders(
+                async { panic!("invalid input requested credentials") },
+                String::new(),
+                String::new(),
+                zone.into(),
+                "draft".into(),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error, expected);
+        }
+    }
+
     #[test]
     fn questions_never_turn_incomplete_plans_into_writes() {
         let value = validate_draft(

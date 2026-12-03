@@ -120,6 +120,18 @@ MiniMax defaults: `speech-2.8-hd`, `Chinese (Mandarin)_Gentleman`, speed `1.2`,
 pitch `-1`. Pronunciation uses one `word/reading` rule per line; `ORIS/Oris`
 is the default. Original messages are not rewritten by pronunciation rules.
 
+MiniMax credentials are scoped to the destination origin (scheme, host, and
+port). Save a key in Voice Settings for each gateway. Changing paths on the
+same origin keeps the key, and switching back to a saved origin restores its
+credential. Official regional slots migrate to their fixed origins. A legacy
+general or custom key migrates only when its saved connection proof matches;
+otherwise enter the key for the destination shown in Settings.
+
+For a temporary custom gateway, set `ORIS_MINIMAX_BASE_URL`,
+`ORIS_MINIMAX_API_KEY` and `ORIS_MINIMAX_API_KEY_ORIGIN` in the service launch
+environment. Set the last variable to the intended gateway origin. Changing
+the base URL alone cannot authorize a key for a different host.
+
 Summary AI accepts a compatible base URL ending at `/v1` or
 `/chat/completions`. Per-source summaries apply to ordinary events, while
 return briefings combine claimed event originals. Responses must cite actual

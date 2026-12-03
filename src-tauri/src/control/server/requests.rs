@@ -603,19 +603,7 @@ impl Server {
                 | "adopt_legacy_theme" => Some(("settings", Some("singleton"))),
                 "save_secret" | "remove_secret" | "secrets.set" | "secrets.remove" => Some((
                     "credential",
-                    request.params["name"].as_str().filter(|name| {
-                        matches!(
-                            *name,
-                            "summary"
-                                | "minimax"
-                                | "minimax_cn"
-                                | "minimax_global"
-                                | "minimax_custom"
-                                | "tts_openai"
-                                | "summary_fallback"
-                                | "calendar_ics"
-                        )
-                    }),
+                    configuration.as_ref().map(|expected| expected.id.as_str()),
                 )),
                 _ => None,
             };

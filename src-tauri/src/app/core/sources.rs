@@ -102,6 +102,13 @@ impl Core {
     }
     // Collect the data the UI needs without exposing secret values.
     pub async fn provider_status(&self) -> Result<Value, String> {
+        let speech = self.settings.read().await.speech.clone();
+        self.provider_status_for(&speech).await
+    }
+    pub(super) async fn provider_status_for(
+        &self,
+        _speech: &SpeechSettings,
+    ) -> Result<Value, String> {
         #[cfg(all(
             any(target_os = "macos", target_os = "windows"),
             feature = "isolated-release"
@@ -114,6 +121,12 @@ impl Core {
                 == Some(json!(true))
             {
                 self.credentials_changed(true);
+            }
+            for slot in ["minimax", "minimax_cn", "minimax_global", "minimax_custom"] {
+                status[slot] = match _speech.minimax_url_for_slot(slot) {
+                    Some(url) => self.db.minimax_credential_status(url).await?,
+                    None => json!({"configured":false, "origin":"missing", "revision":0}),
+                };
             }
             #[cfg(target_os = "macos")]
             for name in ["minimax", "summary"] {
@@ -471,11 +484,12 @@ impl Core {
                 let signature = voice_test_signature_with_secret(&auth.settings, &auth.secret);
                 let result =
                     services::test_minimax_with_auth(&auth, &auth.settings.output_language).await?;
+                clear_tested_speech_block(
+                    &mut self.runtime.lock().await.tts_billing_blocked,
+                    &auth.account_fingerprint,
+                );
                 self.db
-                    .set_meta(
-                        &format!("voice_site_test:{}", auth.settings.speech.credential()),
-                        &signature,
-                    )
+                    .set_meta(&voice_proof_key(&auth.settings)?, &signature)
                     .await?;
                 Ok(result)
             }
@@ -491,11 +505,14 @@ impl Core {
                 let result =
                     services::test_minimax_with_auth(&auth, &auth.settings.output_language).await;
                 if result.is_ok() {
-                    self.runtime.lock().await.tts_billing_blocked = None;
+                    clear_tested_speech_block(
+                        &mut self.runtime.lock().await.tts_billing_blocked,
+                        &auth.account_fingerprint,
+                    );
                 }
                 self.db
                     .set_meta(
-                        &format!("voice_site_test:{}", auth.settings.speech.credential()),
+                        &voice_proof_key(&auth.settings)?,
                         if result.is_ok() { &signature } else { "" },
                     )
                     .await?;
@@ -514,7 +531,10 @@ impl Core {
                     services::test_openai_tts_with_auth(&auth, &auth.settings.output_language)
                         .await;
                 if result.is_ok() {
-                    self.runtime.lock().await.tts_billing_blocked = None;
+                    clear_tested_speech_block(
+                        &mut self.runtime.lock().await.tts_billing_blocked,
+                        &auth.account_fingerprint,
+                    );
                 }
                 self.changed();
                 result
@@ -548,22 +568,31 @@ impl Core {
         }
     }
 }
+fn clear_tested_speech_block(blocked: &mut Option<(String, String)>, tested_account: &str) {
+    blocked.take_if(|(account, _)| account == tested_account);
+}
+
+#[cfg(test)]
+#[test]
+fn successful_probe_clears_only_the_tested_accounts_billing_block() {
+    let mut blocked = Some(("account-b".to_owned(), "quota".to_owned()));
+    clear_tested_speech_block(&mut blocked, "account-a");
+    assert!(blocked.is_some());
+    clear_tested_speech_block(&mut blocked, "account-b");
+    assert!(blocked.is_none());
+}
+
 // Store hashes only. A changed credential or connection setting needs a new test.
 pub(super) fn voice_test_signature_with_secret(settings: &Settings, secret: &str) -> String {
-    let mut speech = settings.speech.clone();
-    speech.original_endpoint = None;
-    token_hash(&format!(
-        "{}:{}",
-        serde_json::to_string(&speech).unwrap_or_default(),
-        secret
-    ))
+    secrets::voice_test_signature_with_secret(&settings.speech, secret)
 }
-pub(super) fn voice_test_signature(settings: &Settings) -> String {
-    let secret = secrets::get_secret(settings.speech.active_credential())
-        .ok()
-        .flatten()
-        .unwrap_or_default();
-    voice_test_signature_with_secret(settings, &secret)
+pub(super) fn voice_proof_key(settings: &Settings) -> Result<String, String> {
+    let slot = if settings.speech.provider == "minimax" {
+        secrets::minimax_origin_slot(&settings.speech.base_url)?
+    } else {
+        settings.speech.active_credential().to_owned()
+    };
+    Ok(format!("voice_site_test:{slot}"))
 }
 pub(super) fn mail_test_signature(source: &Source) -> String {
     let config: MailConfig = serde_json::from_value(source.config.clone()).unwrap_or_default();
@@ -577,31 +606,46 @@ pub(super) fn mail_test_signature(source: &Source) -> String {
 
 impl Core {
     pub(super) async fn site_verified(&self, settings: &Settings) -> Result<bool, String> {
-        let signature = voice_test_signature(settings);
-        if let Some(saved) = self
-            .db
-            .meta(&format!("voice_site_test:{}", settings.speech.credential()))
-            .await?
-        {
-            return Ok(saved == signature);
-        }
-        // Accept proofs written by earlier builds, including the original serialized endpoint.
-        let secret = secrets::get_secret(settings.speech.credential())
+        let Some(secret) = self
+            .read_speech_secret(settings, settings.speech.active_credential())
             .ok()
             .flatten()
-            .unwrap_or_default();
+        else {
+            return Ok(false);
+        };
+        let signature = voice_test_signature_with_secret(settings, &secret);
+        if let Some(saved) = self.db.meta(&voice_proof_key(settings)?).await? {
+            return Ok(saved == signature);
+        }
+        let legacy_slot = format!("voice_site_test:{}", settings.speech.credential());
+        let old_minimax_proof = |include_original| {
+            (settings.speech.provider == "minimax").then(|| {
+                secrets::legacy_minimax_voice_test_signature(
+                    &settings.speech,
+                    &secret,
+                    include_original,
+                )
+            })
+        };
+        let legacy = old_minimax_proof(false);
+        if let Some(saved) = self.db.meta(&legacy_slot).await? {
+            if saved == signature || Some(saved.as_str()) == legacy.as_deref() {
+                return Ok(true);
+            }
+        }
         let previous = token_hash(&format!(
             "{}:{}",
             serde_json::to_string(&settings.speech).unwrap_or_default(),
             secret
         ));
+        let legacy_with_original = old_minimax_proof(true);
         for key in ["voice_test_signature", "candidate_voice_test"] {
-            if self
-                .db
-                .meta(key)
-                .await?
-                .is_some_and(|saved| saved == signature || saved == previous)
-            {
+            if self.db.meta(key).await?.is_some_and(|saved| {
+                saved == signature
+                    || saved == previous
+                    || Some(saved.as_str()) == legacy.as_deref()
+                    || Some(saved.as_str()) == legacy_with_original.as_deref()
+            }) {
                 return Ok(true);
             }
         }

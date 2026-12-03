@@ -446,6 +446,8 @@
   "MiniMax 控制台（在默认浏览器中打开）": "MiniMax console (opens in your default browser)",
   "MiniMax 控制台": "MiniMax console",
   "已保存的密钥暂不可读": "The saved key is not currently readable",
+  "密钥使用地址：{0}": "API key destination: {0}",
+  "请提供用于 {0} 的 API Key。": "Enter an API key for {0}.",
   "已配置，留空不修改": "Configured; leave blank to keep it",
   "粘贴 API Key": "Paste API key",
   "由外部配置管理，请修改配置后重启。": "Managed externally. Update the external configuration and restart.",

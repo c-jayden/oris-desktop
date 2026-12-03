@@ -39,7 +39,7 @@ async fn interrupted_notice_recovers(fault: NoticeFault) {
     let db = Database::open(&path).unwrap();
     let source = source();
     db.save_source(&source, None).await.unwrap();
-    db.sms_checkpoint(&source.id, epoch(&source), &watermark)
+    db.sms_checkpoint(&source.id, epoch(&source), &watermark, 0, 0)
         .await
         .unwrap();
     for (guid, body) in [
@@ -68,7 +68,9 @@ async fn interrupted_notice_recovers(fault: NoticeFault) {
         Decision::Code(_)
     ));
     // This is the production ordering: terminal ledger before ephemeral alert.
-    db.sms_finish(&code.guid, "code").await.unwrap();
+    db.sms_finish(&source.id, &code.guid, "code", None)
+        .await
+        .unwrap();
     let mut code_deliveries = 1;
     let mut enqueued = None;
     match fault {
@@ -156,16 +158,24 @@ async fn interrupted_notice_recovers(fault: NoticeFault) {
                         .unwrap();
                     assert!(new);
                     enqueued = Some(job.id);
-                    db.sms_finish(&message.guid, "notice").await.unwrap();
+                    db.sms_finish(&source.id, &message.guid, "notice", None)
+                        .await
+                        .unwrap();
                 }
                 Prepared::Duplicate => assert!(matches!(fault, NoticeFault::AfterEnqueue)),
                 _ => panic!("unfinished useful notice was lost"),
             }
         }
     }
-    db.sms_checkpoint(&source.id, epoch(&source), &retry.watermark)
-        .await
-        .unwrap();
+    db.sms_checkpoint(
+        &source.id,
+        epoch(&source),
+        &retry.watermark,
+        retry.skipped,
+        retry.unsupported,
+    )
+    .await
+    .unwrap();
     let jobs = db.jobs().await.unwrap();
     assert_eq!(jobs.len(), 1);
     assert_eq!(Some(&jobs[0].id), enqueued.as_ref());
@@ -205,6 +215,7 @@ async fn interrupted_notice_recovers(fault: NoticeFault) {
             (token_hash(&message.guid), "notice".into())
         ]
     );
+    assert_eq!(db.sms_counts(&source.id).await.unwrap().classified, 2);
     assert_eq!(rows.1, 1);
     assert_eq!(rows.2.len(), 1);
     assert!(!rows.2[0].contains("482916"));
@@ -266,7 +277,9 @@ async fn isolated_database_to_classifier_to_native_payload_never_creates_speech(
         Decision::Code(code) => code,
         _ => panic!("expected code"),
     };
-    db.sms_finish(&message.guid, "code").await.unwrap();
+    db.sms_finish(&source.id, &message.guid, "code", None)
+        .await
+        .unwrap();
     assert!(matches!(
         prepare(&db, &source, message, || async {
             calls.fetch_add(1, Ordering::SeqCst);
@@ -480,4 +493,28 @@ fn visual_codes_ignore_voice_mute_pause_and_meetings_but_never_ignore_lock() {
     rt.presence.microphone_busy = false;
     rt.presence.locked = true;
     assert!(!code_allowed(&settings, &rt));
+}
+
+#[tokio::test]
+async fn stale_successful_classification_retries_instead_of_excluding_the_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::new_for_test(dir.path()).await;
+    let source = source();
+    let message = sms::Message {
+        guid: "rotated-provider".into(),
+        sender: "10690000".into(),
+        service: "SMS".into(),
+        body: "【测试服务】账户已激活。".into(),
+        received_at: now_ms(),
+    };
+    let before = core.summary_auth_fingerprint().await;
+    core.settings.write().await.summary.model = "replacement-model".into();
+    let stale = prepare_with_retry(&core.db, &source, &message, || {
+        map_sms_analyze_outcome(&core, &before, Ok(Ok(None)))
+    })
+    .await
+    .unwrap();
+    assert!(matches!(stale, Prepared::RetryLater));
+    assert!(core.db.sms_claim(&source.id, &message.guid).await.unwrap());
+    assert_eq!(core.db.sms_counts(&source.id).await.unwrap().excluded, 0);
 }

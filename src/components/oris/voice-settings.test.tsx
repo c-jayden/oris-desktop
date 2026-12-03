@@ -26,6 +26,7 @@ import {
   type SettingsPatch,
 } from "@/lib/api"
 import { VoiceSettings } from "./voice-settings"
+import { siteEndpoints } from "@/lib/minimax-sites"
 let snapshot: Snapshot
 const perform = vi.fn(async (_key: string, task: () => Promise<unknown>) => {
   try {
@@ -217,7 +218,12 @@ it("commits keys on blur, retains failed drafts, and never treats blank input as
   fireEvent.blur(input)
   expect(await screen.findByText(/密钥未保存/)).toBeVisible()
   expect(input).toHaveValue(" fixture ' $key ")
-  expect(api.secret).toHaveBeenCalledWith("minimax", " fixture ' $key ", 0)
+  expect(api.secret).toHaveBeenCalledWith(
+    "minimax",
+    " fixture ' $key ",
+    0,
+    siteEndpoints.cn
+  )
   fireEvent.click(screen.getByRole("button", { name: "重试" }))
   await waitFor(() => expect(input).toHaveValue(""))
   fireEvent.blur(input)
@@ -445,7 +451,12 @@ it("pins a typed key to its opening revision and adopts refreshed metadata only 
   fireEvent.blur(input)
   expect(await screen.findByText(/密钥未保存/)).toBeVisible()
   expect(input).toHaveValue("local-fixture-draft")
-  expect(api.secret).toHaveBeenCalledWith("minimax", "local-fixture-draft", 7)
+  expect(api.secret).toHaveBeenCalledWith(
+    "minimax",
+    "local-fixture-draft",
+    7,
+    siteEndpoints.cn
+  )
   fireEvent.click(screen.getByRole("button", { name: "放弃未保存的更改" }))
   fireEvent.change(input, { target: { value: "reviewed-fixture-draft" } })
   fireEvent.blur(input)
@@ -453,7 +464,8 @@ it("pins a typed key to its opening revision and adopts refreshed metadata only 
     expect(api.secret).toHaveBeenLastCalledWith(
       "minimax",
       "reviewed-fixture-draft",
-      9
+      9,
+      siteEndpoints.cn
     )
   )
 })
@@ -475,13 +487,23 @@ it("chains rapid key drafts from its own confirmed revision without adopting ano
   fireEvent.change(input, { target: { value: "first-fixture" } })
   fireEvent.blur(input)
   await waitFor(() =>
-    expect(api.secret).toHaveBeenCalledWith("minimax", "first-fixture", 7)
+    expect(api.secret).toHaveBeenCalledWith(
+      "minimax",
+      "first-fixture",
+      7,
+      siteEndpoints.cn
+    )
   )
   fireEvent.change(input, { target: { value: "second-fixture" } })
   fireEvent.blur(input)
   finish({ configured: true, origin: "env_file", revision: 8 })
   await waitFor(() =>
-    expect(api.secret).toHaveBeenLastCalledWith("minimax", "second-fixture", 8)
+    expect(api.secret).toHaveBeenLastCalledWith(
+      "minimax",
+      "second-fixture",
+      8,
+      siteEndpoints.cn
+    )
   )
   await waitFor(() => expect(input).toHaveValue(""))
 })
@@ -525,6 +547,12 @@ it.each([true, false])(
     snapshot.minimax_credentials = {
       minimax_global: { origin: "missing", configured: false, revision: 3 },
     }
+    vi.mocked(api.secret).mockResolvedValueOnce({
+      configured: true,
+      origin: "env_file",
+      revision: 4,
+      settings_revision: 43,
+    })
     if (success) vi.mocked(api.test).mockResolvedValueOnce("MP3")
     else vi.mocked(api.test).mockRejectedValueOnce(new Error("invalid key"))
     render(<VoiceSettings guided />)
@@ -539,7 +567,12 @@ it.each([true, false])(
         expect.any(String)
       )
     )
-    expect(api.secret).toHaveBeenCalledWith("minimax_global", "fixture-only", 3)
+    expect(api.secret).toHaveBeenCalledWith(
+      "minimax_global",
+      "fixture-only",
+      3,
+      siteEndpoints.global
+    )
     if (success)
       await waitFor(() =>
         expect(api.settings).toHaveBeenCalledWith(
@@ -572,7 +605,8 @@ it("saves a pasted international key independently without testing or activating
       expect(api.secret).toHaveBeenCalledWith(
         "minimax_global",
         "fixture-paste-key",
-        0
+        0,
+        siteEndpoints.global
       )
     )
     expect(api.settings).not.toHaveBeenCalled()
@@ -615,10 +649,11 @@ it("uses native Paste on macOS and saves the text delivered to the focused field
     expect(api.secret).toHaveBeenCalledWith(
       "minimax_global",
       "fixture-native-key",
-      0
+      0,
+      siteEndpoints.global
     )
   )
-  expect(field).toHaveValue("fixture-native-key")
+  await waitFor(() => expect(field).toHaveValue(""))
   expect(field).toHaveAttribute("type", "password")
   expect(screen.queryByText("按回车保存")).toBeNull()
   expect(api.test).not.toHaveBeenCalled()
@@ -718,3 +753,102 @@ it("saves caption display mode and switches to OpenAI-compatible TTS with option
     )
   )
 })
+
+it.each([
+  {
+    original: siteEndpoints.global,
+    active: siteEndpoints.cn,
+    slot: "minimax_cn",
+  },
+  {
+    original: siteEndpoints.cn,
+    active: siteEndpoints.global,
+    slot: "minimax_global",
+  },
+  {
+    original: siteEndpoints.cn,
+    active: "https://proxy.example.test:8443/private/voice",
+    slot: "minimax_custom",
+  },
+  {
+    original: "https://original.example.test/private/path",
+    active: "https://original.example.test/private/path",
+    slot: "minimax",
+  },
+])(
+  "re-enters an unbound key for active slot $slot at its displayed destination",
+  async ({ original, active, slot }) => {
+    snapshot.settings.speech.original_endpoint = original
+    snapshot.settings.speech.base_url = active
+    snapshot.secret_revisions = { minimax: 3, summary: 0 }
+    const destination = new URL(active).origin
+    snapshot.minimax_credentials = {
+      [slot]: {
+        configured: false,
+        origin: "env_file",
+        revision: 7,
+        destination_origin: destination,
+      },
+    }
+    render(<VoiceSettings />)
+    expect(
+      screen.getByText(`请提供用于 ${destination} 的 API Key。`)
+    ).toBeVisible()
+    expect(screen.queryByText(/private\/voice|private\/path/)).toBeNull()
+    if (active.includes("/private/"))
+      expect(screen.queryByRole("link", { name: /MiniMax 控制台/ })).toBeNull()
+    expect(api.voices).not.toHaveBeenCalled()
+    expect(screen.getByRole("button", { name: "测试连接" })).toBeDisabled()
+    const input = screen.getByLabelText("API Key")
+    expect(input).toHaveValue("")
+    fireEvent.change(input, { target: { value: "typed-fixture" } })
+    fireEvent.blur(input)
+    await waitFor(() =>
+      expect(api.secret).toHaveBeenCalledWith(slot, "typed-fixture", 7, active)
+    )
+    expect(screen.queryByText("typed-fixture")).toBeNull()
+  }
+)
+
+it.each([
+  { option: "国内站", slot: "minimax_cn", endpoint: siteEndpoints.cn },
+  {
+    option: "自定义",
+    slot: "minimax",
+    endpoint: "https://original.example.test/custom/path",
+  },
+])(
+  "writes a candidate key to $slot when selecting $option",
+  async ({ option, slot, endpoint }) => {
+    snapshot.settings.speech.original_endpoint =
+      "https://original.example.test/custom/path"
+    snapshot.settings.speech.base_url = siteEndpoints.global
+    snapshot.minimax_credentials = {
+      [slot]: {
+        configured: false,
+        verified: true,
+        origin: "env_file",
+        revision: 5,
+        destination_origin: new URL(endpoint).origin,
+      },
+    }
+    render(<VoiceSettings guided />)
+    fireEvent.click(screen.getByRole("button", { name: option }))
+    expect(
+      screen.getByText(`请提供用于 ${new URL(endpoint).origin} 的 API Key。`)
+    ).toBeVisible()
+    expect(screen.getByRole("button", { name: "播放试听" })).toBeDisabled()
+    expect(api.settings).not.toHaveBeenCalled()
+    const input = screen.getByLabelText("API Key")
+    fireEvent.change(input, { target: { value: "candidate-fixture" } })
+    fireEvent.blur(input)
+    await waitFor(() =>
+      expect(api.secret).toHaveBeenCalledWith(
+        slot,
+        "candidate-fixture",
+        5,
+        endpoint
+      )
+    )
+  }
+)

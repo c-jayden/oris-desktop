@@ -31,7 +31,10 @@ the authenticated lifecycle interface, then exit the client. A failed stop keeps
 the client open with a retryable error. Reopening a hidden window restores it.
 The Service tray also has a **Stop background** action.
 CLI `service start/restart` is explicit; status/list/GUI reconnect cannot
-start an explicitly stopped Service.
+start an explicitly stopped Service. When the CLI spawns the Service directly,
+it forwards supported ORIS environment overrides to that process. LaunchAgent and
+Windows Task Scheduler starts use the supervisor's environment; a temporary
+shell override on the CLI does not reach those jobs.
 
 ## Supervisor
 

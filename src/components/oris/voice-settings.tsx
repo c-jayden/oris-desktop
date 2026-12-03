@@ -1,6 +1,8 @@
 import {
   keyPage,
   minimaxSite,
+  minimaxCredentialSlot,
+  minimaxOrigin,
   siteEndpoints,
   type MiniMaxSite,
 } from "@/lib/minimax-sites"
@@ -42,7 +44,14 @@ type VoiceSettingsProps = {
 export function VoiceSettings(props: VoiceSettingsProps = {}) {
   const { snapshot } = useWorkspace()
   return (
-    <VoiceSettingsForm key={snapshot.settings.speech.base_url} {...props} />
+    <VoiceSettingsForm
+      key={JSON.stringify([
+        snapshot.settings.speech.base_url,
+        snapshot.settings.speech.original_endpoint ??
+          snapshot.settings.speech.base_url,
+      ])}
+      {...props}
+    />
   )
 }
 function VoiceSettingsForm({
@@ -70,22 +79,30 @@ function VoiceSettingsForm({
   const site = draftSite ?? activeSite
   const switching = site !== activeSite
   const targetOriginal = site === originalSite
-  const endpoint =
-    targetOriginal || site === "custom" ? original : siteEndpoints[site]
-  const activeSlot =
-    !speech.original_endpoint || speech.base_url === original
-      ? "minimax"
-      : speech.base_url === siteEndpoints.global
-        ? "minimax_global"
-        : speech.base_url === siteEndpoints.cn
-          ? "minimax_cn"
-          : "minimax_custom"
-  const targetSlot = targetOriginal ? "minimax" : "minimax_" + site
+  const endpointForSite = (option: MiniMaxSite) =>
+    option === originalSite || option === "custom"
+      ? original
+      : siteEndpoints[option]
+  const endpoint = switching ? endpointForSite(site) : speech.base_url
+  const destination = minimaxOrigin(endpoint)
+  const activeSlot = minimaxCredentialSlot(speech.base_url, original)
+  const targetSlot = minimaxCredentialSlot(endpoint, original)
   const candidate = snapshot.minimax_credentials?.[targetSlot]
-  const [pasted, setPasted] = useState<{
-    site: MiniMaxSite
-    value: string
-  } | null>(null)
+  const configured = Boolean(
+    destination &&
+    (candidate
+      ? candidate.configured &&
+        (!candidate.destination_origin ||
+          candidate.destination_origin === destination)
+      : !switching &&
+        !snapshot.minimax_credentials &&
+        snapshot.secret_status.minimax)
+  )
+  const activeRevision =
+    snapshot.minimax_credentials?.[activeSlot]?.revision ??
+    snapshot.secret_revisions?.minimax ??
+    0
+  const [pasted, setPasted] = useState(false)
   const [candidateKey, setCandidateKey] = useState("")
   const [candidateRevision, setCandidateRevision] = useState<number | null>(
     null
@@ -102,7 +119,8 @@ function VoiceSettingsForm({
       await api.secret(
         targetSlot,
         value.trim(),
-        candidateRevision ?? candidate?.revision ?? 0
+        candidateRevision ?? candidate?.revision ?? 0,
+        endpoint
       )
       setCandidateKey("")
       setCandidateRevision(null)
@@ -116,14 +134,19 @@ function VoiceSettingsForm({
     if (switching && !(await saveCandidate())) return
     setCandidateKey("")
     setCandidateRevision(null)
-    setPasted(null)
+    setPasted(false)
     selectSite(option)
     if (option === activeSite) return
-    const restore = option === originalSite
-    const slot = restore ? "minimax" : "minimax_" + option
-    if (!snapshot.minimax_credentials?.[slot]?.verified) return
-    const next =
-      restore || option === "custom" ? original : siteEndpoints[option]
+    const next = endpointForSite(option)
+    const info =
+      snapshot.minimax_credentials?.[minimaxCredentialSlot(next, original)]
+    if (
+      !info?.configured ||
+      !info.verified ||
+      (info.destination_origin &&
+        info.destination_origin !== minimaxOrigin(next))
+    )
+      return
     await perform("minimax-site", () =>
       api.settings(
         { speech: { original_endpoint: original, base_url: next } },
@@ -221,7 +244,7 @@ function VoiceSettingsForm({
   const [output, setOutput] = useState(snapshot.settings.output_device)
   const [secret, setSecret] = useState("")
   const secretDraft = useRef("")
-  const keyRevision = useRef(snapshot.secret_revisions?.minimax ?? 0)
+  const keyRevision = useRef(activeRevision)
   const submittedSecret = useRef<string | null>(null)
   const [voiceRevision, setVoiceRevision] = useState(0)
   const [devices, setDevices] = useState<OutputDevice[]>([])
@@ -256,7 +279,9 @@ function VoiceSettingsForm({
     (snapshot.settings.output_language === "en"
       ? "Hello. This is ORIS. Your voice preview is ready."
       : sampleGreeting(snapshot.settings.salutation ?? "先生"))
-  const origin = snapshot.secret_origins?.minimax
+  const origin =
+    candidate?.origin ??
+    (switching ? undefined : snapshot.secret_origins?.minimax)
   const externalKey = origin === "env" || origin === "process_env"
   const updateErrors = (next: Partial<Record<SaveKind, string>>) => {
     errorsRef.current = next
@@ -319,7 +344,7 @@ function VoiceSettingsForm({
   }
   const [pasteHint, setPasteHint] = useState("")
   const editKey = (value: string, fromPaste = false) => {
-    setPasted(fromPaste ? { site, value } : null)
+    setPasted(fromPaste)
     setPasteHint("")
     if (switching) {
       setCandidateRevision(candidateRevision ?? candidate?.revision ?? 0)
@@ -327,10 +352,7 @@ function VoiceSettingsForm({
       return
     }
     if (!secretDraft.current)
-      keyRevision.current = Math.max(
-        keyRevision.current,
-        snapshot.secret_revisions?.minimax ?? 0
-      )
+      keyRevision.current = Math.max(keyRevision.current, activeRevision)
     secretDraft.current = value
     setSecret(value)
   }
@@ -343,7 +365,12 @@ function VoiceSettingsForm({
       "key",
       async () => {
         const expected = keyRevision.current
-        const result = await api.secret(activeSlot, value, expected)
+        const result = await api.secret(
+          activeSlot,
+          value,
+          expected,
+          speech.base_url
+        )
         if (result && keyRevision.current === expected)
           keyRevision.current = result.revision
       },
@@ -576,7 +603,7 @@ function VoiceSettingsForm({
                   </div>
                   <VoicePicker
                     language={editingLang}
-                    key={`${editingLang}:${snapshot.settings.speech.base_url}:${origin}:${snapshot.secret_status.minimax}:${voiceRevision}`}
+                    key={`${editingLang}:${snapshot.settings.speech.base_url}:${origin}:${configured}:${voiceRevision}`}
                     value={voice}
                     onChange={(value) => {
                       setVoice(value)
@@ -595,7 +622,7 @@ function VoiceSettingsForm({
                             })
                       )
                     }}
-                    configured={snapshot.secret_status.minimax}
+                    configured={configured}
                     addressChanged={false}
                     disabled={
                       saving > 0 ||
@@ -634,9 +661,10 @@ function VoiceSettingsForm({
                 switching={switching}
                 guided={guided}
                 externalKey={externalKey}
-                candidate={candidate}
+                destination={destination}
+                canRestore={targetSlot === "minimax"}
                 origin={origin}
-                configured={snapshot.secret_status.minimax}
+                configured={configured}
                 hasConfiguration={Boolean(snapshot.configuration)}
                 platform={
                   typeof snapshot.capabilities?.platform === "string"
@@ -644,12 +672,9 @@ function VoiceSettingsForm({
                     : undefined
                 }
                 consoleLink={consoleLink}
-                value={
-                  (switching ? candidateKey : secret) ||
-                  (pasted?.site === site ? pasted.value : "")
-                }
+                value={switching ? candidateKey : secret}
                 secret={secret}
-                hasPasted={Boolean(pasted)}
+                hasPasted={pasted}
                 pasteHint={pasteHint}
                 saving={saving > 0}
                 busyTest={pending.has("test-minimax")}
@@ -683,11 +708,7 @@ function VoiceSettingsForm({
               <div className="form-footer">
                 <BusyButton
                   busy={pending.has("minimax-site")}
-                  disabled={
-                    !previewing &&
-                    !candidateKey.trim() &&
-                    !candidate?.configured
-                  }
+                  disabled={!previewing && !candidateKey.trim() && !configured}
                   onClick={() =>
                     guided ? void playPreview(true) : void switchSite()
                   }
@@ -714,7 +735,7 @@ function VoiceSettingsForm({
               <>
                 <VoiceSaveStatus
                   saving={saving > 0}
-                  hasPasted={Boolean(pasted)}
+                  hasPasted={pasted}
                   errors={errors}
                   onRetry={(kind) => {
                     if (kind === "key") saveKey()
@@ -744,10 +765,10 @@ function VoiceSettingsForm({
                     secretDraft.current = ""
                     keyRevision.current = Math.max(
                       keyRevision.current,
-                      snapshot.secret_revisions?.minimax ?? 0
+                      activeRevision
                     )
                     setSecret("")
-                    setPasted(null)
+                    setPasted(false)
                     updateErrors({})
                     setVoiceRevision((n) => n + 1)
                   }}
@@ -756,9 +777,7 @@ function VoiceSettingsForm({
                   <BusyButton
                     variant={guided ? "default" : "outline"}
                     busy={pending.has("test-minimax")}
-                    disabled={
-                      blocked || open || !snapshot.secret_status.minimax
-                    }
+                    disabled={blocked || open || !configured}
                     onClick={() => {
                       if (
                         savingCount.current ||
@@ -826,7 +845,7 @@ function VoiceSettingsForm({
                   <AuditionSheet
                     sample={sample}
                     onSampleChange={setSample}
-                    configured={snapshot.secret_status.minimax}
+                    configured={configured}
                     blocked={blocked}
                     sampleActive={Boolean(sampleActive)}
                     busy={pending.has("sample")}

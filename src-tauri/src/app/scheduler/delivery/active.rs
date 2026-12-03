@@ -111,7 +111,7 @@ pub(super) async fn tick_active_playback(
             true
         };
         if finished {
-            rt.manual_grant = None;
+            rt.clear_manual_grant_for(&id);
             rt.manual_batch_jobs.remove(&id);
         }
         drop(rt);

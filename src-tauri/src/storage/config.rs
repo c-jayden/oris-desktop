@@ -1,5 +1,6 @@
 // Load app settings, apply environment values, and check allowed ranges.
 use crate::domain::model::*;
+use std::collections::BTreeMap;
 
 fn value(key: &str) -> Option<String> {
     environment_value(key).filter(|v| !v.trim().is_empty())
@@ -73,6 +74,65 @@ pub(crate) const ENV_FIELDS: &[(&str, &[&str])] = &[
     ("ORIS_API_PORT", &["server", "port"]),
     ("ORIS_API_ENABLED", &["server", "enabled"]),
 ];
+
+/// Strict allowlist of launch-environment variables accepted by the isolated Service host.
+/// Ambient OS variables and unknown `ORIS_*` keys are never imported.
+fn is_supported_process_override(key: &str) -> bool {
+    if ENV_FIELDS.iter().any(|(allowed, _)| *allowed == key) {
+        return true;
+    }
+    if matches!(
+        key,
+        "ORIS_MINIMAX_API_KEY"
+            | "ORIS_MINIMAX_API_KEY_ORIGIN"
+            | "ORIS_MINIMAX_CN_API_KEY"
+            | "ORIS_MINIMAX_GLOBAL_API_KEY"
+            | "ORIS_MINIMAX_CUSTOM_API_KEY"
+            | "ORIS_MINIMAX_CUSTOM_API_KEY_ORIGIN"
+            | "ORIS_OPENAI_TTS_API_KEY"
+            | "ORIS_SUMMARY_API_KEY"
+            | "ORIS_SUMMARY_FALLBACK_API_KEY"
+            | "ORIS_CALENDAR_ICS_URL"
+    ) {
+        return true;
+    }
+    if let Some(middle) = key
+        .strip_prefix("ORIS_MAIL_")
+        .and_then(|rest| rest.strip_suffix("_PASSWORD"))
+    {
+        return !middle.is_empty()
+            && middle
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    }
+    false
+}
+
+pub(crate) fn filter_process_overrides<I, K, V>(vars: I) -> BTreeMap<String, String>
+where
+    I: IntoIterator<Item = (K, V)>,
+    K: AsRef<std::ffi::OsStr>,
+    V: AsRef<std::ffi::OsStr>,
+{
+    let mut out = BTreeMap::new();
+    for (k, v) in vars {
+        let (Some(key), Some(val)) = (k.as_ref().to_str(), v.as_ref().to_str()) else {
+            continue;
+        };
+        if is_supported_process_override(key)
+            && !val.trim().is_empty()
+            && val.len() <= 32768
+            && !val.chars().any(char::is_control)
+        {
+            out.insert(key.to_owned(), val.to_owned());
+        }
+    }
+    out
+}
+
+pub(crate) fn capture_process_overrides() -> BTreeMap<String, String> {
+    filter_process_overrides(std::env::vars_os())
+}
 
 #[cfg(all(
     any(target_os = "macos", target_os = "windows"),
@@ -368,6 +428,24 @@ pub fn normalize_mute_patch(mut patch: serde_json::Value) -> serde_json::Value {
         object.insert("quiet".into(), serde_json::json!(false));
     }
     patch
+}
+
+#[cfg(all(unix, test))]
+#[test]
+fn process_overrides_ignore_non_unicode_values() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+
+    let invalid = OsString::from_vec(vec![0xff]);
+    let url = "https://calendar.example.test/temporary.ics";
+    let values = filter_process_overrides([
+        (OsString::from("ORIS_CALENDAR_ICS_URL"), OsString::from(url)),
+        (OsString::from("ORIS_SUMMARY_API_KEY"), invalid.clone()),
+        (invalid, OsString::from("ignored")),
+    ]);
+    assert_eq!(
+        values,
+        BTreeMap::from([("ORIS_CALENDAR_ICS_URL".into(), url.into())])
+    );
 }
 
 #[cfg(test)]

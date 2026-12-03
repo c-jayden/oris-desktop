@@ -597,6 +597,8 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<bool, String> {
             core.stop_if_active(&job.id).await?;
             return Ok(true);
         }
+        // The next part's cache key belongs to the plan built before synthesis.
+        let plan_settings = settings;
         let settings = core.settings.read().await;
         let mut rt = core.runtime.lock().await;
         let latest = core.db.job(&job.id).await?;
@@ -667,7 +669,6 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<bool, String> {
             }
         }
         let next_part = plan.parts.get(index + 1).cloned();
-        let prefetch_settings = settings.clone();
         drop(rt);
         drop(settings);
         if show_live_caption && native::captions_supported() {
@@ -682,11 +683,10 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<bool, String> {
             );
         }
         if let Some(next_part) = next_part {
-            let prefetch_account_fp = core.speech_account_fingerprint().await;
             spawn_next_part_prefetch(
                 core,
-                prefetch_settings,
-                prefetch_account_fp,
+                plan_settings,
+                current_account_fp,
                 job.id.clone(),
                 generation,
                 next_part,

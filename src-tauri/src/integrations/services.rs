@@ -29,6 +29,7 @@ pub use voices::{available_voices, Voice};
 // Call MiniMax for audio and the configured AI service for message summaries.
 use crate::domain::model::{Settings, SummarySettings};
 use crate::domain::summary_retry::{FailureKind, SummaryFailure};
+#[cfg(test)]
 use crate::storage::secrets::get_secret;
 use reqwest::{Client, Url};
 use serde::Deserialize;
@@ -581,6 +582,7 @@ where
     })
 }
 
+#[cfg(test)]
 pub(crate) async fn content_json(
     config: &SummarySettings,
     prompt: String,

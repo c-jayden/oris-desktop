@@ -15,17 +15,19 @@ pub struct Status {
     pub mail_changed: bool,
 }
 fn variable(name: &str) -> Result<String, String> {
-    if !matches!(
-        name,
-        "minimax"
-            | "minimax_cn"
-            | "minimax_global"
-            | "minimax_custom"
-            | "tts_openai"
-            | "summary"
-            | "summary_fallback"
-            | "calendar_ics"
-    ) {
+    if !crate::storage::secrets::is_minimax_origin_slot(name)
+        && !matches!(
+            name,
+            "minimax"
+                | "minimax_cn"
+                | "minimax_global"
+                | "minimax_custom"
+                | "tts_openai"
+                | "summary"
+                | "summary_fallback"
+                | "calendar_ics"
+        )
+    {
         return Err("Unknown provider credential".into());
     }
     crate::storage::secrets::environment_name(name).ok_or("Unknown provider credential".into())
@@ -108,7 +110,144 @@ pub(super) fn refresh_source_bindings(
     }
     Ok(())
 }
+
+fn migrate_minimax_candidate(
+    conn: &Connection,
+    files: &ConfigFiles,
+    speech: &SpeechSettings,
+    alias: &str,
+    key: &str,
+) -> Result<(), String> {
+    let Some(url) = speech.minimax_url_for_slot(alias) else {
+        return Ok(());
+    };
+    let Ok(slot) = crate::storage::secrets::minimax_origin_slot(url) else {
+        return Ok(());
+    };
+    let dest = variable(&slot)?;
+    if files.env.file_value(&dest).is_some() {
+        return Ok(());
+    }
+    if matches!(alias, "minimax" | "minimax_custom") {
+        let mut candidate = speech.clone();
+        candidate.provider = "minimax".into();
+        candidate.base_url = url.to_owned();
+        let signature = crate::storage::secrets::voice_test_signature_with_secret(&candidate, key);
+        let legacy_signature = token_hash(&format!("{}:{key}", encode(&candidate)?));
+        let v1 =
+            crate::storage::secrets::legacy_minimax_voice_test_signature(&candidate, key, false);
+        let v1_with_original =
+            crate::storage::secrets::legacy_minimax_voice_test_signature(&candidate, key, true);
+        let verified: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM meta
+             WHERE (key=?1 AND value IN (?2,?4)) OR
+             (key IN ('voice_test_signature','candidate_voice_test') AND value IN (?2,?3,?4,?5)))",
+                params![
+                    format!("voice_site_test:{alias}"),
+                    signature,
+                    legacy_signature,
+                    v1,
+                    v1_with_original
+                ],
+                |r| r.get(0),
+            )
+            .map_err(error)?;
+        if !verified {
+            return Ok(());
+        }
+    }
+    files.env.stage_change(&dest, None, Some(key))?.publish();
+    Ok(())
+}
+
 impl Database {
+    pub fn minimax_secret(&self, url: &str) -> Result<Option<String>, String> {
+        let files = self
+            .files
+            .as_ref()
+            .ok_or("Managed provider storage unavailable")?;
+        Ok(files
+            .env
+            .minimax_entry(url)?
+            .0
+            .filter(|key| !key.trim().is_empty()))
+    }
+
+    pub async fn minimax_credential_status(&self, url: &str) -> Result<serde_json::Value, String> {
+        let files = self
+            .files
+            .clone()
+            .ok_or("Managed provider storage unavailable")?;
+        let slot = crate::storage::secrets::minimax_origin_slot(url)?;
+        let url = url.to_owned();
+        self.call(move |conn| {
+            let tx = conn.transaction().map_err(error)?;
+            let (value, origin) = files.env.minimax_entry(&url)?;
+            let status = stamp(&tx, &files, &slot, value.as_deref(), origin)?;
+            tx.commit().map_err(error)?;
+            let mut result = serde_json::to_value(status).map_err(error)?;
+            result["destination_origin"] = crate::storage::secrets::minimax_origin(&url)?.into();
+            Ok(result)
+        })
+        .await
+    }
+
+    pub async fn write_minimax_credential(
+        &self,
+        url: &str,
+        value: Option<String>,
+        expected: Option<u64>,
+    ) -> Result<Status, String> {
+        let files = self
+            .files
+            .as_ref()
+            .ok_or("Managed provider storage unavailable")?;
+        if files.env.minimax_entry(url)?.1 == Some("process_env") {
+            return Err("Credential is controlled by the launch environment".into());
+        }
+        let slot = crate::storage::secrets::minimax_origin_slot(url)?;
+        self.write_provider_with_settings(&slot, value, expected, None, None)
+            .await
+    }
+
+    pub async fn migrate_minimax_credentials(&self, speech: &SpeechSettings) -> Result<(), String> {
+        let files = self
+            .files
+            .clone()
+            .ok_or("Managed provider storage unavailable")?;
+        let speech = speech.clone();
+        self.call(move |conn| {
+            let mut effective = files.settings()?;
+            effective.speech = speech.clone();
+            crate::storage::config::apply_environment_from(&mut effective, &|key| {
+                files.env.file_value(key)
+            });
+            // Preserve the previously active account if multiple legacy aliases refer to one origin.
+            let aliases = [
+                effective.speech.credential(),
+                speech.credential(),
+                "minimax",
+                "minimax_custom",
+                "minimax_cn",
+                "minimax_global",
+            ];
+            for alias in aliases {
+                let Some(key) = files
+                    .env
+                    .file_value(&variable(alias)?)
+                    .filter(|v| !v.trim().is_empty())
+                else {
+                    continue;
+                };
+                migrate_minimax_candidate(conn, &files, &effective.speech, alias, &key)?;
+                migrate_minimax_candidate(conn, &files, &speech, alias, &key)?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
     pub async fn refresh_credential_bindings(&self) -> Result<bool, String> {
         let files = self
             .files
@@ -294,6 +433,244 @@ mod tests {
             .unwrap();
         db.provider_status().await.unwrap();
         (root, db, env)
+    }
+
+    #[tokio::test]
+    async fn minimax_origins_keep_distinct_keys_revisions_and_tombstones_across_restart() {
+        let (root, db, env) = fixture().await;
+        let a = "https://fixture-a.example/v1";
+        let b = "https://fixture-b.example/v1";
+        let revision_a = db.minimax_credential_status(a).await.unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        let revision_b = db.minimax_credential_status(b).await.unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        let written = db
+            .write_minimax_credential(a, Some("fixture-a".into()), Some(revision_a))
+            .await
+            .unwrap();
+        db.write_minimax_credential(b, Some("fixture-b".into()), Some(revision_b))
+            .await
+            .unwrap();
+        assert!(db
+            .write_minimax_credential(a, Some("stale".into()), Some(revision_a))
+            .await
+            .is_err());
+        assert_eq!(
+            db.minimax_secret("https://FIXTURE-A.example:443/other")
+                .unwrap()
+                .as_deref(),
+            Some("fixture-a")
+        );
+        assert_eq!(db.minimax_secret(b).unwrap().as_deref(), Some("fixture-b"));
+        db.write_minimax_credential(a, None, Some(written.revision))
+            .await
+            .unwrap();
+        env.set("ORIS_MINIMAX_API_KEY", "fixture-legacy").unwrap();
+        let speech = SpeechSettings {
+            base_url: a.into(),
+            ..Default::default()
+        };
+        db.set_meta(
+            "voice_site_test:minimax",
+            &crate::storage::secrets::voice_test_signature_with_secret(&speech, "fixture-legacy"),
+        )
+        .await
+        .unwrap();
+        db.close().await.unwrap();
+        let restarted = Database::open(&root.path().join("fixture.sqlite"))
+            .unwrap()
+            .with_files(
+                root.path(),
+                EnvStore::open(root.path(), Default::default()).unwrap(),
+            )
+            .await
+            .unwrap();
+        restarted
+            .migrate_minimax_credentials(&speech)
+            .await
+            .unwrap();
+        assert!(restarted.minimax_secret(a).unwrap().is_none());
+        assert_eq!(
+            restarted.minimax_secret(b).unwrap().as_deref(),
+            Some("fixture-b")
+        );
+        assert_eq!(
+            restarted.minimax_credential_status(a).await.unwrap()["destination_origin"],
+            "https://fixture-a.example"
+        );
+    }
+
+    #[tokio::test]
+    async fn minimax_general_legacy_key_requires_matching_saved_probe_and_endpoint() {
+        let (_root, db, env) = fixture().await;
+        let a = "https://fixture-a.example/v1";
+        let mut speech = SpeechSettings {
+            base_url: a.into(),
+            ..Default::default()
+        };
+        env.set("ORIS_MINIMAX_API_KEY", "fixture-old").unwrap();
+        env.set("ORIS_MINIMAX_GLOBAL_API_KEY", "fixture-global")
+            .unwrap();
+        db.migrate_minimax_credentials(&speech).await.unwrap();
+        assert!(db.minimax_secret(a).unwrap().is_none());
+        assert_eq!(
+            env.file_value("ORIS_MINIMAX_API_KEY").as_deref(),
+            Some("fixture-old")
+        );
+        assert_eq!(
+            db.minimax_secret("https://api.minimax.io")
+                .unwrap()
+                .as_deref(),
+            Some("fixture-global")
+        );
+        db.set_meta(
+            "voice_site_test:minimax",
+            &crate::storage::secrets::voice_test_signature_with_secret(&speech, "fixture-old"),
+        )
+        .await
+        .unwrap();
+        speech.base_url = "https://fixture-b.example/v1".into();
+        db.migrate_minimax_credentials(&speech).await.unwrap();
+        assert!(db.minimax_secret(&speech.base_url).unwrap().is_none());
+        speech.base_url = a.into();
+        db.migrate_minimax_credentials(&speech).await.unwrap();
+        assert_eq!(
+            db.minimax_secret(a).unwrap().as_deref(),
+            Some("fixture-old")
+        );
+    }
+
+    #[tokio::test]
+    async fn minimax_migration_verifies_file_overrides_before_copying_the_legacy_key() {
+        let (_root, db, env) = fixture().await;
+        let a = "https://file-a.example/v1";
+        let b = "https://file-b.example/v1";
+        let mut settings = db.settings().await.unwrap();
+        settings.output_language = "en".into();
+        db.save_settings_intent(&settings, None, false, false)
+            .await
+            .unwrap();
+        env.set("ORIS_MINIMAX_API_KEY", "fixture-file-key").unwrap();
+        env.set("ORIS_MINIMAX_BASE_URL", a).unwrap();
+        env.set("ORIS_MINIMAX_MODEL", "fixture-model").unwrap();
+        env.set("ORIS_MINIMAX_VOICE_ID", "fixture-en-voice")
+            .unwrap();
+
+        let mut tested = settings.speech.clone();
+        tested.base_url = a.into();
+        tested.model = "fixture-model".into();
+        tested.voice_id = "fixture-en-voice".into();
+        tested.sync_from_active("en");
+        let signature =
+            crate::storage::secrets::voice_test_signature_with_secret(&tested, "fixture-file-key");
+        db.set_meta("voice_site_test:minimax", &signature)
+            .await
+            .unwrap();
+        env.set("ORIS_MINIMAX_BASE_URL", b).unwrap();
+        db.migrate_minimax_credentials(&settings.speech)
+            .await
+            .unwrap();
+        assert!(db.minimax_secret(b).unwrap().is_none());
+        assert!(db
+            .minimax_secret(&settings.speech.base_url)
+            .unwrap()
+            .is_none());
+        env.set("ORIS_MINIMAX_BASE_URL", a).unwrap();
+        db.migrate_minimax_credentials(&settings.speech)
+            .await
+            .unwrap();
+        assert_eq!(
+            db.minimax_secret(a).unwrap().as_deref(),
+            Some("fixture-file-key")
+        );
+    }
+
+    #[tokio::test]
+    async fn minimax_process_key_is_only_used_at_its_bound_origin() {
+        let root = tempfile::tempdir().unwrap();
+        let a = "https://fixture-a.example/v1";
+        let b = "https://fixture-b.example/v1";
+        let unbound = EnvStore::open(
+            root.path(),
+            [
+                ("ORIS_MINIMAX_BASE_URL".into(), b.into()),
+                ("ORIS_MINIMAX_API_KEY".into(), "fixture-old-a".into()),
+                (
+                    "ORIS_MINIMAX_CUSTOM_API_KEY".into(),
+                    "fixture-old-custom-a".into(),
+                ),
+            ]
+            .into(),
+        )
+        .unwrap();
+        assert!(unbound.minimax_entry(b).unwrap().0.is_none());
+        assert!(unbound
+            .minimax_entry("https://api.minimaxi.com")
+            .unwrap()
+            .0
+            .is_none());
+        let env = EnvStore::open(
+            root.path(),
+            [
+                ("ORIS_MINIMAX_API_KEY".into(), "fixture-key-b".into()),
+                (
+                    "ORIS_MINIMAX_API_KEY_ORIGIN".into(),
+                    "https://fixture-b.example:443".into(),
+                ),
+                ("ORIS_MINIMAX_BASE_URL".into(), b.into()),
+            ]
+            .into(),
+        )
+        .unwrap();
+        let db = Database::open(&root.path().join("fixture.sqlite"))
+            .unwrap()
+            .with_files(root.path(), env)
+            .await
+            .unwrap();
+        assert_eq!(
+            db.minimax_secret(b).unwrap().as_deref(),
+            Some("fixture-key-b")
+        );
+        assert_eq!(
+            db.minimax_credential_status(b).await.unwrap()["origin"],
+            "process_env"
+        );
+        assert!(db.write_minimax_credential(b, None, None).await.is_err());
+        assert!(db.minimax_secret(a).unwrap().is_none());
+        let custom = EnvStore::open(
+            root.path(),
+            [
+                ("ORIS_MINIMAX_BASE_URL".into(), b.into()),
+                (
+                    "ORIS_MINIMAX_CUSTOM_API_KEY".into(),
+                    "fixture-custom-a".into(),
+                ),
+                ("ORIS_MINIMAX_CUSTOM_API_KEY_ORIGIN".into(), a.into()),
+            ]
+            .into(),
+        )
+        .unwrap();
+        assert_eq!(
+            custom.minimax_entry(a).unwrap().0.as_deref(),
+            Some("fixture-custom-a")
+        );
+        assert!(custom.minimax_entry(b).unwrap().0.is_none());
+        let orphan = EnvStore::open(
+            root.path(),
+            [("ORIS_MINIMAX_API_KEY".into(), "fixture-only-key".into())].into(),
+        )
+        .unwrap();
+        assert!(orphan.minimax_entry(a).unwrap().0.is_none());
+        assert_eq!(
+            orphan
+                .minimax_entry("https://api.minimaxi.com")
+                .unwrap()
+                .0
+                .as_deref(),
+            Some("fixture-only-key")
+        );
     }
     #[tokio::test]
     async fn a_legacy_hook_tombstone_reconciles_the_auth_index_before_execution() {

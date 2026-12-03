@@ -121,14 +121,16 @@ pub(super) async fn presence_loop(core: Arc<Core>) {
                 .profile_for(&settings.output_language);
             !settings.speech.openai.model.trim().is_empty()
                 && !profile.voice_id.trim().is_empty()
-                && crate::storage::secrets::get_secret(settings.speech.active_credential())
+                && core
+                    .read_speech_secret(&settings, settings.speech.active_credential())
                     .ok()
                     .flatten()
                     .is_some()
         } else {
             !settings.speech.model.trim().is_empty()
                 && !settings.speech.voice_id.trim().is_empty()
-                && crate::storage::secrets::get_secret(settings.speech.credential())
+                && core
+                    .read_speech_secret(&settings, settings.speech.active_credential())
                     .ok()
                     .flatten()
                     .is_some()

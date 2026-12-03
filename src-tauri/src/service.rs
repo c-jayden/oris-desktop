@@ -104,7 +104,7 @@ mod mac {
         storage::paths::install_service_data(data.clone())?;
         storage::env_file::install(storage::env_file::EnvStore::open(
             &data,
-            storage::env_file::EnvStore::capture_process_overrides(),
+            storage::config::capture_process_overrides(),
         )?)?;
         let control = data.join("control");
         storage::private_files::directory(&control)?;

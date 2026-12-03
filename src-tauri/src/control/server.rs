@@ -145,9 +145,25 @@ fn configuration_expectation(
     if embedded.is_some_and(|embedded| embedded != revision) {
         return Err(("invalid_params", "Conflicting configuration revisions"));
     }
+    let id = if kind == "credential" && crate::storage::secrets::is_minimax_alias(id) {
+        let origin = crate::storage::secrets::requested_minimax_origin(
+            id,
+            params["expected_origin"].as_str(),
+        )
+        .map_err(|_| {
+            (
+                "invalid_params",
+                "Matching MiniMax expected_origin required",
+            )
+        })?;
+        crate::storage::secrets::minimax_origin_slot(&origin)
+            .map_err(|_| ("invalid_params", "Invalid MiniMax origin"))?
+    } else {
+        id.to_owned()
+    };
     Ok(Some(context::Expectation {
         kind: kind.into(),
-        id: id.into(),
+        id,
         revision,
     }))
 }

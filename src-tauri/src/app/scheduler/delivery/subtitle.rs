@@ -38,9 +38,7 @@ pub(crate) fn release_subtitle_runtime(
     if paused && rt.paused_caption_job_id.is_none() && !dismissed_early {
         rt.paused_caption_job_id = Some(job_id.to_owned());
     }
-    if rt.manual_grant.as_deref() == Some(job_id) {
-        rt.manual_grant = None;
-    }
+    rt.clear_manual_grant_for(job_id);
     rt.manual_batch_jobs.remove(job_id);
     paused
 }

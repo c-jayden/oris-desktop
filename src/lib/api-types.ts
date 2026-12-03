@@ -524,6 +524,7 @@ export interface Snapshot {
     string,
     {
       verified?: boolean
+      destination_origin?: string | null
       configured: boolean
       origin: string
       revision: number

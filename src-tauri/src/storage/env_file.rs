@@ -362,66 +362,6 @@ pub(crate) fn legacy_document(
 }
 
 impl EnvStore {
-    /// Strict allowlist of launch-environment variables accepted by the isolated Service host.
-    /// Ambient OS variables and unknown `ORIS_*` keys are never imported.
-    pub fn is_supported_process_override(key: &str) -> bool {
-        if crate::storage::config::ENV_FIELDS
-            .iter()
-            .any(|(allowed, _)| *allowed == key)
-        {
-            return true;
-        }
-        if matches!(
-            key,
-            "ORIS_MINIMAX_API_KEY"
-                | "ORIS_MINIMAX_CN_API_KEY"
-                | "ORIS_MINIMAX_GLOBAL_API_KEY"
-                | "ORIS_MINIMAX_CUSTOM_API_KEY"
-                | "ORIS_OPENAI_TTS_API_KEY"
-                | "ORIS_SUMMARY_API_KEY"
-                | "ORIS_SUMMARY_FALLBACK_API_KEY"
-                | "ORIS_CALENDAR_ICS_URL"
-        ) {
-            return true;
-        }
-        if let Some(middle) = key
-            .strip_prefix("ORIS_MAIL_")
-            .and_then(|rest| rest.strip_suffix("_PASSWORD"))
-        {
-            return !middle.is_empty()
-                && middle
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_');
-        }
-        false
-    }
-
-    pub fn filter_process_overrides<I, K, V>(vars: I) -> BTreeMap<String, String>
-    where
-        I: IntoIterator<Item = (K, V)>,
-        K: AsRef<str>,
-        V: AsRef<str>,
-    {
-        let mut out = BTreeMap::new();
-        for (k, v) in vars {
-            let key = k.as_ref();
-            let val = v.as_ref();
-            if Self::is_supported_process_override(key)
-                && !val.trim().is_empty()
-                && val.len() <= 32768
-                && !val.chars().any(char::is_control)
-            {
-                out.insert(key.to_owned(), val.to_owned());
-            }
-        }
-        out
-    }
-
-    #[allow(dead_code)]
-    pub fn capture_process_overrides() -> BTreeMap<String, String> {
-        Self::filter_process_overrides(std::env::vars())
-    }
-
     pub fn open(root: &Path, process: BTreeMap<String, String>) -> Result<Arc<Self>, String> {
         Self::open_encoded(root, process, Encoding::platform())
     }
@@ -511,6 +451,48 @@ impl EnvStore {
     }
     pub fn file_value(&self, name: &str) -> Option<String> {
         self.active.lock().ok()?.get(name).cloned()
+    }
+    pub(crate) fn minimax_entry(
+        &self,
+        url: &str,
+    ) -> Result<(Option<String>, Option<&'static str>), String> {
+        let origin = super::secrets::minimax_origin(url)?;
+        let matches =
+            |url: &String| super::secrets::minimax_origin(url).is_ok_and(|bound| bound == origin);
+        let generic_allowed = match self.process.get("ORIS_MINIMAX_API_KEY_ORIGIN") {
+            Some(bound) => matches(bound),
+            None => {
+                origin == "https://api.minimaxi.com"
+                    && self
+                        .process
+                        .get("ORIS_MINIMAX_BASE_URL")
+                        .is_none_or(matches)
+            }
+        };
+        let process_key = self
+            .process
+            .get("ORIS_MINIMAX_API_KEY")
+            .filter(|_| generic_allowed)
+            .or_else(|| {
+                self.process.get("ORIS_MINIMAX_CUSTOM_API_KEY").filter(|_| {
+                    self.process
+                        .get("ORIS_MINIMAX_CUSTOM_API_KEY_ORIGIN")
+                        .is_some_and(matches)
+                })
+            })
+            .or_else(|| match origin.as_str() {
+                "https://api.minimaxi.com" => self.process.get("ORIS_MINIMAX_CN_API_KEY"),
+                "https://api.minimax.io" => self.process.get("ORIS_MINIMAX_GLOBAL_API_KEY"),
+                _ => None,
+            });
+        if let Some(key) = process_key {
+            return Ok((Some(key.clone()), Some("process_env")));
+        }
+        let slot = super::secrets::minimax_origin_slot(&origin)?;
+        let var = super::secrets::environment_name(&slot).ok_or("无效的 MiniMax 凭据槽")?;
+        let value = self.file_value(&var);
+        let source = value.as_ref().map(|_| "env_file");
+        Ok((value, source))
     }
     pub fn entry(&self, name: &str) -> (Option<String>, Option<&'static str>) {
         if let Some(value) = self.process.get(name) {

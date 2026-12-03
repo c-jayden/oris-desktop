@@ -5,18 +5,13 @@ import { Button } from "@/components/ui/button"
 import { BusyButton, TextField } from "../form-controls"
 import { ExternalLink } from "lucide-react"
 
-type CandidateInfo = {
-  configured?: boolean
-  origin?: string | null
-  revision?: number
-}
-
 type Props = {
   site: MiniMaxSite
   switching: boolean
   guided: boolean
   externalKey: boolean
-  candidate?: CandidateInfo | null
+  destination: string | null
+  canRestore: boolean
   origin?: string | null
   configured: boolean
   hasConfiguration: boolean
@@ -45,7 +40,8 @@ export function MinimaxKeyField({
   switching,
   guided,
   externalKey,
-  candidate,
+  destination,
+  canRestore,
   origin,
   configured,
   hasConfiguration,
@@ -77,12 +73,7 @@ export function MinimaxKeyField({
           <Button
             type="button"
             variant="outline"
-            disabled={
-              (switching ? candidate?.origin === "process_env" : externalKey) ||
-              saving ||
-              busyTest ||
-              busySite
-            }
+            disabled={externalKey || saving || busyTest || busySite}
             onClick={async (event) => {
               const input =
                 event.currentTarget.parentElement?.querySelector("input")
@@ -115,48 +106,41 @@ export function MinimaxKeyField({
           </Button>
         }
         action={
-          <Button asChild variant="ghost" size="sm">
-            <a
-              href={consoleLink}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={t("MiniMax 控制台（在默认浏览器中打开）")}
-              aria-disabled={busyConsole}
-              onClick={(event) => {
-                event.preventDefault()
-                if (!busyConsole) onOpenConsole()
-              }}
-            >
-              {t("获取密钥")}
-              <ExternalLink data-icon="inline-end" />
-            </a>
-          </Button>
+          site !== "custom" && (
+            <Button asChild variant="ghost" size="sm">
+              <a
+                href={consoleLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={t("MiniMax 控制台（在默认浏览器中打开）")}
+                aria-disabled={busyConsole}
+                onClick={(event) => {
+                  event.preventDefault()
+                  if (!busyConsole) onOpenConsole()
+                }}
+              >
+                {t("获取密钥")}
+                <ExternalLink data-icon="inline-end" />
+              </a>
+            </Button>
+          )
         }
         value={value}
         type="password"
         autoComplete="new-password"
-        disabled={
-          (switching ? candidate?.origin === "process_env" : externalKey) ||
-          busyTest ||
-          busySite ||
-          busySiteKey
-        }
+        disabled={externalKey || busyTest || busySite || busySiteKey}
         placeholder={
-          switching
-            ? candidate?.configured
+          origin === "unavailable" || origin === "legacy_pending"
+            ? t("已保存的密钥暂不可读")
+            : configured
               ? t("已配置，留空不修改")
               : t("粘贴 API Key")
-            : origin === "unavailable" || origin === "legacy_pending"
-              ? t("已保存的密钥暂不可读")
-              : configured
-                ? t("已配置，留空不修改")
-                : t("粘贴 API Key")
         }
         description={
-          switching
-            ? undefined
-            : externalKey
-              ? t("由外部配置管理，请修改配置后重启。")
+          externalKey
+            ? t("由外部配置管理，请修改配置后重启。")
+            : switching
+              ? undefined
               : guided
                 ? secret && !hasPasted
                   ? t("按回车保存")
@@ -184,12 +168,20 @@ export function MinimaxKeyField({
           }
         }}
       />
+      <p className="form-hint">
+        {destination
+          ? configured
+            ? t("密钥使用地址：{0}", [destination])
+            : t("请提供用于 {0} 的 API Key。", [destination])
+          : t("服务地址无效")}
+      </p>
       {pasteHint && (
         <p role="status" className="form-hint">
           {pasteHint}
         </p>
       )}
-      {!switching &&
+      {canRestore &&
+        !switching &&
         (origin === "unavailable" || origin === "legacy_pending") && (
           <BusyButton
             variant="outline"

@@ -1320,13 +1320,6 @@ pub fn parse_ics_today(
         }
     }
 
-    // Candidate dates in the event's own calendar: yesterday, today, tomorrow cover both
-    // cross-midnight events and cross-timezone offset shifts cleanly.
-    let candidate_dates: Vec<NaiveDate> = [today.pred_opt(), Some(today), today.succ_opt()]
-        .into_iter()
-        .flatten()
-        .collect();
-
     let mut events = Vec::new();
     let mut seen_keys: HashSet<(String, i64, i64)> = HashSet::new();
 
@@ -1382,7 +1375,11 @@ pub fn parse_ics_today(
                     }
                 }
             }
-            ParsedTime::Instant { utc: start_utc, .. } => {
+            ParsedTime::Instant {
+                utc: start_utc,
+                origin,
+                ..
+            } => {
                 let event_dur = match ev.dtend {
                     Some(ParsedTime::Instant { utc: end_utc, .. }) if end_utc > start_utc => {
                         let d = end_utc - start_utc;
@@ -1398,18 +1395,45 @@ pub fn parse_ics_today(
                 let mut instances: Vec<(DateTime<Utc>, DateTime<Utc>)> = Vec::new();
 
                 if let Some(rule) = ev.rrule.as_deref() {
-                    for cand in &candidate_dates {
-                        for projected_start in
-                            expand_rrule_on_date(rule, start, *cand, local_offset)
+                    let event_date = |ms| {
+                        let dt = DateTime::from_timestamp_millis(ms)?;
+                        Some(match origin {
+                            TimeOrigin::Utc => dt.date_naive(),
+                            TimeOrigin::Iana(tz) => dt.with_timezone(&tz).date_naive(),
+                            TimeOrigin::Floating => dt.with_timezone(&local_offset).date_naive(),
+                        })
+                    };
+                    // A start can overlap today until its duration has elapsed, even across time zones.
+                    let (Some(first), Some(last)) = (
+                        event_date(day_start - event_dur.num_milliseconds() + 1),
+                        event_date(day_end),
+                    ) else {
+                        continue;
+                    };
+                    let lookback_days = (last - first.max(origin_date)).num_days();
+                    for days_back in 0..=lookback_days {
+                        let cand = last - ChronoDuration::days(days_back);
+                        let mut covers_midnight = false;
+                        for projected_start in expand_rrule_on_date(rule, start, cand, local_offset)
                         {
-                            if parsed_time_matches_instant(&ev.exdates, *cand, projected_start)
+                            if parsed_time_matches_instant(&ev.exdates, cand, projected_start)
                                 || uid_overrides.is_some_and(|list| {
-                                    parsed_time_matches_instant(list, *cand, projected_start)
+                                    parsed_time_matches_instant(list, cand, projected_start)
                                 })
                             {
                                 continue;
                             }
-                            instances.push((projected_start, projected_start + event_dur));
+                            let projected_end = projected_start + event_dur;
+                            if projected_end.timestamp_millis() > day_start
+                                && projected_start.timestamp_millis() <= day_end
+                            {
+                                covers_midnight |= projected_start.timestamp_millis() < day_start;
+                                instances.push((projected_start, projected_end));
+                            }
+                        }
+                        // Earlier occurrences of this series end sooner and add no busy time today.
+                        if covers_midnight {
+                            break;
                         }
                     }
                 } else {
@@ -1456,6 +1480,26 @@ pub fn parse_ics_today(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multiday_weekly_event_guards_its_third_day_and_expires_at_midnight() {
+        let ics = concat!(
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:on-call\nSUMMARY:On call\n",
+            "DTSTART;TZID=Asia/Shanghai:20260105T090000\nDURATION:PT63H\n",
+            "RRULE:FREQ=WEEKLY;BYDAY=MO\nEND:VEVENT\nEND:VCALENDAR",
+        );
+        let shanghai = FixedOffset::east_opt(8 * 3600).unwrap();
+        let now = shanghai.with_ymd_and_hms(2026, 1, 14, 12, 0, 0).unwrap();
+        let events = parse_ics_today(ics, now.date_naive(), shanghai, now.timestamp_millis());
+        assert_eq!(events.len(), 1);
+        assert!(events[0].in_progress);
+
+        let end = shanghai.with_ymd_and_hms(2026, 1, 15, 0, 0, 0).unwrap();
+        assert_eq!(events[0].end_ms, end.timestamp_millis());
+        assert!(
+            parse_ics_today(ics, end.date_naive(), shanghai, end.timestamp_millis()).is_empty()
+        );
+    }
 
     #[test]
     fn normalize_ics_url_accepts_https_webcal_and_rejects_unsafe_schemes() {

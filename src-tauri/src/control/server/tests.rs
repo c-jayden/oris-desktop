@@ -5,6 +5,31 @@ fn local_credential_comparison_handles_missing_and_changed_bytes() {
     assert!(!super::same_token("owner-fixture", ""));
 }
 
+#[test]
+fn minimax_control_writes_compare_the_revision_for_the_requested_origin() {
+    use super::*;
+    for method in ["secrets.set", "secrets.remove"] {
+        let mut request = Request {
+            jsonrpc: "2.0".into(),
+            id: json!(1),
+            method: method.into(),
+            params: json!({"name":"minimax", "expected_origin":"https://fixture-a.example:443/v1"}),
+            request_key: None,
+            expected_revision: Some(7),
+        };
+        let expected = configuration_expectation(&request).unwrap().unwrap();
+        assert_eq!(
+            expected.id,
+            crate::storage::secrets::minimax_origin_slot("https://fixture-a.example").unwrap()
+        );
+        assert_eq!(expected.revision, 7);
+        request.params = json!({"name":"minimax"});
+        assert!(configuration_expectation(&request).is_err());
+        request.params = json!({"name":"minimax_cn","expected_origin":"https://fixture-b.example"});
+        assert!(configuration_expectation(&request).is_err());
+    }
+}
+
 #[tokio::test]
 async fn mcp_write_tools_succeed_against_real_control_server_and_history_lock_redacts_presence_and_replay(
 ) {
@@ -961,7 +986,7 @@ async fn process_env_ics_override_boot_then_unset_reboot_restores_legacy_subscri
     }
 
     // Boot #1: started with temporary launch-env override B (and an unrelated OS var that must be filtered out).
-    let filtered = EnvStore::filter_process_overrides([
+    let filtered = crate::storage::config::filter_process_overrides([
         ("ORIS_CALENDAR_ICS_URL", temp_b),
         ("UNRELATED_SHELL_SECRET", "must-ignore"),
     ]);

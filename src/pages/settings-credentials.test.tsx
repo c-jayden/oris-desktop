@@ -81,7 +81,8 @@ it("preserves literal credential input, clears it after success and leaves blank
     expect(api.secret).toHaveBeenCalledWith(
       "minimax",
       " fixture ' quote $value \\ key ",
-      0
+      0,
+      previewSnapshot.settings.speech.base_url
     )
   )
   await waitFor(() => expect(input).toHaveValue(""))

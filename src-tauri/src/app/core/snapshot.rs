@@ -21,7 +21,7 @@ impl Core {
         let playback = rt.playback.clone();
         let diagnostics = json!({"host":self.host.status(),"host_errors":rt.host_errors,"stopping":rt.stopping,"api_bound":rt.api_bound,"api_addresses":rt.api_bound.as_ref().filter(|s|s.host=="0.0.0.0").map(|s|crate::platform::network::addresses(s.port)).unwrap_or_default(),"api_running":rt.api_running,"api_error":rt.api_error,"sms":rt.sms_access,"notification_access":rt.notification_access,"mail":rt.mail,"env_loaded":self.env_path.as_ref().is_some_and(|p|p.is_file()),"env_path":self.env_path.as_ref().map(|p|p.display().to_string())});
         drop(rt);
-        let credential_status = self.provider_status().await?;
+        let credential_status = self.provider_status_for(&settings.speech).await?;
         let mut sources = self.db.sources().await?;
         for s in &mut sources {
             if s.kind == "webhook" {
@@ -148,7 +148,12 @@ impl Core {
         }
         #[cfg(all(windows, feature = "isolated-release"))]
         {
-            value["configuration"] = json!({"store":"files","config_path":self.data_dir.join("config.toml"),"env_path":crate::storage::env_file::global()?.data_path(),"env_storage":"windows_dpapi","log_path":self.log_dir,"overrides":config::environment_overrides(),"legacy_migration":{"attempted":false,"pending":0,"available":false,"error":"Windows migration adapter is not verified"},"client_theme_pending":self.db.files.as_ref().is_some_and(|files|files.theme_pending())});
+            let files = self
+                .db
+                .files
+                .as_ref()
+                .ok_or("Managed configuration is unavailable")?;
+            value["configuration"] = json!({"store":"files","config_path":self.data_dir.join("config.toml"),"env_path":files.env.data_path(),"env_storage":"windows_dpapi","log_path":self.log_dir,"overrides":config::environment_overrides(),"legacy_migration":{"attempted":false,"pending":0,"available":false,"error":"Windows migration adapter is not verified"},"client_theme_pending":files.theme_pending()});
         }
         if !include_content {
             value["query_contract"] = json!("paged-v1");
@@ -172,10 +177,11 @@ impl Core {
             .tts_billing_blocked
             .as_ref()
             .map(|(_, reason)| reason.clone()));
-        value["minimax_credentials"] = json!({"minimax":credential_status["minimax"], "minimax_cn":credential_status["minimax_cn"], "minimax_global":credential_status["minimax_global"]});
+        value["minimax_credentials"] = json!({"minimax":credential_status["minimax"], "minimax_cn":credential_status["minimax_cn"], "minimax_global":credential_status["minimax_global"],"minimax_custom":credential_status["minimax_custom"]});
         for site in ["cn", "global", "original"] {
             let mut candidate = settings.clone();
             candidate.speech = settings.speech.for_site(site)?;
+            candidate.speech.provider = "minimax".into();
             let slot = candidate.speech.credential();
             if credential_status[slot]["configured"] == true {
                 value["minimax_credentials"][slot]["verified"] =
@@ -206,6 +212,7 @@ impl Core {
             value["onboarding"] = json!({});
             value["counts"] = json!({"unspoken":0,"queued":0,"total":0});
             value["calendar_ics_host"] = json!(null);
+            value["minimax_credentials"] = json!({});
             if let Some(presence) = value["presence"].as_object_mut() {
                 presence.insert("next_meeting_title".into(), json!(null));
                 presence.insert("next_meeting_start_ms".into(), json!(null));

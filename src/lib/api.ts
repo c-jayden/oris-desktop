@@ -161,13 +161,17 @@ export const api = {
       options,
     }),
   recheckNotifications: () => command<void>("recheck_notifications"),
-  removeSecret: (name: string, revision = 0) =>
+  removeSecret: (name: string, revision = 0, expected_origin?: string) =>
     command<{
       configured: boolean
       origin: string
       revision: number
       settings_revision?: number
-    } | void>("remove_secret_revision", { name, revision }),
+    } | void>("remove_secret_revision", {
+      name,
+      revision,
+      ...(expected_origin ? { expected_origin } : {}),
+    }),
   openLogs: () => command<void>("open_logs_folder"),
   openConfig: () => command<void>("open_config_folder"),
   clearOverride: (variable: string, expected_revision?: number) =>

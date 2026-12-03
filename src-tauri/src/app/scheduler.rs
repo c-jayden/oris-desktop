@@ -110,7 +110,7 @@ async fn fail_active(core: &Core, id: &str, generation: u64, error: String) -> R
     core.player.stop_now();
     rt.generation = rt.generation.wrapping_add(1);
     rt.playback = Playback::default();
-    rt.manual_grant = None;
+    rt.clear_manual_grant_for(id);
     core.db
         .edit_job(id, move |job| {
             if !job.terminal() && !job.handled {

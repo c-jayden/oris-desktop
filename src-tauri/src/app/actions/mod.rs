@@ -91,13 +91,6 @@ pub async fn update_settings(core: App<'_>, patch: Value) -> Result<Value, Strin
     }
     Ok(settings.api_value())
 }
-pub async fn provider_write(
-    core: App<'_>,
-    name: String,
-    value: Option<String>,
-) -> Result<Value, String> {
-    provider_write_for_origin(core, name, value, None).await
-}
 pub async fn provider_write_for_origin(
     core: App<'_>,
     name: String,
@@ -135,7 +128,8 @@ pub async fn provider_write_for_origin(
     {
         let origin_bound_slot =
             matches!(name.as_str(), "tts_openai" | "summary" | "summary_fallback");
-        let touches_settings = origin_bound_slot || name == "calendar_ics";
+        let minimax = crate::storage::secrets::is_minimax_alias(&name);
+        let touches_settings = origin_bound_slot || name == "calendar_ics" || minimax;
         // Hold settings_control across origin check, staged secret write, and atomic origin/legacy commit
         // so concurrent URL updates or mid-commit failures can never attach a key to the wrong host.
         let _settings_guard = if touches_settings {
@@ -186,17 +180,33 @@ pub async fn provider_write_for_origin(
             .as_ref()
             .map(|(s, _)| s.clone())
             .or(prepared_calendar_clear);
-        let expected = super::context::expected_configuration("credential", &name);
-        let status = core
-            .db
-            .write_provider_with_settings(
+        let status = if minimax {
+            let origin = crate::storage::secrets::requested_minimax_origin(
                 &name,
-                value.clone(),
-                expected,
-                next_settings,
-                bound_origin,
-            )
-            .await?;
+                expected_origin.as_deref(),
+            )?;
+            let settings = core.settings.read().await;
+            let target = settings
+                .speech
+                .minimax_url_for_slot(&name)
+                .ok_or("无对应的 MiniMax 服务地址")?;
+            if crate::storage::secrets::minimax_origin(target)? != origin {
+                return Err(
+                    "CONFIGURATION_CONFLICT: MiniMax 服务地址已变更，请重新加载后保存".into(),
+                );
+            }
+            drop(settings);
+            let slot = crate::storage::secrets::minimax_origin_slot(&origin)?;
+            let expected = super::context::expected_configuration("credential", &slot);
+            core.db
+                .write_minimax_credential(&origin, value, expected)
+                .await?
+        } else {
+            let expected = super::context::expected_configuration("credential", &name);
+            core.db
+                .write_provider_with_settings(&name, value, expected, next_settings, bound_origin)
+                .await?
+        };
         if let Some((_, next_origin)) = prepared_origin {
             core.apply_provider_origin_in_memory_locked(&name, next_origin)
                 .await;
@@ -230,12 +240,6 @@ pub async fn save_secret_for_origin(
         .await
         .map(|_| ())
 }
-pub async fn remove_secret(core: App<'_>, name: String) -> Result<(), String> {
-    provider_write_for_origin(core, name, None, None)
-        .await
-        .map(|_| ())
-}
-
 pub async fn create_source(core: App<'_>, name: String, kind: String) -> Result<Value, String> {
     core.require_history_unlocked().await?;
     core.create_source(name, kind).await
@@ -289,10 +293,8 @@ pub async fn preview_reminders_from_text(
     batch_id: String,
 ) -> Result<Value, String> {
     core.require_history_unlocked().await?;
-    let settings = core.settings.read().await.clone();
     let result = crate::integrations::services::draft_reminders(
-        &settings.summary,
-        &settings.output_language,
+        core.snapshot_summary_auth(None),
         text,
         clarification,
         timezone,
@@ -555,10 +557,21 @@ pub async fn get_available_voices(
     refresh: Option<bool>,
 ) -> Result<Vec<crate::integrations::services::Voice>, String> {
     core.require_history_unlocked().await?;
-    let settings = core.settings.read().await.clone();
-    let config = settings.speech.clone();
-    let voices =
-        crate::integrations::services::available_voices(&config, refresh.unwrap_or(false)).await?;
+    let auth = core
+        .snapshot_speech_auth_with_transform(|settings| {
+            settings.speech.provider = "minimax".into();
+            Ok(())
+        })
+        .await
+        .map_err(|error| error.message)?;
+    let settings = &auth.settings;
+    let config = &settings.speech;
+    let voices = crate::integrations::services::available_voices(
+        config,
+        &auth.secret,
+        refresh.unwrap_or(false),
+    )
+    .await?;
     core.require_history_unlocked().await?;
     let res = {
         let current = core.settings.read().await;
@@ -662,7 +675,7 @@ pub async fn authorize_secret(core: App<'_>, name: String) -> Result<(), String>
         }
         #[cfg(not(all(target_os = "macos", feature = "isolated-release")))]
         {
-            secrets::authorize_secret(&name)
+            crate::storage::secrets::authorize_secret(&name)
         }
     })
     .await

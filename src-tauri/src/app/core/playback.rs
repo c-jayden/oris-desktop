@@ -27,9 +27,7 @@ impl Core {
                 self.stop_if_active(&id).await?;
                 let mut rt = self.runtime.lock().await;
                 rt.manual_batch_jobs.remove(&id);
-                if rt.manual_grant.as_deref() == Some(&id) {
-                    rt.manual_grant = None;
-                }
+                rt.clear_manual_grant_for(&id);
                 self.db
                     .edit_job(&id, |job| {
                         job.ready_at = now_ms() + 600_000;
@@ -274,7 +272,7 @@ impl Core {
             native::hide_caption();
             rt.generation = rt.generation.wrapping_add(1);
             rt.playback = Playback::default();
-            rt.manual_grant = None;
+            rt.clear_manual_grant_for(id);
             rt.user_paused = false;
         }
         Ok(())

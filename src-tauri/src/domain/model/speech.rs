@@ -285,6 +285,16 @@ impl SpeechSettings {
             Some(_) => "minimax_custom",
         }
     }
+
+    pub fn minimax_url_for_slot(&self, slot: &str) -> Option<&str> {
+        match slot {
+            "minimax" => Some(self.original_endpoint.as_deref().unwrap_or(&self.base_url)),
+            "minimax_cn" => Some("https://api.minimaxi.com/v1/t2a_v2"),
+            "minimax_global" => Some("https://api.minimax.io/v1/t2a_v2"),
+            "minimax_custom" if self.credential() == slot => Some(&self.base_url),
+            _ => None,
+        }
+    }
 }
 impl Default for SpeechSettings {
     fn default() -> Self {

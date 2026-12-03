@@ -188,6 +188,21 @@ fn vip_bypass_quiet_breaks_quiet_hours_for_urgent_only_and_never_bypasses_lock_o
 }
 
 #[test]
+fn calendar_meeting_guard_blocks_speech_and_allows_subtitle_fallback() {
+    let (mut settings, mut runtime) = present();
+    settings.calendar_enabled = true;
+    settings.calendar_meeting_guard = true;
+    settings.caption_mode = "when_muted_or_unavailable".into();
+    runtime.presence.calendar_busy = true;
+
+    assert!(gate(&settings, &runtime, &job(false), false).is_some());
+    assert!(super::core::subtitle_fallback_notice(&settings, &runtime, false).is_some());
+
+    settings.calendar_meeting_guard = false;
+    assert!(gate(&settings, &runtime, &job(false), false).is_none());
+}
+
+#[test]
 fn absence_revokes_grants_without_unmuting() {
     let (settings, mut runtime) = present();
     runtime.muted = true;

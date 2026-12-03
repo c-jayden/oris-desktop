@@ -10,15 +10,18 @@ use classification::{analyze_with_fallback, MailAnalysisError};
 use http::{client, endpoint, request_json, request_json_detailed};
 #[cfg(test)]
 use speech::speech_payload;
-pub use speech::{synthesize_for_settings, test_minimax, test_openai_tts};
+pub use speech::{
+    is_supported_provider as is_supported_speech_provider, synthesize_for_settings, test_minimax,
+    test_openai_tts,
+};
 
 #[cfg(test)]
-use crate::domain::model::EventRecord;
+use crate::domain::model::{EventRecord, SpeechSettings};
 #[path = "voices.rs"]
 mod voices;
 pub use voices::{available_voices, Voice};
 // Call MiniMax for audio and the configured AI service for message summaries.
-use crate::domain::model::{SpeechSettings, SummarySettings};
+use crate::domain::model::SummarySettings;
 use crate::domain::summary_retry::{FailureKind, SummaryFailure};
 use crate::storage::secrets::get_secret;
 use reqwest::{Client, Url};

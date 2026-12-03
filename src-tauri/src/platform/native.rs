@@ -380,6 +380,7 @@ pub fn open_settings(pane: &str) -> Result<(), String> {
     {
         let suffix = match pane {
             "camera" => "Privacy_Camera",
+            "calendar" => "Privacy_Calendars",
             "microphone" => "Privacy_Microphone",
             "accessibility" => "Privacy_Accessibility",
             "input_monitoring" => "Privacy_ListenEvent",
@@ -610,6 +611,61 @@ pub fn set_caption_action_callback(
     }
     unsafe {
         oris_caption_set_action_callback(callback);
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CalendarEvent {
+    pub id: String,
+    pub title: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub all_day: bool,
+    pub in_progress: bool,
+    pub calendar: String,
+}
+
+pub fn calendar_permission() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn oris_calendar_permission() -> *mut std::ffi::c_char;
+        }
+        unsafe { ffi::take_json(oris_calendar_permission()) }
+            .ok()
+            .and_then(|v| v.get("status").and_then(Value::as_str).map(str::to_owned))
+            .unwrap_or_else(|| "denied".into())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "unsupported".into()
+    }
+}
+
+pub fn request_calendar_permission() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        unsafe extern "C" {
+            fn oris_request_calendar_permission();
+        }
+        oris_request_calendar_permission();
+    }
+}
+
+pub fn calendar_today_events() -> Vec<CalendarEvent> {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn oris_calendar_today_events() -> *mut std::ffi::c_char;
+        }
+        unsafe { ffi::take_json(oris_calendar_today_events()) }
+            .ok()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Vec::new()
     }
 }
 

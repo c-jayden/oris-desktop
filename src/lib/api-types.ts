@@ -23,10 +23,12 @@ export type PresenceAction =
   | "forget"
   | "unlock_identity"
   | "request_camera"
+  | "request_calendar"
   | "request_accessibility"
   | "request_input_monitoring"
   | "open_input_monitoring_settings"
   | "open_camera_settings"
+  | "open_calendar_settings"
   | "open_accessibility_settings"
   | "open_full_disk_settings"
   | "request_notifications"
@@ -194,6 +196,10 @@ export interface Settings {
   pause_during_camera?: boolean
   respect_system_focus?: boolean
   require_headphones?: boolean
+  calendar_enabled?: boolean
+  calendar_meeting_guard?: boolean
+  calendar_pre_meeting_minutes?: number
+  morning_briefing_enabled?: boolean
   retention_days: number
   merge_window_seconds: number
   idle_seconds: number
@@ -407,6 +413,10 @@ export interface Presence {
   output_device_available?: boolean
   focus_active?: boolean
   focus_status?: string
+  calendar_busy?: boolean
+  calendar_status?: string
+  next_meeting_title?: string | null
+  next_meeting_start_ms?: number | null
   state: string
   identity_valid: boolean
   identity_expires_at: number | null

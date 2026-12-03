@@ -1,5 +1,12 @@
-//! Advance queued speech through eligibility checks, synthesis and playback checkpoints.
+//! Advance queued speech through eligibility checks, synthesis, and playback checkpoints.
+mod active;
+mod prefetch;
+mod subtitle;
+
 use super::*;
+use active::tick_active_playback;
+use prefetch::spawn_next_part_prefetch;
+use subtitle::deliver_subtitle_only;
 
 fn source_allows_speech(source: &Source, kind: &str) -> bool {
     source.enabled
@@ -25,94 +32,6 @@ pub(super) fn speech_with_welcome(settings: &Settings, welcome: bool, text: &str
         format!("欢迎回来，{name}。")
     };
     format!("{greeting}\n{text}")
-}
-
-fn subtitle_duration_ms(language: &str, text: &str) -> u64 {
-    let chars = text.chars().count() as u64;
-    if language == "en" {
-        (chars.saturating_mul(75) + 3_000).clamp(4_500, 12_000)
-    } else {
-        (chars.saturating_mul(180) + 3_000).clamp(4_500, 12_000)
-    }
-}
-
-async fn deliver_subtitle_only(
-    core: &Arc<Core>,
-    settings: &Settings,
-    job: &Job,
-    notice: &str,
-) -> Result<(), String> {
-    let duration_ms = subtitle_duration_ms(&settings.output_language, &job.text);
-    {
-        let mut rt = core.runtime.lock().await;
-        rt.caption_job_id = Some(job.id.clone());
-    }
-    let notice_owned = notice.to_owned();
-    core.db
-        .edit_job(&job.id, move |j| {
-            if !j.terminal() && !j.handled {
-                j.delivery_mode = Some("subtitle_only".into());
-                j.error = None;
-                j.wait_reason = Some(notice_owned.clone());
-            }
-            Ok(())
-        })
-        .await?;
-    native::show_caption(
-        &job.id,
-        &job.source_name,
-        &job.text,
-        true,
-        Some(notice),
-        job.kind == "reminder",
-        duration_ms,
-    );
-    let _ = core
-        .db
-        .record_usage(
-            "caption".into(),
-            "subtitle_only".into(),
-            job.text.chars().count() as u64,
-            0,
-            0,
-            0,
-        )
-        .await;
-    core.changed();
-    let started = Instant::now();
-    let mut dismissed_early = false;
-    while started.elapsed() < Duration::from_millis(duration_ms) {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        if core.is_stopping() || native::snapshot()["locked"].as_bool().unwrap_or(true) {
-            native::hide_caption();
-            core.runtime.lock().await.caption_job_id = None;
-            return Ok(());
-        }
-        let still_active = core.runtime.lock().await.caption_job_id.as_deref() == Some(&job.id);
-        if !still_active {
-            dismissed_early = true;
-            break;
-        }
-        if let Ok(latest) = core.db.job(&job.id).await {
-            if latest.terminal() || latest.handled || latest.deleted {
-                dismissed_early = true;
-                break;
-            }
-        }
-    }
-    {
-        let mut rt = core.runtime.lock().await;
-        if rt.caption_job_id.as_deref() == Some(&job.id) {
-            rt.caption_job_id = None;
-        }
-        rt.manual_grant = None;
-        rt.manual_batch_jobs.remove(&job.id);
-    }
-    if !dismissed_early {
-        let _ = core.db.complete_job(&job.id).await?;
-    }
-    core.changed();
-    Ok(())
 }
 
 pub(super) async fn delivery_loop(core: Arc<Core>) {
@@ -224,144 +143,8 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         let rt = core.runtime.lock().await;
         (rt.playback.job_id.clone(), rt.generation)
     };
-    // An active utterance is rechecked before the worker considers another queued job.
     if let Some(id) = active {
-        let job = match core.db.job(&id).await {
-            Ok(job) => job,
-            Err(_) => {
-                core.stop_if_active(&id).await?;
-                return Ok(());
-            }
-        };
-        if !core.db.notification_playback_allowed(&job).await?
-            || !core.db.valid_replay(&job).await?
-        {
-            core.stop_if_active(&id).await?;
-            return Ok(());
-        }
-        if (job.requires_output_language() && job.output_language != settings.output_language)
-            || job.terminal()
-            || job.handled
-            || (job.kind == "briefing" && !core.db.validate_briefing(&id).await?)
-        {
-            core.stop_if_active(&id).await?;
-            return Ok(());
-        }
-        let source = core.db.source(&job.source_id).await.ok();
-        let mut rt = core.runtime.lock().await;
-        if rt.user_paused {
-            core.player.pause()?;
-            rt.playback.status = "paused".into();
-            drop(rt);
-            core.db
-                .edit_job(&id, |j| {
-                    if !j.terminal() {
-                        j.status = "paused".into();
-                    }
-                    Ok(())
-                })
-                .await?;
-            return Ok(());
-        }
-        let reason = if source.as_ref().is_none_or(|s| !s.enabled) {
-            Some("来源已停用或删除".into())
-        } else {
-            gate(&settings, &rt, &job, false)
-        };
-        if let Some(reason) = reason {
-            drop(rt);
-            core.requeue_active(&reason).await?;
-            core.db.begin_backlog().await?;
-            return Ok(());
-        }
-        if job.expires_at.is_some_and(|at| at <= now_ms()) {
-            drop(rt);
-            core.stop_if_active(&id).await?;
-            core.db
-                .edit_job(&id, |j| {
-                    j.status = "expired".into();
-                    Ok(())
-                })
-                .await?;
-            return Ok(());
-        }
-        if rt.playback.status == "paused" {
-            if native::snapshot()["locked"].as_bool().unwrap_or(true) {
-                return Ok(());
-            }
-            core.db
-                .edit_job(&id, |j| {
-                    if j.status == "paused" {
-                        j.status = "playing".into();
-                    }
-                    Ok(())
-                })
-                .await?;
-            if let Err(error) = core.player.resume(settings.duck_other_audio) {
-                drop(rt);
-                fail_active(core, &id, active_generation, error).await?;
-                return Ok(());
-            }
-            rt.playback.status = "playing".into();
-        }
-        drop(rt);
-        let player = core.player.clone();
-        let audio = match tokio::task::spawn_blocking(move || player.status())
-            .await
-            .map_err(|e| e.to_string())
-            .and_then(|status| status)
-        {
-            Ok(audio) => audio,
-            Err(error) => {
-                fail_active(core, &id, active_generation, error).await?;
-                return Ok(());
-            }
-        };
-        let mut rt = core.runtime.lock().await;
-        if rt.playback.job_id.as_deref() != Some(&id) {
-            return Ok(());
-        }
-        rt.playback.elapsed_ms = audio.position_ms;
-        rt.playback.duration_ms = audio.duration_ms;
-        if audio.finished {
-            let part = rt.speech_part.take();
-            rt.playback = Playback::default();
-            let finished = if let Some((key, index)) = part {
-                core.db.speech_checkpoint(&id, &key, index, false).await?
-            } else {
-                true
-            };
-            if finished {
-                rt.manual_grant = None;
-                rt.manual_batch_jobs.remove(&id);
-            }
-            drop(rt);
-            if finished {
-                native::hide_caption();
-                let _ = core
-                    .db
-                    .edit_job(&id, |j| {
-                        if j.delivery_mode.is_none() {
-                            j.delivery_mode = Some("audio".into());
-                        }
-                        Ok(())
-                    })
-                    .await;
-                let _ = core.db.complete_job(&id).await?;
-            } else {
-                core.db
-                    .edit_job(&id, |j| {
-                        if !j.terminal() && !j.handled {
-                            j.status = "queued".into();
-                            j.wait_reason = Some("等待下一语音片段".into());
-                        }
-                        Ok(())
-                    })
-                    .await?;
-            }
-            core.changed();
-        }
-        return Ok(());
+        return tick_active_playback(core, &settings, id, active_generation).await;
     }
     // Select the next eligible job only after handling the current playback state.
     let mut jobs = core.db.pending_jobs().await?;
@@ -427,7 +210,12 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
                 || matches!(job.summary_mode.as_deref(), Some("original" | "fallback")))
         {
             if matches!(job.kind.as_str(), "mail_notice" | "mail_review" | "speak") {
-                update_wait(core,&job.id,Some("这条播报使用其他语言；切回原语言可继续，邮件回顾也可按当前语言重新检查范围".into())).await;
+                update_wait(
+                    core,
+                    &job.id,
+                    Some("这条播报使用其他语言；切回原语言可继续，邮件回顾也可按当前语言重新检查范围".into()),
+                )
+                .await;
                 continue;
             }
             core.db
@@ -758,48 +546,13 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
             );
         }
         if let Some(next_part) = next_part {
-            let prefetch_core = core.clone();
-            let job_id = job.id.clone();
-            core.spawn_background(async move {
-                if prefetch_core.is_stopping() {
-                    return;
-                }
-                if prefetch_core
-                    .db
-                    .speech_audio(&job_id, &next_part.key)
-                    .await
-                    .ok()
-                    .flatten()
-                    .is_some()
-                {
-                    return;
-                }
-                {
-                    let rt = prefetch_core.runtime.lock().await;
-                    if rt.generation != generation
-                        || rt.muted
-                        || rt.tts_billing_blocked.is_some()
-                        || rt.playback.job_id.as_deref() != Some(&job_id)
-                    {
-                        return;
-                    }
-                }
-                if let Ok(audio) = services::synthesize_for_settings(
-                    &prefetch_settings,
-                    &prefetch_settings.output_language,
-                    &next_part.text,
-                )
-                .await
-                {
-                    let still_same = prefetch_core.runtime.lock().await.generation == generation;
-                    if still_same {
-                        let _ = prefetch_core
-                            .db
-                            .cache_speech_audio(&job_id, &next_part.key, audio)
-                            .await;
-                    }
-                }
-            });
+            spawn_next_part_prefetch(
+                core,
+                prefetch_settings,
+                job.id.clone(),
+                generation,
+                next_part,
+            );
         }
         core.changed();
         return Ok(());

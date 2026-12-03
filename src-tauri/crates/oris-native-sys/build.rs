@@ -68,6 +68,7 @@ fn main() {
         println!("cargo:rerun-if-changed=../../native/Bridge.swift");
         println!("cargo:rerun-if-changed=../../native/CodeAlert.swift");
         println!("cargo:rerun-if-changed=../../native/CaptionHud.swift");
+        println!("cargo:rerun-if-changed=../../native/Calendar.swift");
         println!("cargo:rerun-if-changed=../../native/Camera.swift");
         println!("cargo:rerun-if-changed=../../native/Package.swift");
         println!("cargo:rerun-if-changed=../../native/Applications.swift");
@@ -341,6 +342,7 @@ fn build_macos() {
         .arg(tauri_dir.join("native/Package.swift"))
         .arg(tauri_dir.join("native/CodeAlert.swift"))
         .arg(tauri_dir.join("native/CaptionHud.swift"))
+        .arg(tauri_dir.join("native/Calendar.swift"))
         .arg("-o")
         .arg(&swift_archive));
     let object = out.join("FaceBridge.o");
@@ -400,6 +402,7 @@ fn build_macos() {
         "CoreImage",
         "CoreMedia",
         "CoreVideo",
+        "EventKit",
         "Security",
     ] {
         println!("cargo:rustc-link-lib=framework={framework}");

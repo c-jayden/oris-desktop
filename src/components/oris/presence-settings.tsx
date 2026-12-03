@@ -6,6 +6,7 @@ import {
   BusyButton,
   ChoiceField,
   NumberField,
+  Preference,
 } from "@/components/oris/form-controls"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -116,6 +117,19 @@ export function PresenceSettings({
             required
             description={t("摄像头辅助可确认你仍在场。锁屏后立即停止播报。")}
           />
+          <div className="mt-4">
+            <Preference
+              label={t("每日首次在场开场简报")}
+              description={t(
+                "每天首次回到电脑前时，用一句简短语音概括今日日程与待处理消息（每天最多一次）。"
+              )}
+              checked={snapshot.settings.morning_briefing_enabled ?? false}
+              disabled={pending.has("settings")}
+              onChange={(value) =>
+                void saveSettings({ morning_briefing_enabled: value })
+              }
+            />
+          </div>
         </div>
       )}
       {snapshot.capabilities?.input_activity === false && (

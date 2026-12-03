@@ -3,9 +3,10 @@ import { systemText, t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
 // Create and edit message sources: notifications, email, and external requests.
 import { AppPicker } from "@/components/oris/app-picker"
+import { MailConnectionFields } from "@/components/oris/source-editor/mail-connection-fields"
+import { SourceFilterFields } from "@/components/oris/source-editor/source-filter-fields"
 import {
   BusyButton,
-  ChoiceField,
   NumberField,
   Preference,
   TextField,
@@ -116,6 +117,11 @@ export function SourceEditor({
   const [mailbox, setMailbox] = useState(
     configString(source, "mailbox", "INBOX")
   )
+  const [authMode, setAuthMode] = useState<"password" | "xoauth2">(
+    configString(source, "auth_mode").toLowerCase() === "xoauth2"
+      ? "xoauth2"
+      : "password"
+  )
   const [secretEnv, setSecretEnv] = useState(configString(source, "secret_env"))
   const [password, setPassword] = useState("")
   const [credentialMode, setCredentialMode] = useState(
@@ -183,6 +189,7 @@ export function SourceEditor({
         port,
         username: username.trim(),
         mailbox: mailbox.trim(),
+        auth_mode: authMode === "xoauth2" ? "xoauth2" : "",
         credential_mode: credentialMode === "env" ? "reference" : "managed",
         secret_env: credentialMode === "env" ? secretEnv.trim() : "",
         include_keywords: words(includeKeywords),
@@ -600,79 +607,21 @@ export function SourceEditor({
                       data-form-section="connection"
                       hidden={editorSection !== "connection"}
                     >
-                      <ChoiceField
-                        label={t("授权码保存方式")}
-                        value={credentialMode}
-                        onChange={setCredentialMode}
-                        options={[
-                          {
-                            value: "keychain",
-                            label: snapshot.configuration
-                              ? t("在应用内填写（推荐）")
-                              : t("系统钥匙串（推荐）"),
-                          },
-                          {
-                            value: "env",
-                            label: t("引用已有环境变量（高级）"),
-                          },
-                        ]}
-                      />{" "}
-                      {credentialMode === "keychain" ? (
-                        <TextField
-                          label={t("授权码或应用密码")}
-                          value={password}
-                          disabled={
-                            source?.config.credential_origin === "process_env"
-                          }
-                          onChange={(event) => setPassword(event.target.value)}
-                          type="password"
-                          autoComplete="new-password"
-                          placeholder={
-                            source?.config.password_configured
-                              ? t("已配置，留空保留")
-                              : t("填写邮箱专用授权码")
-                          }
-                          description={
-                            source?.config.credential_origin === "process_env"
-                              ? t("由外部配置管理，请修改配置后重启。")
-                              : snapshot.configuration
-                                ? t(
-                                    "测试通过后才更新连接；留空保留现有授权码。"
-                                  )
-                                : t("填写邮箱提供的专用授权码。")
-                          }
-                        />
-                      ) : (
-                        <TextField
-                          label={t(".env 授权码变量")}
-                          value={secretEnv}
-                          onChange={(event) => setSecretEnv(event.target.value)}
-                          required
-                          pattern="ORIS_[A-Za-z0-9_]+"
-                          spellCheck={false}
-                          description={t(
-                            "例如 ORIS_WORK_MAIL_PASSWORD；可在本页切换保存方式。"
-                          )}
-                        />
-                      )}
-                      <TextField
-                        label={t("IMAP 服务器")}
-                        placeholder="imap.example.com"
-                        value={host}
-                        onChange={(event) => setHost(event.target.value)}
-                        required
-                        spellCheck={false}
-                        description={t(
-                          "填写邮箱服务商提供的 IMAP 地址，默认使用 TLS 端口 993。"
-                        )}
-                      />
-                      <NumberField
-                        label={t("TLS 端口")}
-                        value={port}
-                        onValueChange={setPort}
-                        min={1}
-                        max={65535}
-                        required
+                      <MailConnectionFields
+                        source={source}
+                        hasFileStore={Boolean(snapshot.configuration)}
+                        authMode={authMode}
+                        onAuthModeChange={setAuthMode}
+                        credentialMode={credentialMode}
+                        onCredentialModeChange={setCredentialMode}
+                        password={password}
+                        onPasswordChange={setPassword}
+                        secretEnv={secretEnv}
+                        onSecretEnvChange={setSecretEnv}
+                        host={host}
+                        onHostChange={setHost}
+                        port={port}
+                        onPortChange={setPort}
                       />
                     </div>
                   )}
@@ -683,87 +632,24 @@ export function SourceEditor({
                     data-form-section="advanced"
                     hidden={editorSection !== "advanced"}
                   >
-                    <FieldGroup>
-                      {kind === "mail" && (
-                        <>
-                          <TextField
-                            label={t("接收文件夹")}
-                            value={mailbox}
-                            onChange={(event) => setMailbox(event.target.value)}
-                            required
-                          />
-                        </>
-                      )}
-                      <div className="form-columns">
-                        <TextField
-                          label={t("只接收包含这些词的消息")}
-                          value={includeKeywords}
-                          onChange={(event) =>
-                            setIncludeKeywords(event.target.value)
-                          }
-                          placeholder={t("留空接收全部")}
-                          description={t("逗号分隔，命中任意一个即可")}
-                        />
-                        <TextField
-                          label={t("忽略包含这些词的消息")}
-                          value={excludeKeywords}
-                          onChange={(event) =>
-                            setExcludeKeywords(event.target.value)
-                          }
-                          placeholder={t("例如：促销，验证码")}
-                          description={t("忽略规则优先；原文保留为过滤记录")}
-                        />
-                      </div>
-                      <div className="form-columns">
-                        <TextField
-                          label={t("VIP 发送方（优先播报）")}
-                          value={vipSenders}
-                          onChange={(event) =>
-                            setVipSenders(event.target.value)
-                          }
-                          placeholder={t("例如：boss@corp.com，张三")}
-                          description={t(
-                            "命中发件人或标题时提升为紧急并跳过合并等待。"
-                          )}
-                        />
-                        <TextField
-                          label={t("静音发送方（静默过滤）")}
-                          value={mutedSenders}
-                          onChange={(event) =>
-                            setMutedSenders(event.target.value)
-                          }
-                          placeholder={t("例如：noreply@，广告群")}
-                          description={t(
-                            "本地直接静默过滤，不消耗 AI 摘要与语音额度。"
-                          )}
-                        />
-                      </div>
-                      <TextField
-                        label={t("紧急关键词（选填）")}
-                        value={urgentKeywords}
-                        onChange={(event) =>
-                          setUrgentKeywords(event.target.value)
-                        }
-                        placeholder={t("例如：部署失败，服务中断")}
-                        description={
-                          debounce
-                            ? t(
-                                "命中后优先播报合并结果；仍遵守过滤和播报规则。"
-                              )
-                            : t(
-                                "逗号分隔，命中后立即入队，不打断当前播放；仍遵守过滤、在场与勿扰规则。"
-                              )
-                        }
-                      />
-                      <Preference
-                        label={t("VIP 与紧急消息允许穿透定时勿扰")}
-                        description={t(
-                          "仅穿透定时勿扰时段；锁屏、离座、手动静音或系统静音时仍不会播报。"
-                        )}
-                        checked={vipBypassQuiet}
-                        onChange={setVipBypassQuiet}
-                      />
-                    </FieldGroup>
+                    <SourceFilterFields
+                      kind={kind}
+                      debounce={debounce}
+                      mailbox={mailbox}
+                      onMailboxChange={setMailbox}
+                      includeKeywords={includeKeywords}
+                      onIncludeKeywordsChange={setIncludeKeywords}
+                      excludeKeywords={excludeKeywords}
+                      onExcludeKeywordsChange={setExcludeKeywords}
+                      vipSenders={vipSenders}
+                      onVipSendersChange={setVipSenders}
+                      mutedSenders={mutedSenders}
+                      onMutedSendersChange={setMutedSenders}
+                      urgentKeywords={urgentKeywords}
+                      onUrgentKeywordsChange={setUrgentKeywords}
+                      vipBypassQuiet={vipBypassQuiet}
+                      onVipBypassQuietChange={setVipBypassQuiet}
+                    />
                   </div>
                 </FieldGroup>
               </Tabs>

@@ -203,7 +203,7 @@ pub fn validate(s: &Settings) -> Result<(), String> {
     if !matches!(s.server.host.as_str(), "127.0.0.1" | "0.0.0.0") || s.server.port == 0 {
         return Err("接口地址必须为 127.0.0.1 或 0.0.0.0，端口须大于零".into());
     }
-    if !matches!(s.speech.provider.as_str(), "minimax" | "openai") {
+    if !crate::integrations::services::is_supported_speech_provider(&s.speech.provider) {
         return Err("不支持的语音服务商".into());
     }
     if !matches!(
@@ -233,6 +233,9 @@ pub fn validate(s: &Settings) -> Result<(), String> {
         if profile.voice_id.len() > 256 || profile.voice_id.chars().any(char::is_control) {
             return Err("音色标识无效".into());
         }
+    }
+    if !matches!(s.calendar_pre_meeting_minutes, 0 | 5 | 10 | 15) {
+        return Err("会前提醒提前时间仅支持关闭、5、10 或 15 分钟".into());
     }
     if s.retention_days > 365
         || s.merge_window_seconds > 60

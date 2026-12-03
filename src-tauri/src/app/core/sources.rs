@@ -75,6 +75,7 @@ impl Core {
                     secret_env: "ORIS_IMAP_PASSWORD".into(),
                     credential_mode: "reference".into(),
                     credential_id: String::new(),
+                    ..Default::default()
                 };
                 let s = Source {
                     revision: 0,

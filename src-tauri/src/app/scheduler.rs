@@ -1,4 +1,5 @@
 // Start the Service workers; collection, AI preparation and audio delivery run independently.
+mod calendar;
 mod classification;
 mod delivery;
 #[path = "scheduler/mail.rs"]
@@ -59,6 +60,7 @@ pub fn start(core: Arc<Core>) -> Workers {
         handles: Vec::new(),
     };
     workers.push(core.spawn_background(presence_loop(core.clone())));
+    workers.push(core.spawn_background(calendar::calendar_loop(core.clone())));
     workers.push(core.spawn_background(delivery_loop(core.clone())));
     workers.push(core.spawn_background(summary_loop(core.clone())));
     workers.push(core.spawn_background(translation_loop(core.clone())));

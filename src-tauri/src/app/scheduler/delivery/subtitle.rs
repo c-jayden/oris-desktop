@@ -1,0 +1,90 @@
+//! Subtitle-only delivery path for caption-only mode and TTS billing fallback.
+use super::super::*;
+
+fn subtitle_duration_ms(language: &str, text: &str) -> u64 {
+    let chars = text.chars().count() as u64;
+    if language == "en" {
+        (chars.saturating_mul(75) + 3_000).clamp(4_500, 12_000)
+    } else {
+        (chars.saturating_mul(180) + 3_000).clamp(4_500, 12_000)
+    }
+}
+
+pub(super) async fn deliver_subtitle_only(
+    core: &Arc<Core>,
+    settings: &Settings,
+    job: &Job,
+    notice: &str,
+) -> Result<(), String> {
+    let duration_ms = subtitle_duration_ms(&settings.output_language, &job.text);
+    {
+        let mut rt = core.runtime.lock().await;
+        rt.caption_job_id = Some(job.id.clone());
+    }
+    let notice_owned = notice.to_owned();
+    core.db
+        .edit_job(&job.id, move |j| {
+            if !j.terminal() && !j.handled {
+                j.delivery_mode = Some("subtitle_only".into());
+                j.error = None;
+                j.wait_reason = Some(notice_owned.clone());
+            }
+            Ok(())
+        })
+        .await?;
+    native::show_caption(
+        &job.id,
+        &job.source_name,
+        &job.text,
+        true,
+        Some(notice),
+        job.kind == "reminder",
+        duration_ms,
+    );
+    let _ = core
+        .db
+        .record_usage(
+            "caption".into(),
+            "subtitle_only".into(),
+            job.text.chars().count() as u64,
+            0,
+            0,
+            0,
+        )
+        .await;
+    core.changed();
+    let started = Instant::now();
+    let mut dismissed_early = false;
+    while started.elapsed() < Duration::from_millis(duration_ms) {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if core.is_stopping() || native::snapshot()["locked"].as_bool().unwrap_or(true) {
+            native::hide_caption();
+            core.runtime.lock().await.caption_job_id = None;
+            return Ok(());
+        }
+        let still_active = core.runtime.lock().await.caption_job_id.as_deref() == Some(&job.id);
+        if !still_active {
+            dismissed_early = true;
+            break;
+        }
+        if let Ok(latest) = core.db.job(&job.id).await {
+            if latest.terminal() || latest.handled || latest.deleted {
+                dismissed_early = true;
+                break;
+            }
+        }
+    }
+    {
+        let mut rt = core.runtime.lock().await;
+        if rt.caption_job_id.as_deref() == Some(&job.id) {
+            rt.caption_job_id = None;
+        }
+        rt.manual_grant = None;
+        rt.manual_batch_jobs.remove(&job.id);
+    }
+    if !dismissed_early {
+        let _ = core.db.complete_job(&job.id).await?;
+    }
+    core.changed();
+    Ok(())
+}

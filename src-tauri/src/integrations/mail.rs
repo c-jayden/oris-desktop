@@ -189,13 +189,37 @@ pub struct MailBatch {
     pub has_more: bool,
 }
 
+struct XOAuth2Authenticator {
+    user: String,
+    access_token: String,
+}
+
+impl imap::Authenticator for XOAuth2Authenticator {
+    type Response = String;
+
+    fn process(&self, _data: &[u8]) -> Self::Response {
+        format!(
+            "user={}\x01auth=Bearer {}\x01\x01",
+            self.user, self.access_token
+        )
+    }
+}
+
 pub(crate) fn validate_config(config: &MailConfig) -> Result<(), String> {
     if config.id.trim().is_empty()
         || config.host.trim().is_empty()
         || config.username.trim().is_empty()
-        || config.mailbox.trim().is_empty()
+        || config.mailboxes().is_empty()
     {
         return Err("Mail source ID, host, username, and mailbox are required".into());
+    }
+    if !config.auth_mode.is_empty()
+        && !matches!(
+            config.auth_mode.to_ascii_lowercase().as_str(),
+            "password" | "xoauth2"
+        )
+    {
+        return Err("IMAP auth_mode must be password or xoauth2".into());
     }
     if config.port == 0
         || config.host.len() > 253
@@ -324,9 +348,19 @@ fn connect_authenticated(
         .read_greeting()
         .map_err(|error| protocol::classify("服务器问候", error))?;
     let inner = protocol::guarded("认证", || {
-        client
-            .login(&config.username, secret)
-            .map_err(|(error, _)| protocol::classify("认证", error))
+        if config.is_xoauth2() {
+            let auth = XOAuth2Authenticator {
+                user: config.username.clone(),
+                access_token: secret.to_owned(),
+            };
+            client
+                .authenticate("XOAUTH2", &auth)
+                .map_err(|(error, _)| protocol::classify("XOAUTH2 认证", error))
+        } else {
+            client
+                .login(&config.username, secret)
+                .map_err(|(error, _)| protocol::classify("认证", error))
+        }
     })?;
     Ok(Session {
         inner,
@@ -463,17 +497,24 @@ pub async fn test_with_secret(config: &MailConfig, mut secret: String) -> Result
         }
         let mut session = connection?;
         let result: Result<String, String> = protocol::guarded("邮箱测试", || {
-            protocol::examine(&mut session, &config.mailbox)?;
+            let folders = config.mailboxes();
+            for folder in &folders {
+                protocol::examine(&mut session, folder)?;
+            }
             let idle = session
                 .capabilities()
                 .map_err(|error| protocol::classify("查询服务器能力", error))?
                 .has_str("IDLE");
-            Ok(if idle {
+            let base = if idle {
                 "只读连接验证成功，支持 IDLE"
             } else {
                 "只读连接验证成功，使用定时轮询"
-            }
-            .to_string())
+            };
+            Ok(if folders.len() > 1 {
+                format!("{base}（已验证 {} 个文件夹）", folders.len())
+            } else {
+                base.to_string()
+            })
         });
         protocol::finish(&mut session, result.is_ok());
         result
@@ -504,7 +545,7 @@ pub async fn wait_for_change(
             let mut session = connect_with_interruptor(&config, Some(&interrupt))?;
             let result: Result<Option<bool>, String> = protocol::guarded("等待新邮件", || {
                 interrupt.check()?;
-                protocol::examine(&mut session, &config.mailbox)?;
+                protocol::examine(&mut session, &config.primary_mailbox())?;
                 let supports_idle = session
                     .capabilities()
                     .map_err(|error| protocol::classify("查询服务器能力", error))?
@@ -579,3 +620,37 @@ mod mime_decoding_tests;
 #[cfg(test)]
 #[path = "mail/original_deadline_tests.rs"]
 mod original_deadline_tests;
+
+#[cfg(test)]
+mod xoauth2_and_folder_tests {
+    use super::*;
+    use imap::Authenticator;
+
+    #[test]
+    fn xoauth2_sasl_payload_follows_rfc_7628_and_validates_auth_mode() {
+        let auth = XOAuth2Authenticator {
+            user: "alice@example.com".into(),
+            access_token: "ya29.token".into(),
+        };
+        assert_eq!(
+            auth.process(b""),
+            "user=alice@example.com\x01auth=Bearer ya29.token\x01\x01"
+        );
+
+        let mut cfg = MailConfig {
+            id: "mail-1".into(),
+            host: "imap.gmail.com".into(),
+            username: "alice@example.com".into(),
+            mailbox: "INBOX, Work，Alerts, INBOX".into(),
+            auth_mode: "xoauth2".into(),
+            ..Default::default()
+        };
+        assert!(validate_config(&cfg).is_ok());
+        assert!(cfg.is_xoauth2());
+        assert_eq!(cfg.mailboxes(), vec!["INBOX", "Work", "Alerts"]);
+        assert_eq!(cfg.primary_mailbox(), "INBOX");
+
+        cfg.auth_mode = "invalid_mode".into();
+        assert!(validate_config(&cfg).is_err());
+    }
+}

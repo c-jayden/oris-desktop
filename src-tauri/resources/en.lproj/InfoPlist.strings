@@ -1,1 +1,3 @@
 "NSCameraUsageDescription" = "ORIS briefly checks the camera on this device to confirm whether you are at the computer. Photos are not saved or uploaded.";
+"NSCalendarsUsageDescription" = "ORIS reads only today's calendar event titles and start/end times locally to pause speech during meetings and give pre-meeting reminders. Notes, attendees, and edits are never accessed.";
+"NSCalendarsFullAccessUsageDescription" = "ORIS reads only today's calendar event titles and start/end times locally to pause speech during meetings and give pre-meeting reminders. Notes, attendees, and edits are never accessed.";

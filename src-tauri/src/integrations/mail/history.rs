@@ -28,7 +28,7 @@ pub async fn history_index(
     tokio::task::spawn_blocking(move || {
         let mut session = connect(&config)?;
         let result = protocol::guarded("历史邮件范围检查", || {
-            let mailbox = protocol::examine(&mut session, &config.mailbox)?;
+            let mailbox = protocol::examine(&mut session, &config.primary_mailbox())?;
             let uid_validity = mailbox
                 .uid_validity
                 .filter(|v| *v > 0)
@@ -61,7 +61,7 @@ pub async fn history_messages(
     tokio::task::spawn_blocking(move || {
         let mut session = connect(&config)?;
         let result = protocol::guarded("历史邮件只读读取", || {
-            let mailbox = protocol::examine(&mut session, &config.mailbox)?;
+            let mailbox = protocol::examine(&mut session, &config.primary_mailbox())?;
             if mailbox.uid_validity != Some(validity) {
                 return Err("邮箱版本已改变，请重新检查日期范围；没有修改实时游标".into());
             }
@@ -133,7 +133,7 @@ pub async fn history_original(
     let result = original_worker(permit, Duration::from_secs(60), move |interrupt| {
         let mut session = connect_with_interruptor(&config, Some(&interrupt))?;
         let result = protocol::guarded("邮件原文只读重读", || {
-            let mailbox = protocol::examine(&mut session, &config.mailbox)?;
+            let mailbox = protocol::examine(&mut session, &config.primary_mailbox())?;
             if mailbox.uid_validity != Some(validity) {
                 return Err("邮箱版本已改变，请重新检查日期范围；没有修改实时游标".into());
             }
@@ -185,7 +185,9 @@ pub async fn history_headers(
     tokio::task::spawn_blocking(move || {
         let mut session = connect(&config)?;
         let result = protocol::guarded("读取邮件标题", || {
-            if protocol::examine(&mut session, &config.mailbox)?.uid_validity != Some(validity) {
+            if protocol::examine(&mut session, &config.primary_mailbox())?.uid_validity
+                != Some(validity)
+            {
                 return Err("邮箱版本已改变，请重新检查范围".into());
             }
             let mut output = Vec::new();

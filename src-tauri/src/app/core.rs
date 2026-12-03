@@ -1,4 +1,5 @@
 // Service-owned application state shared by client actions, collectors and playback workers.
+mod gates;
 mod playback;
 mod presence;
 mod runtime;
@@ -7,7 +8,7 @@ mod snapshot;
 mod sources;
 mod voice_preview;
 
-pub use playback::{automatic_block_reason, gate, gate_for_source, subtitle_fallback_notice};
+pub use gates::{automatic_block_reason, gate, gate_for_source, subtitle_fallback_notice};
 #[cfg(test)]
 pub(crate) use presence::input_clock_advanced;
 pub use runtime::{invalidate, Runtime};

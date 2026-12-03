@@ -173,41 +173,12 @@ impl Core {
         let old_summary_origin = old.summary.credential_origin.clone();
         let old_fallback_origin = old.summary.fallback_credential_origin.clone();
         let mut persisted: Settings = serde_json::from_value(value).map_err(|e| e.to_string())?;
-        // Retry legacy plaintext `calendar_ics_url` migration on settings save; only drop the
-        // legacy field once secret storage is confirmed, otherwise preserve it so unrelated saves
-        // (such as changing `theme`) never silently erase an upgraded user's subscription.
+        // Retry legacy plaintext `calendar_ics_url` migration using the exact same 4-state
+        // decision logic as startup: preserve under temporary process_env override, never
+        // resurrect after an explicit empty tombstone, and only clear once migration succeeds.
         if !old.calendar_ics_url.trim().is_empty() {
             persisted.calendar_ics_url = old.calendar_ics_url.clone();
-            #[cfg(all(
-                any(target_os = "macos", target_os = "windows"),
-                feature = "isolated-release"
-            ))]
-            if let Some(files) = self.db.files.as_ref() {
-                let (existing, origin) = files.env.entry("ORIS_CALENDAR_ICS_URL");
-                let already_managed = origin == Some("process_env")
-                    || existing.as_deref().is_some_and(|v| !v.trim().is_empty());
-                if already_managed {
-                    persisted.calendar_ics_url.clear();
-                } else if let Ok(normalized) =
-                    crate::integrations::calendar_ics::normalize_ics_url(&old.calendar_ics_url)
-                {
-                    if !normalized.is_empty()
-                        && self
-                            .db
-                            .write_provider_with_settings(
-                                "calendar_ics",
-                                Some(normalized),
-                                None,
-                                None,
-                                None,
-                            )
-                            .await
-                            .is_ok()
-                    {
-                        persisted.calendar_ics_url.clear();
-                    }
-                }
-            }
+            super::resolve_legacy_calendar_ics(&self.db, &mut persisted, false).await;
         }
         // Never allow client patches to forge credential origins; pin existing secrets to their original host on cross-origin URL changes.
         persisted.speech.openai.credential_origin = old_openai_origin;

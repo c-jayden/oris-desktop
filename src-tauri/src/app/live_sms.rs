@@ -151,6 +151,7 @@ async fn tick(core: &Arc<Core>, source: &Source) -> Result<(), String> {
     if !code_allowed(&settings, &*core.runtime.lock().await) {
         native::set_sms_codes_allowed(false);
     }
+    let batch_auth_fp = core.summary_auth_fingerprint().await;
     let batch = tokio::task::spawn_blocking(move || sms::read_batch(&path, previous, now_ms()))
         .await
         .map_err(|_| "短信读取未完成")??;
@@ -163,16 +164,24 @@ async fn tick(core: &Arc<Core>, source: &Source) -> Result<(), String> {
             native::set_sms_codes_allowed(false);
             return Ok(());
         }
+        // Re-check provider version before every message in the batch so switching AI providers
+        // mid-batch stops cleanly instead of sending a new key to the old endpoint.
+        if core
+            .snapshot_summary_auth(Some(&batch_auth_fp))
+            .await
+            .is_err()
+        {
+            return Ok(());
+        }
         let topics = sms_policy::ignored_topics(&current);
         let analysis = match prepare(&core.db, &current, &message, || async {
+            let auth = core
+                .snapshot_summary_auth(Some(&batch_auth_fp))
+                .await
+                .map_err(|_| "短信分类服务或密钥已变更，等待下一轮重试".to_string())?;
             tokio::time::timeout(
                 Duration::from_secs(20),
-                services::analyze_sms(
-                    &settings.summary,
-                    &settings.output_language,
-                    &message,
-                    &topics,
-                ),
+                services::analyze_sms_with_auth(&auth, &auth.output_language, &message, &topics),
             )
             .await
             .map_err(|_| "短信分类超时".to_string())?

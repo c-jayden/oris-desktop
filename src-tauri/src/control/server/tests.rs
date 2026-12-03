@@ -759,4 +759,175 @@ async fn global_player_skip_stop_and_pause_handle_subtitle_only_jobs_without_req
     );
     core.player_action("resume").await.unwrap();
     assert_eq!(core.db.job(&job_pause.id).await.unwrap().status, "queued");
+
+    // 4. Pause pure subtitle A, then manually play audio B -> skipping B MUST NOT also skip A!
+    let job_a = spawn_active_subtitle("Paused subtitle A").await;
+    core.player_action("pause").await.unwrap();
+    assert_eq!(core.db.job(&job_a.id).await.unwrap().status, "paused");
+    let job_b = core
+        .ingest(
+            source.clone(),
+            Incoming {
+                text: "Manual audio B".into(),
+                ..Default::default()
+            },
+            "speak",
+            None,
+        )
+        .await
+        .unwrap();
+    // Manually switch playback to B (unlock screen first for job_action("play")).
+    core.runtime.lock().await.presence.locked = false;
+    let _ = core
+        .job_action(job_b.id.clone(), "play".into(), false)
+        .await;
+    // Even if manual play couldn't run because native lock snapshot is true in headless test,
+    // verify `player_action("skip")` while B is active NEVER also skips paused subtitle A.
+    {
+        let mut rt = core.runtime.lock().await;
+        rt.playback.job_id = Some(job_b.id.clone());
+        rt.playback.status = "playing".into();
+        rt.caption_job_id = None;
+    }
+    core.player_action("skip").await.unwrap();
+    assert_eq!(core.db.job(&job_b.id).await.unwrap().status, "skipped");
+    assert_eq!(
+        core.db.job(&job_a.id).await.unwrap().status,
+        "paused",
+        "skipping active audio B must NEVER also skip previously paused subtitle A"
+    );
+}
+
+#[tokio::test]
+async fn legacy_ics_migration_distinguishes_temp_env_persisted_tombstone_and_unconfigured() {
+    use crate::app::core::{
+        decide_legacy_ics_migration, resolve_legacy_calendar_ics, Core, LegacyIcsDecision,
+    };
+
+    let legacy = "webcal://legacy.example.com/private/token-123/basic.ics";
+    // 1. Temporary launch-env override with no persisted file entry -> KEEP legacy untouched!
+    assert_eq!(
+        decide_legacy_ics_migration(legacy, true, None),
+        LegacyIcsDecision::Keep
+    );
+    // 2. Explicit deletion tombstone (`Some("")`) -> CLEAR legacy, NEVER resurrect!
+    assert_eq!(
+        decide_legacy_ics_migration(legacy, false, Some("")),
+        LegacyIcsDecision::Clear
+    );
+    // 3. Persisted value (`Some("https://...")`) -> CLEAR legacy, preserve newer secret!
+    assert_eq!(
+        decide_legacy_ics_migration(legacy, false, Some("https://new.example.com/cal.ics")),
+        LegacyIcsDecision::Clear
+    );
+    // 4. Never configured (`None`, no process_env) -> MIGRATE normalized HTTPS URL!
+    assert_eq!(
+        decide_legacy_ics_migration(legacy, false, None),
+        LegacyIcsDecision::Migrate("https://legacy.example.com/private/token-123/basic.ics".into())
+    );
+
+    // End-to-end tombstone check: explicit removal writes an empty tombstone; legacy settings
+    // still holding an old URL must NOT resurrect it during migration or snapshot!
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::new_for_test(dir.path()).await;
+    core.db
+        .write_provider_with_settings(
+            "calendar_ics",
+            Some("https://first.example.com/cal.ics".into()),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    // Explicitly remove -> writes empty tombstone `""` in `.env`.
+    core.db
+        .write_provider_with_settings("calendar_ics", None, None, None, None)
+        .await
+        .unwrap();
+    let mut legacy_settings = core.settings.read().await.clone();
+    legacy_settings.calendar_ics_url = legacy.into();
+    resolve_legacy_calendar_ics(&core.db, &mut legacy_settings, false).await;
+    assert!(
+        legacy_settings.calendar_ics_url.is_empty(),
+        "legacy URL should be cleared against explicit deletion tombstone"
+    );
+    let snap = core.snapshot().await.unwrap();
+    assert_eq!(snap["secret_status"]["calendar_ics"], false);
+    assert!(snap["calendar_ics_host"].is_null());
+}
+
+#[tokio::test]
+async fn summary_auth_snapshot_aborts_on_primary_or_fallback_provider_or_key_rotation() {
+    use crate::app::core::Core;
+
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::new_for_test(dir.path()).await;
+    core.db
+        .write_provider_with_settings("summary", Some("primary-key-a".into()), None, None, None)
+        .await
+        .unwrap();
+    core.db
+        .write_provider_with_settings(
+            "summary_fallback",
+            Some("fallback-key-a".into()),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    {
+        let mut s = core.settings.write().await;
+        s.summary.base_url = "https://primary-a.example/v1".into();
+        s.summary.model = "gpt-4o-mini".into();
+        s.summary.credential_origin = Some("https://primary-a.example".into());
+        s.summary.fallback_enabled = true;
+        s.summary.fallback_reuse_key = false;
+        s.summary.fallback_base_url = "https://fallback-a.example/v1".into();
+        s.summary.fallback_model = "fallback-model-a".into();
+        s.summary.fallback_credential_origin = Some("https://fallback-a.example".into());
+    }
+
+    let initial_fp = core.summary_auth_fingerprint().await;
+    let auth = core
+        .snapshot_summary_auth(Some(&initial_fp))
+        .await
+        .expect("initial auth snapshot must succeed");
+    assert_eq!(auth.primary_secret, "primary-key-a");
+    let (fb_cfg, fb_secret) = auth.fallback.expect("fallback snapshot must be present");
+    assert_eq!(fb_cfg.base_url, "https://fallback-a.example/v1");
+    assert_eq!(fb_secret, "fallback-key-a");
+
+    // Rotating ONLY the independent fallback key mid-task MUST invalidate the expected fingerprint
+    // so multi-stage summary, translation, reading points, mail review, and SMS batches abort.
+    core.db
+        .write_provider_with_settings(
+            "summary_fallback",
+            Some("fallback-key-b".into()),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let err = match core.snapshot_summary_auth(Some(&initial_fp)).await {
+        Ok(_) => panic!("expected fingerprint mismatch after fallback key rotation"),
+        Err(err) => err,
+    };
+    assert_eq!(
+        err.kind,
+        crate::domain::summary_retry::FailureKind::Configuration
+    );
+
+    // Switching fallback URL without rebinding fallback key MUST also be refused even on a fresh snapshot!
+    {
+        let mut s = core.settings.write().await;
+        s.summary.fallback_base_url = "https://fallback-b.example/v1".into();
+    }
+    let fresh = core.snapshot_summary_auth(None).await.unwrap();
+    assert!(
+        fresh.fallback.is_none(),
+        "mismatched fallback origin must drop fallback rather than send old key to new host"
+    );
 }

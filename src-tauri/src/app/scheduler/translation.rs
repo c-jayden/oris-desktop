@@ -13,11 +13,7 @@ pub(super) async fn translation_loop(core: Arc<Core>) {
                 if job.output_language != settings.output_language {
                     continue;
                 }
-                let credential = crate::storage::secrets::get_secret("summary")
-                    .ok()
-                    .flatten()
-                    .map(|s| crate::storage::db::token_hash(&s))
-                    .unwrap_or_default();
+                let auth_fp = core.summary_auth_fingerprint().await;
                 let config_key = crate::storage::db::token_hash(&format!(
                     "{}:{}:{}:{}:{}:{}",
                     job.content.input_key,
@@ -25,7 +21,7 @@ pub(super) async fn translation_loop(core: Arc<Core>) {
                     settings.summary.base_url,
                     settings.summary.model,
                     settings.summary.context_tokens,
-                    credential
+                    auth_fp
                 ));
                 let Some(token) = core
                     .db
@@ -51,28 +47,16 @@ pub(super) async fn translation_loop(core: Arc<Core>) {
                         &events,
                         |prompt, input| {
                             let core = core.clone();
-                            let saved = settings.clone();
-                            let credential = credential.clone();
+                            let expected_fp = auth_fp.clone();
                             let privacy_job = current.clone();
                             async move {
                                 let check = || async {
-                                    let active = core.settings.read().await;
-                                    let tag = crate::storage::secrets::get_secret("summary")
-                                        .ok()
-                                        .flatten()
-                                        .map(|s| crate::storage::db::token_hash(&s))
-                                        .unwrap_or_default();
                                     !core
                                         .db
                                         .job_has_private_notifications(&privacy_job)
                                         .await
                                         .unwrap_or(true)
-                                        && active.output_language == saved.output_language
-                                        && active.summary.base_url == saved.summary.base_url
-                                        && active.summary.model == saved.summary.model
-                                        && active.summary.context_tokens
-                                            == saved.summary.context_tokens
-                                        && tag == credential
+                                        && core.summary_auth_fingerprint().await == expected_fp
                                 };
                                 if !check().await {
                                     return Err(crate::domain::summary_retry::SummaryFailure::new(
@@ -86,10 +70,11 @@ pub(super) async fn translation_loop(core: Arc<Core>) {
                                     }
                                     tokio::time::sleep(Duration::from_secs(1)).await;
                                 }
+                                let auth = core.snapshot_summary_auth(Some(&expected_fp)).await?;
                                 let value = services::CONTENT_STAGE
                                     .scope(
                                         "translation".into(),
-                                        services::content_json(&saved.summary, prompt, input),
+                                        services::content_json_with_auth(&auth, prompt, input),
                                     )
                                     .await?;
                                 if !check().await {

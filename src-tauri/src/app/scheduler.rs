@@ -141,22 +141,16 @@ async fn maintenance_loop(core: Arc<Core>) {
 
 async fn checked_content_call(
     core: &Core,
-    saved: &Settings,
-    tag: Option<String>,
+    expected_auth_fp: &str,
     prompt: String,
     input: Value,
 ) -> Result<Value, crate::domain::summary_retry::SummaryFailure> {
-    if !summary_configuration_matches(core, saved, &tag).await {
+    let auth = core.snapshot_summary_auth(Some(expected_auth_fp)).await?;
+    let value = services::content_json_with_auth(&auth, prompt, input).await?;
+    if core.summary_auth_fingerprint().await != expected_auth_fp {
         return Err(crate::domain::summary_retry::SummaryFailure::new(
             crate::domain::summary_retry::FailureKind::Configuration,
-            "摘要服务或语言已改变，旧步骤已停止",
-        ));
-    }
-    let value = services::content_json(&saved.summary, prompt, input).await?;
-    if !summary_configuration_matches(core, saved, &tag).await {
-        return Err(crate::domain::summary_retry::SummaryFailure::new(
-            crate::domain::summary_retry::FailureKind::Configuration,
-            "摘要服务或语言已改变，旧步骤已停止",
+            "摘要服务、备用网关或密钥已改变，旧步骤已停止",
         ));
     }
     Ok(value)
@@ -173,21 +167,3 @@ mod camera_resource_tests;
 #[cfg(test)]
 #[path = "scheduler/camera_focus_regressions.rs"]
 mod camera_focus_regressions;
-
-async fn summary_configuration_matches(
-    core: &Core,
-    saved: &Settings,
-    tag: &Option<String>,
-) -> bool {
-    let current = core.settings.read().await;
-    let now = crate::storage::secrets::get_secret("summary")
-        .ok()
-        .flatten()
-        .map(|s| crate::storage::db::token_hash(&s));
-    current.summary.base_url == saved.summary.base_url
-        && current.summary.model == saved.summary.model
-        && current.summary.style == saved.summary.style
-        && current.summary.context_tokens == saved.summary.context_tokens
-        && current.output_language == saved.output_language
-        && &now == tag
-}

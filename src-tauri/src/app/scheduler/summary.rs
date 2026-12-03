@@ -174,20 +174,9 @@ async fn run_summary_attempt(
             .sum::<usize>()
     );
     let started = Instant::now();
-    let credential_tag = crate::storage::secrets::get_secret("summary")
-        .ok()
-        .flatten()
-        .map(|s| crate::storage::db::token_hash(&s));
+    let auth_fp = core.summary_auth_fingerprint().await;
     let work = async {
-        if super::classification::recover(
-            core,
-            &attempt,
-            &settings,
-            credential_tag.clone(),
-            &events,
-        )
-        .await?
-        {
+        if super::classification::recover(core, &attempt, &auth_fp, &events).await? {
             return Ok(None);
         }
         let current = core.db.job(&attempt.job_id).await?;
@@ -207,7 +196,7 @@ async fn run_summary_attempt(
             &settings.summary,
             &settings.output_language,
             &events,
-            credential_tag.as_deref().unwrap_or(""),
+            &auth_fp,
         );
         crate::integrations::content::run_with_style(
             &core.db,
@@ -219,8 +208,7 @@ async fn run_summary_attempt(
             crate::domain::content::model_chunk_bytes(settings.summary.context_tokens),
             |prompt, input| {
                 let core = core.clone();
-                let saved = settings.clone();
-                let tag = credential_tag.clone();
+                let expected_fp = auth_fp.clone();
                 let event_job = attempt.job_id.clone();
                 async move {
                     let current = core.db.job(&event_job).await?;
@@ -230,7 +218,7 @@ async fn run_summary_attempt(
                             "通知已改为仅播报发件人，正文整理已停止",
                         ));
                     }
-                    checked_content_call(&core, &saved, tag, prompt, input).await
+                    checked_content_call(&core, &expected_fp, prompt, input).await
                 }
             },
         )
@@ -244,21 +232,7 @@ async fn run_summary_attempt(
                 .unwrap_or_else(|_| Err(SummaryFailure::timeout()))
         })
         .await;
-    let guard = core.settings.read().await;
-    let result = if guard.output_language != settings.output_language
-        || guard.summary.base_url != settings.summary.base_url
-        || guard.summary.model != settings.summary.model
-        || guard.summary.style != settings.summary.style
-        || guard.summary.context_tokens != settings.summary.context_tokens
-        || guard.summary.fallback_base_url != settings.summary.fallback_base_url
-        || guard.summary.fallback_model != settings.summary.fallback_model
-        || guard.summary.fallback_reuse_key != settings.summary.fallback_reuse_key
-        || credential_tag
-            != crate::storage::secrets::get_secret("summary")
-                .ok()
-                .flatten()
-                .map(|s| crate::storage::db::token_hash(&s))
-    {
+    let result = if core.summary_auth_fingerprint().await != auth_fp {
         Err(SummaryFailure::new(
             FailureKind::Configuration,
             "摘要设置已改变，请手动重试",

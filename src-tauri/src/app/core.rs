@@ -164,12 +164,55 @@ pub(crate) fn pin_legacy_origins_with(
     }
 }
 
-/// Migrate a legacy plaintext `settings.calendar_ics_url` into secret storage once.
-/// Only clears the legacy field after secret persistence is confirmed; on failure the legacy
-/// URL stays intact so startup or a later settings save can retry cleanly without losing it.
-async fn migrate_legacy_calendar_ics(db: &Database, settings: &mut Settings) {
-    let legacy = settings.calendar_ics_url.trim().to_owned();
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LegacyIcsDecision {
+    /// Keep `settings.calendar_ics_url` as-is (already empty, temporarily shadowed by a
+    /// launch-env override before any file value exists, or invalid/deferred).
+    Keep,
+    /// Safe to clear `settings.calendar_ics_url` without writing to secret storage because the
+    /// persistent file store already holds either a saved URL or an explicit deletion tombstone.
+    Clear,
+    /// Migrate this normalized URL into secret storage, then clear `settings.calendar_ics_url`
+    /// only after persistence succeeds.
+    Migrate(String),
+}
+
+/// Distinguish all four credential states for `ORIS_CALENDAR_ICS_URL`:
+/// 1. Persistent value (`file_value = Some(non_empty)`) -> clear legacy field, keep newer secret.
+/// 2. Explicit deletion tombstone (`file_value = Some("")`) -> clear legacy field, NEVER resurrect.
+/// 3. Temporary launch-env override (`has_process_env = true`, `file_value = None`) -> KEEP legacy
+///    field untouched so removing the temporary env var later does not erase the original subscription.
+/// 4. Never configured (`has_process_env = false`, `file_value = None`) -> migrate normalized URL.
+pub(crate) fn decide_legacy_ics_migration(
+    legacy_url: &str,
+    has_process_env: bool,
+    file_value: Option<&str>,
+) -> LegacyIcsDecision {
+    let legacy = legacy_url.trim();
     if legacy.is_empty() {
+        return LegacyIcsDecision::Keep;
+    }
+    if file_value.is_some() {
+        return LegacyIcsDecision::Clear;
+    }
+    if has_process_env {
+        return LegacyIcsDecision::Keep;
+    }
+    match crate::integrations::calendar_ics::normalize_ics_url(legacy) {
+        Ok(normalized) if !normalized.is_empty() => LegacyIcsDecision::Migrate(normalized),
+        Ok(_) => LegacyIcsDecision::Clear,
+        Err(_) => LegacyIcsDecision::Keep,
+    }
+}
+
+/// Shared retryable migration helper invoked both on startup (`Core::new`) and during
+/// `update_settings_locked` so both entry points follow the exact same 4-state decision table.
+pub(crate) async fn resolve_legacy_calendar_ics(
+    db: &Database,
+    settings: &mut Settings,
+    persist_clear: bool,
+) {
+    if settings.calendar_ics_url.trim().is_empty() {
         return;
     }
     #[cfg(all(
@@ -177,50 +220,60 @@ async fn migrate_legacy_calendar_ics(db: &Database, settings: &mut Settings) {
         feature = "isolated-release"
     ))]
     if let Some(files) = db.files.as_ref() {
-        let (existing, origin) = files.env.entry("ORIS_CALENDAR_ICS_URL");
-        let already_managed = origin == Some("process_env")
-            || existing.as_deref().is_some_and(|v| !v.trim().is_empty());
-        if already_managed {
-            let mut cleared = settings.clone();
-            cleared.calendar_ics_url.clear();
-            if db
-                .save_settings_intent(&cleared, None, false, false)
-                .await
-                .is_ok()
-            {
-                settings.calendar_ics_url.clear();
+        let has_process_env = files.env.origin("ORIS_CALENDAR_ICS_URL") == Some("process_env");
+        let file_value = files.env.file_value("ORIS_CALENDAR_ICS_URL");
+        match decide_legacy_ics_migration(
+            &settings.calendar_ics_url,
+            has_process_env,
+            file_value.as_deref(),
+        ) {
+            LegacyIcsDecision::Keep => {}
+            LegacyIcsDecision::Clear => {
+                if persist_clear {
+                    let mut cleared = settings.clone();
+                    cleared.calendar_ics_url.clear();
+                    if db
+                        .save_settings_intent(&cleared, None, false, false)
+                        .await
+                        .is_ok()
+                    {
+                        settings.calendar_ics_url.clear();
+                    }
+                } else {
+                    settings.calendar_ics_url.clear();
+                }
             }
-            return;
-        }
-        let Ok(normalized) = crate::integrations::calendar_ics::normalize_ics_url(&legacy) else {
-            return;
-        };
-        if normalized.is_empty() {
-            return;
-        }
-        let mut cleared = settings.clone();
-        cleared.calendar_ics_url.clear();
-        match db
-            .write_provider_with_settings(
-                "calendar_ics",
-                Some(normalized),
-                None,
-                Some(cleared),
-                None,
-            )
-            .await
-        {
-            Ok(_) => {
-                settings.calendar_ics_url.clear();
-                log::info!("LEGACY_CALENDAR_ICS_MIGRATED");
-            }
-            Err(err) => {
-                log::warn!("LEGACY_CALENDAR_ICS_MIGRATION_DEFERRED reason={err}");
+            LegacyIcsDecision::Migrate(normalized) => {
+                let next_settings = if persist_clear {
+                    let mut cleared = settings.clone();
+                    cleared.calendar_ics_url.clear();
+                    Some(cleared)
+                } else {
+                    None
+                };
+                match db
+                    .write_provider_with_settings(
+                        "calendar_ics",
+                        Some(normalized),
+                        None,
+                        next_settings,
+                        None,
+                    )
+                    .await
+                {
+                    Ok(_) => {
+                        settings.calendar_ics_url.clear();
+                        log::info!("LEGACY_CALENDAR_ICS_MIGRATED");
+                    }
+                    Err(err) => {
+                        log::warn!("LEGACY_CALENDAR_ICS_MIGRATION_DEFERRED reason={err}");
+                    }
+                }
             }
         }
         return;
     }
-    let _ = db;
+    let _ = (db, persist_clear);
 }
 
 pub struct Core {
@@ -333,7 +386,7 @@ impl Core {
                 }
             }
         }
-        migrate_legacy_calendar_ics(&db, &mut settings).await;
+        resolve_legacy_calendar_ics(&db, &mut settings, true).await;
         pin_legacy_origins_before_env_override(&mut settings);
         config::apply_environment(&mut settings);
         config::validate(&settings)?;
@@ -488,6 +541,46 @@ impl Core {
     }
     pub fn is_stopping(&self) -> bool {
         self.stopping.load(Ordering::SeqCst)
+    }
+    fn read_managed_secret(&self, slot: &str) -> Result<Option<String>, String> {
+        #[cfg(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        ))]
+        if let Some(files) = self.db.files.as_ref() {
+            let var = secrets::environment_name(slot).ok_or("未知凭据类型")?;
+            return Ok(files.env.get(&var).filter(|v| !v.trim().is_empty()));
+        }
+        secrets::get_secret(slot)
+    }
+    /// Compute a synchronized fingerprint of the active primary + fallback summary provider
+    /// configuration and keys under `settings_control`.
+    pub(crate) async fn summary_auth_fingerprint(&self) -> String {
+        let _control = self.settings_control.lock().await;
+        let settings = self.settings.read().await.clone();
+        services::summary_auth_fingerprint_with(&settings, |slot| self.read_managed_secret(slot))
+    }
+    /// Atomically snapshot a same-version `(summary settings, primary key, fallback pair,
+    /// fingerprint)` immediately before sending an AI request. Holding `settings_control` for
+    /// this brief read window guarantees a concurrent provider switch can never pair an old URL
+    /// with a newly saved primary or fallback key.
+    pub(crate) async fn snapshot_summary_auth(
+        &self,
+        expected_fingerprint: Option<&str>,
+    ) -> Result<services::SummaryRequestAuth, crate::domain::summary_retry::SummaryFailure> {
+        let _control = self.settings_control.lock().await;
+        let settings = self.settings.read().await.clone();
+        let auth =
+            services::build_summary_request_auth(&settings, |slot| self.read_managed_secret(slot))?;
+        if let Some(expected) = expected_fingerprint {
+            if auth.fingerprint != expected {
+                return Err(crate::domain::summary_retry::SummaryFailure::new(
+                    crate::domain::summary_retry::FailureKind::Configuration,
+                    "摘要服务、备用网关或密钥已改变，旧任务已停止",
+                ));
+            }
+        }
+        Ok(auth)
     }
     pub async fn begin_shutdown(&self) {
         self.stopping.store(true, Ordering::SeqCst);

@@ -150,6 +150,7 @@ impl Core {
                         .await?;
                 }
                 rt.manual_grant = Some(raw.id);
+                rt.paused_caption_job_id = None;
                 rt.user_paused = false;
             }
             "play" | "replay" => {
@@ -201,6 +202,7 @@ impl Core {
                         return Err("请先解锁电脑".into());
                     }
                     rt.manual_grant = Some(replay.id);
+                    rt.paused_caption_job_id = None;
                     rt.user_paused = false;
                     drop(rt);
                     self.changed();
@@ -238,6 +240,7 @@ impl Core {
                     })
                     .await?;
                 rt.manual_grant = Some(id.clone());
+                rt.paused_caption_job_id = None;
                 rt.user_paused = false;
                 drop(rt);
             }
@@ -262,6 +265,9 @@ impl Core {
         if rt.caption_job_id.as_deref() == Some(id) {
             rt.caption_job_id = None;
             native::hide_caption();
+        }
+        if rt.paused_caption_job_id.as_deref() == Some(id) {
+            rt.paused_caption_job_id = None;
         }
         if rt.playback.job_id.as_deref() == Some(id) {
             self.player.stop()?;
@@ -332,7 +338,9 @@ impl Core {
                 self.player.stop()?;
                 native::hide_caption();
                 rt.caption_job_id = None;
-                rt.paused_caption_job_id = None;
+                if id.is_none() {
+                    rt.paused_caption_job_id = None;
+                }
                 rt.generation = rt.generation.wrapping_add(1);
                 rt.playback = Playback::default();
                 rt.manual_grant = None;
@@ -404,7 +412,13 @@ impl Core {
                 }
             }
             "stop" | "skip" => {
-                let target_cap = subtitle_only_active.or(paused_caption_id);
+                // Only target a paused/active pure-subtitle job when no active audio playback
+                // job was already the target of this stop/skip, so one action affects at most one job.
+                let target_cap = if id.is_some() {
+                    None
+                } else {
+                    subtitle_only_active.or(paused_caption_id)
+                };
                 if let Some(cap_id) = target_cap {
                     let status = if action == "skip" {
                         "skipped"

@@ -234,6 +234,7 @@ pub async fn replay_mail_review_summary(
     let job = core.db.replay_review_summary(&id, &request_id).await?;
     let mut rt = core.runtime.lock().await;
     rt.manual_grant = Some(job.clone());
+    rt.paused_caption_job_id = None;
     rt.user_paused = false;
     drop(rt);
     core.changed();
@@ -333,6 +334,7 @@ pub async fn prepare_reading_points(core: App<'_>, id: String, retry: bool) -> R
         return Ok(());
     };
     let core = core.inner().clone();
+    let initial_auth_fp = core.summary_auth_fingerprint().await;
     let worker = core.clone();
     core.clone().spawn_background(async move {
         let core = worker;
@@ -360,38 +362,28 @@ pub async fn prepare_reading_points(core: App<'_>, id: String, retry: bool) -> R
                 &settings.output_language,
                 |prompt, input| {
                     let core = core.clone();
-                    let saved = settings.clone();
-                    let credential = credential.clone();
+                    let expected_fp = initial_auth_fp.clone();
                     let trace = token.clone();
                     let reading_id = id.clone();
                     async move {
                         while core.db.pending_summary_work().await.unwrap_or(true) {
                             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                         }
-                        let active = core.settings.read().await.clone();
-                        let now = secrets::get_secret("summary")?
-                            .map(|s| crate::storage::db::token_hash(&s))
-                            .unwrap_or_default();
-                        if active.summary.base_url != saved.summary.base_url
-                            || active.summary.model != saved.summary.model
-                            || active.output_language != saved.output_language
-                            || credential != now
-                        {
-                            return Err("要点设置已改变，请重新打开要点".into());
-                        }
                         let current = core.db.job(&reading_id).await?;
                         if core.db.job_has_private_notifications(&current).await? {
                             return Err("此应用仅播报发件人，正文整理已停止".into());
                         }
+                        let auth = core
+                            .snapshot_summary_auth(Some(&expected_fp))
+                            .await
+                            .map_err(|_| "要点设置已改变，请重新打开要点".to_string())?;
                         crate::integrations::services::SUMMARY_ATTEMPT
                             .scope(
                                 trace,
                                 crate::integrations::services::CONTENT_STAGE.scope(
                                     "reading_points".into(),
-                                    crate::integrations::services::content_json(
-                                        &saved.summary,
-                                        prompt,
-                                        input,
+                                    crate::integrations::services::content_json_with_auth(
+                                        &auth, prompt, input,
                                     ),
                                 ),
                             )

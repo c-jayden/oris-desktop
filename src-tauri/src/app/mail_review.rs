@@ -104,9 +104,10 @@ pub async fn execute(core: Arc<Core>, id: String) {
         return;
     }
     let settings = core.settings.read().await.summary.clone();
+    let initial_auth_fp = core.summary_auth_fingerprint().await;
     run.model = settings.model.clone();
     run.state = "running".into();
-    let result = work(&core, &mut run, &settings).await;
+    let result = work(&core, &mut run, &initial_auth_fp).await;
     if let Err(error) = result {
         run.state = "failed".into();
         run.error = Some(error);
@@ -126,23 +127,7 @@ pub async fn execute(core: Arc<Core>, id: String) {
     }
     core.changed();
 }
-fn summary_provider_changed(
-    initial: &crate::domain::model::SummarySettings,
-    live: &crate::domain::model::SummarySettings,
-) -> bool {
-    initial.base_url != live.base_url
-        || initial.credential_origin != live.credential_origin
-        || initial.model != live.model
-        || initial.fallback_base_url != live.fallback_base_url
-        || initial.fallback_credential_origin != live.fallback_credential_origin
-        || initial.fallback_reuse_key != live.fallback_reuse_key
-}
-
-async fn work(
-    core: &Core,
-    run: &mut ReviewRun,
-    initial_settings: &crate::domain::model::SummarySettings,
-) -> Result<(), String> {
+async fn work(core: &Core, run: &mut ReviewRun, initial_auth_fp: &str) -> Result<(), String> {
     core.db.update_review(run.clone()).await?;
     core.changed();
     let queue = core.db.review_queue(&run.id).await?;
@@ -215,17 +200,17 @@ async fn work(
                 continue;
             };
             let mut service_failure = None;
-            let live_settings = core.settings.read().await.summary.clone();
-            if summary_provider_changed(initial_settings, &live_settings) {
-                return Err(
-                    "AI 摘要配置已变更，已停止本次回顾；已完成结果保留，请重新启动整理".into(),
-                );
-            }
+            let auth = core
+                .snapshot_summary_auth(Some(initial_auth_fp))
+                .await
+                .map_err(|_| {
+                    "AI 摘要配置已变更，已停止本次回顾；已完成结果保留，请重新启动整理".to_string()
+                })?;
             let canonical = core.db.review_item(key).await?;
             if canonical.state == "done" {
                 if let Some(canonical) = core.db.canonical_mail_analysis(key).await? {
-                    let localized = services::localize_mail(
-                        &live_settings,
+                    let localized = services::localize_mail_with_auth(
+                        &auth,
                         &run.output_language,
                         &message,
                         &canonical,
@@ -242,7 +227,7 @@ async fn work(
                 }
             } else if core.db.claim_mail(key, &run.id).await? {
                 let analysis =
-                    services::analyze_mail(&live_settings, &run.output_language, &message).await;
+                    services::analyze_mail_with_auth(&auth, &run.output_language, &message).await;
                 if analysis.is_err() {
                     consecutive_failures += 1;
                 } else {

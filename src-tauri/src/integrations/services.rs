@@ -4,9 +4,12 @@ mod reminders;
 pub(crate) use reminders::draft_reminders;
 mod http;
 mod speech;
-pub use classification::{analyze_mail, analyze_sms, localize_mail, review_missing};
 #[cfg(test)]
-use classification::{analyze_with_fallback, MailAnalysisError};
+use classification::analyze_with_fallback;
+pub use classification::{
+    analyze_mail_with_auth, analyze_sms_with_auth, localize_mail_with_auth, review_missing,
+    MailAnalysisError,
+};
 use http::{client, endpoint, request_json, request_json_detailed};
 #[cfg(test)]
 use speech::speech_payload;
@@ -21,7 +24,7 @@ use crate::domain::model::{EventRecord, SpeechSettings};
 mod voices;
 pub use voices::{available_voices, Voice};
 // Call MiniMax for audio and the configured AI service for message summaries.
-use crate::domain::model::SummarySettings;
+use crate::domain::model::{Settings, SummarySettings};
 use crate::domain::summary_retry::{FailureKind, SummaryFailure};
 use crate::storage::secrets::get_secret;
 use reqwest::{Client, Url};
@@ -340,12 +343,6 @@ where
     Some((fallback, fb_secret))
 }
 
-pub(super) fn snapshot_fallback_credentials(
-    config: &SummarySettings,
-) -> Option<(SummarySettings, String)> {
-    snapshot_fallback_credentials_with(config, get_secret)
-}
-
 pub async fn test_summary_fallback(
     config: &SummarySettings,
     language: &str,
@@ -430,11 +427,62 @@ fn content_payload(
     }
     payload
 }
-pub(crate) async fn content_json(
-    config: &SummarySettings,
-    prompt: String,
-    input: Value,
-) -> Result<Value, SummaryFailure> {
+#[derive(Clone)]
+pub struct SummaryRequestAuth {
+    pub summary: SummarySettings,
+    pub output_language: String,
+    pub primary_secret: String,
+    pub fallback: Option<(SummarySettings, String)>,
+    pub fingerprint: String,
+}
+
+/// Compute a version fingerprint covering BOTH primary and fallback summary endpoints, models,
+/// bound origins, language, style, context budget, and both primary + fallback key hashes.
+pub fn summary_auth_fingerprint_with<F>(settings: &Settings, mut read_secret: F) -> String
+where
+    F: FnMut(&str) -> Result<Option<String>, String>,
+{
+    let primary_hash = read_secret("summary")
+        .ok()
+        .flatten()
+        .filter(|v| !v.trim().is_empty())
+        .map(|s| crate::storage::db::token_hash(&s))
+        .unwrap_or_default();
+    let fallback_hash = read_secret("summary_fallback")
+        .ok()
+        .flatten()
+        .filter(|v| !v.trim().is_empty())
+        .map(|s| crate::storage::db::token_hash(&s))
+        .unwrap_or_default();
+    let s = &settings.summary;
+    crate::storage::db::token_hash(&format!(
+        "{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{:?}|{}|{}",
+        settings.output_language,
+        s.base_url.trim(),
+        s.model.trim(),
+        s.style,
+        s.context_tokens,
+        s.credential_origin,
+        s.fallback_enabled,
+        s.fallback_base_url.trim(),
+        s.fallback_model.trim(),
+        s.fallback_reuse_key,
+        s.fallback_credential_origin,
+        primary_hash,
+        fallback_hash,
+    ))
+}
+
+/// Capture an indivisible same-version `(summary settings, primary key, fallback pair, fingerprint)`
+/// snapshot after validating model presence and bound origins.
+pub fn build_summary_request_auth<F>(
+    settings: &Settings,
+    mut read_secret: F,
+) -> Result<SummaryRequestAuth, SummaryFailure>
+where
+    F: FnMut(&str) -> Result<Option<String>, String>,
+{
+    let config = &settings.summary;
     if config.model.trim().is_empty() {
         return Err("Summary model is required".into());
     }
@@ -443,10 +491,71 @@ pub(crate) async fn content_json(
         &config.base_url,
         "AI 摘要",
     )?;
-    let secret = get_secret("summary")?.ok_or("Summary API key is not configured")?;
-    // Snapshot fallback endpoint + secret BEFORE awaiting primary so concurrent key rotation
-    // can never send a newly saved fallback key to a stale fallback endpoint.
-    let fallback_snapshot = snapshot_fallback_credentials(config);
+    let primary_secret = read_secret("summary")?
+        .filter(|v| !v.trim().is_empty())
+        .ok_or("Summary API key is not configured")?;
+    let fallback_raw = read_secret("summary_fallback")
+        .ok()
+        .flatten()
+        .filter(|v| !v.trim().is_empty());
+    let fallback = snapshot_fallback_credentials_with(config, |slot| {
+        if slot == "summary" {
+            Ok(Some(primary_secret.clone()))
+        } else {
+            Ok(fallback_raw.clone())
+        }
+    });
+    let primary_hash = crate::storage::db::token_hash(&primary_secret);
+    let fallback_hash = fallback_raw
+        .as_deref()
+        .map(crate::storage::db::token_hash)
+        .unwrap_or_default();
+    let fingerprint = crate::storage::db::token_hash(&format!(
+        "{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{:?}|{}|{}",
+        settings.output_language,
+        config.base_url.trim(),
+        config.model.trim(),
+        config.style,
+        config.context_tokens,
+        config.credential_origin,
+        config.fallback_enabled,
+        config.fallback_base_url.trim(),
+        config.fallback_model.trim(),
+        config.fallback_reuse_key,
+        config.fallback_credential_origin,
+        primary_hash,
+        fallback_hash,
+    ));
+    Ok(SummaryRequestAuth {
+        summary: config.clone(),
+        output_language: settings.output_language.clone(),
+        primary_secret,
+        fallback,
+        fingerprint,
+    })
+}
+
+pub(crate) async fn content_json(
+    config: &SummarySettings,
+    prompt: String,
+    input: Value,
+) -> Result<Value, SummaryFailure> {
+    let settings = Settings {
+        summary: config.clone(),
+        ..Default::default()
+    };
+    let auth = build_summary_request_auth(&settings, get_secret)?;
+    content_json_with_auth(&auth, prompt, input).await
+}
+
+pub(crate) async fn content_json_with_auth(
+    auth: &SummaryRequestAuth,
+    prompt: String,
+    input: Value,
+) -> Result<Value, SummaryFailure> {
+    let config = &auth.summary;
+    let secret = auth.primary_secret.as_str();
+    let fallback_snapshot = auth.fallback.as_ref();
     static CONTENT_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let queued = Instant::now();
     static BACKGROUND_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
@@ -487,7 +596,7 @@ pub(crate) async fn content_json(
     };
     let primary = content_json_attempt(
         config,
-        &secret,
+        secret,
         prompt.clone(),
         &input,
         token_limit,
@@ -509,8 +618,8 @@ pub(crate) async fn content_json(
             if let Some((fallback, fb_secret)) = fallback_snapshot {
                 log::warn!("CONTENT_FALLBACK_TRIGGERED primary_kind={:?}", err.kind);
                 return content_json_attempt(
-                    &fallback,
-                    &fb_secret,
+                    fallback,
+                    fb_secret,
                     prompt,
                     &input,
                     token_limit,

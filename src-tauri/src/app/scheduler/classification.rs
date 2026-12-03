@@ -5,8 +5,7 @@ use crate::domain::summary_retry::{FailureKind, SummaryAttempt, SummaryFailure};
 pub(super) async fn recover(
     core: &Arc<Core>,
     attempt: &SummaryAttempt,
-    settings: &Settings,
-    credential: Option<String>,
+    expected_auth_fp: &str,
     events: &[EventRecord],
 ) -> Result<bool, SummaryFailure> {
     for event in events {
@@ -18,15 +17,21 @@ pub(super) async fn recover(
             break;
         }
         let source = core.db.source(&event.source_id).await?;
-        if !source.enabled
-            || !source.summary_enabled
-            || !summary_configuration_matches(core, settings, &credential).await
-        {
+        if !source.enabled || !source.summary_enabled {
             return Err(SummaryFailure::new(
                 FailureKind::Configuration,
                 "邮件来源或 AI 配置已改变，旧分类已停止",
             ));
         }
+        let auth = core
+            .snapshot_summary_auth(Some(expected_auth_fp))
+            .await
+            .map_err(|_| {
+                SummaryFailure::new(
+                    FailureKind::Configuration,
+                    "邮件来源或 AI 配置已改变，旧分类已停止",
+                )
+            })?;
         let message = crate::domain::mail_review::event_message(event);
         // Reuse the content key so already verified summary steps remain available.
         let key = current.content.input_key;
@@ -35,7 +40,7 @@ pub(super) async fn recover(
             .await?;
         let request = services::CONTENT_STAGE.scope(
             "classifying".into(),
-            services::analyze_mail(&settings.summary, &settings.output_language, &message),
+            services::analyze_mail_with_auth(&auth, &auth.output_language, &message),
         );
         tokio::pin!(request);
         let analysis = loop {
@@ -46,7 +51,7 @@ pub(super) async fn recover(
                 }
             }
         };
-        if !summary_configuration_matches(core, settings, &credential).await {
+        if core.summary_auth_fingerprint().await != expected_auth_fp {
             return Err(SummaryFailure::new(
                 FailureKind::Configuration,
                 "AI 配置已改变，旧分类结果已停止",

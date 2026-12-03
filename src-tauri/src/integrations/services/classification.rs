@@ -105,6 +105,7 @@ struct MailAuthSnapshot {
     fallback: Option<(SummarySettings, String)>,
 }
 
+#[cfg(test)]
 fn snapshot_mail_auth_with<F>(
     config: &SummarySettings,
     mut read_secret: F,
@@ -129,17 +130,18 @@ where
     Ok(MailAuthSnapshot { secret, fallback })
 }
 
-pub async fn analyze_mail(
-    config: &SummarySettings,
+pub async fn analyze_mail_with_auth(
+    auth: &super::SummaryRequestAuth,
     language: &str,
     message: &crate::integrations::mail::MailMessage,
 ) -> Result<crate::domain::mail_review::Analysis, MailAnalysisError> {
-    // Capture endpoint + primary/fallback credentials ONCE so an automatic retry after an
-    // invalid JSON response can never mix a newly rotated key with the pre-switch URL.
-    let auth = snapshot_mail_auth_with(config, get_secret)?;
+    let snapshot = MailAuthSnapshot {
+        secret: auth.primary_secret.clone(),
+        fallback: auth.fallback.clone(),
+    };
     analyze_with_fallback(message, |mail, headers| {
-        let auth = auth.clone();
-        async move { analyze_mail_once(config, &auth, language, &mail, headers).await }
+        let snapshot = snapshot.clone();
+        async move { analyze_mail_once(&auth.summary, &snapshot, language, &mail, headers).await }
     })
     .await
 }
@@ -307,30 +309,30 @@ pub fn review_missing(config: &SummarySettings, key_available: bool) -> Vec<&'st
     missing
 }
 
-pub async fn analyze_sms(
-    config: &SummarySettings,
+pub async fn analyze_sms_with_auth(
+    auth: &super::SummaryRequestAuth,
     language: &str,
     message: &crate::platform::sms::Message,
     topics: &[String],
 ) -> Result<Option<crate::domain::mail_review::Analysis>, MailAnalysisError> {
-    use MailAnalysisError as E;
-    if config.model.trim().is_empty() {
-        return Err(E::service("请先配置分类AI模型"));
-    }
-    super::check_summary_origin(
-        config.bound_origin_for_slot("summary"),
-        &config.base_url,
-        "AI 摘要",
+    match analyze_sms_once(
+        &auth.summary,
+        &auth.primary_secret,
+        language,
+        message,
+        topics,
     )
-    .map_err(E::provider)?;
-    // Capture secret ONCE before the content-error retry loop so mid-retry provider rotation
-    // can never send a newly saved key to the stale `config.base_url`.
-    let secret = get_secret("summary")
-        .map_err(E::service)?
-        .ok_or_else(|| E::service("请先配置分类AI密钥"))?;
-    match analyze_sms_once(config, &secret, language, message, topics).await {
+    .await
+    {
         Err(error) if error.content => {
-            analyze_sms_once(config, &secret, language, message, topics).await
+            analyze_sms_once(
+                &auth.summary,
+                &auth.primary_secret,
+                language,
+                message,
+                topics,
+            )
+            .await
         }
         result => result,
     }
@@ -401,25 +403,30 @@ async fn analyze_sms_once(
 }
 
 // Translate presentation from the same bounded evidence without reclassifying identity or claims.
-pub async fn localize_mail(
+pub async fn localize_mail_with_auth(
+    auth: &super::SummaryRequestAuth,
+    language: &str,
+    message: &crate::integrations::mail::MailMessage,
+    canonical: &crate::domain::mail_review::Analysis,
+) -> Result<crate::domain::mail_review::Analysis, MailAnalysisError> {
+    localize_mail_inner(
+        &auth.summary,
+        &auth.primary_secret,
+        language,
+        message,
+        canonical,
+    )
+    .await
+}
+
+async fn localize_mail_inner(
     config: &SummarySettings,
+    secret: &str,
     language: &str,
     message: &crate::integrations::mail::MailMessage,
     canonical: &crate::domain::mail_review::Analysis,
 ) -> Result<crate::domain::mail_review::Analysis, MailAnalysisError> {
     use MailAnalysisError as E;
-    if config.model.trim().is_empty() {
-        return Err(E::service("请先配置 AI 摘要模型"));
-    }
-    super::check_summary_origin(
-        config.bound_origin_for_slot("summary"),
-        &config.base_url,
-        "AI 摘要",
-    )
-    .map_err(E::provider)?;
-    let secret = get_secret("summary")
-        .map_err(E::service)?
-        .ok_or_else(|| E::service("请先配置 AI 摘要密钥"))?;
     let headers = canonical.basis == "headers";
     let evidence = if headers {
         format!("Subject: {}\nSender: {}", message.subject, message.from)
@@ -427,7 +434,7 @@ pub async fn localize_mail(
         crate::domain::mail_review::text(message)
     };
     let instructions=format!("{} {} {} {} Return ONLY JSON with summary, reason and presentation (title, sender, body). Translate the supplied subject and sender in presentation and set body to an empty string. Body translation is a separate task. Produce a new short content summary from the supplied original evidence. Preserve the supplied classification's supported request, explicit deadline and conditional consequence. Do not change classification or authenticate the sender. If headers_only is true, use only subject/sender and explicitly state that the body is unavailable. Never read a verification code. Do not open links or use tools.",crate::domain::spoken::COMMON,crate::domain::spoken::MAIL_CONTENT,crate::domain::spoken::language_policy(language), MAIL_PRESENTATION_POLICY);
-    let response=request_json(endpoint(&config.base_url,"chat/completions").map_err(E::service)?,&secret,json!({"model":config.model,"stream":false,"messages":[{"role":"system","content":instructions},{"role":"user","content":json!({"original_evidence":evidence,"headers_only":headers,"classification":canonical}).to_string()}]}),MAX_SUMMARY_RESPONSE_BYTES).await.map_err(E::service)?;
+    let response=request_json(endpoint(&config.base_url,"chat/completions").map_err(E::service)?,secret,json!({"model":config.model,"stream":false,"messages":[{"role":"system","content":instructions},{"role":"user","content":json!({"original_evidence":evidence,"headers_only":headers,"classification":canonical}).to_string()}]}),MAX_SUMMARY_RESPONSE_BYTES).await.map_err(E::service)?;
     let choice = response
         .pointer("/choices/0")
         .ok_or_else(|| E::service("AI 服务未返回结果"))?;

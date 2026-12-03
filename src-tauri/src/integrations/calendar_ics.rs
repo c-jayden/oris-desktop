@@ -508,6 +508,45 @@ fn matches_monthly_day(
     true
 }
 
+fn filter_bysetpos<T: Copy>(items: &[T], bysetpos: Option<&[i32]>) -> Vec<T> {
+    let Some(positions) = bysetpos.filter(|p| !p.is_empty()) else {
+        return items.to_vec();
+    };
+    let len = items.len() as i32;
+    let mut picked: Vec<usize> = Vec::new();
+    for &pos in positions {
+        let idx = if pos > 0 { pos - 1 } else { len + pos };
+        if idx >= 0 && idx < len {
+            let idx = idx as usize;
+            if !picked.contains(&idx) {
+                picked.push(idx);
+            }
+        }
+    }
+    picked.sort_unstable();
+    picked.into_iter().map(|i| items[i]).collect()
+}
+
+fn monthly_period_dates(
+    year: i32,
+    month: u32,
+    origin_day: u32,
+    bydays: Option<&[ByDayRule]>,
+    bymonthdays: Option<&[i32]>,
+    bysetpos: Option<&[i32]>,
+) -> Vec<NaiveDate> {
+    let dim = days_in_month(year, month);
+    let mut matched = Vec::new();
+    for day in 1..=dim {
+        if let Some(d) = NaiveDate::from_ymd_opt(year, month, day) {
+            if matches_monthly_day(d, origin_day, bydays, bymonthdays) {
+                matched.push(d);
+            }
+        }
+    }
+    filter_bysetpos(&matched, bysetpos)
+}
+
 fn rrule_matches_date(
     rrule: &str,
     start_time: ParsedTime,
@@ -568,6 +607,12 @@ fn rrule_matches_date(
             .filter(|&d| d != 0 && (-31..=31).contains(&d))
             .collect()
     });
+    let bysetpos: Option<Vec<i32>> = parts.get("BYSETPOS").map(|raw| {
+        raw.split(',')
+            .filter_map(|s| s.trim().parse::<i32>().ok())
+            .filter(|&p| p != 0 && (-366..=366).contains(&p))
+            .collect()
+    });
     let wkst = parts
         .get("WKST")
         .and_then(|s| parse_weekday_only(s))
@@ -577,6 +622,11 @@ fn rrule_matches_date(
         "DAILY" => {
             if days_diff % interval != 0 {
                 return false;
+            }
+            if let Some(ref pos) = bysetpos {
+                if !pos.is_empty() && !pos.contains(&1) && !pos.contains(&-1) {
+                    return false;
+                }
             }
             let allowed_days: Vec<Weekday> = byday_rules
                 .as_ref()
@@ -627,6 +677,7 @@ fn rrule_matches_date(
             if allowed.is_empty() {
                 allowed.push(origin_date.weekday());
             }
+            let allowed = filter_bysetpos(&allowed, bysetpos.as_deref());
             let is_origin = candidate == origin_date;
             if !is_origin && !allowed.contains(&candidate.weekday()) {
                 return false;
@@ -677,14 +728,15 @@ fn rrule_matches_date(
                 return false;
             }
             let is_origin = candidate == origin_date;
-            if !is_origin
-                && !matches_monthly_day(
-                    candidate,
-                    origin_date.day(),
-                    byday_rules.as_deref(),
-                    bymonthdays.as_deref(),
-                )
-            {
+            let cand_month_dates = monthly_period_dates(
+                candidate.year(),
+                candidate.month(),
+                origin_date.day(),
+                byday_rules.as_deref(),
+                bymonthdays.as_deref(),
+                bysetpos.as_deref(),
+            );
+            if !is_origin && !cand_month_dates.contains(&candidate) {
                 return false;
             }
             if let Some(count) = count_limit {
@@ -696,26 +748,25 @@ fn rrule_matches_date(
                             (origin_date.year() as i64 * 12 + (origin_date.month() as i64 - 1)) + m;
                         let year = total_m.div_euclid(12) as i32;
                         let month = (total_m.rem_euclid(12) + 1) as u32;
-                        let dim = days_in_month(year, month);
-                        for day in 1..=dim {
-                            let Some(d) = NaiveDate::from_ymd_opt(year, month, day) else {
-                                continue;
-                            };
+                        let mut period_dates = monthly_period_dates(
+                            year,
+                            month,
+                            origin_date.day(),
+                            byday_rules.as_deref(),
+                            bymonthdays.as_deref(),
+                            bysetpos.as_deref(),
+                        );
+                        if m == 0 && !period_dates.contains(&origin_date) {
+                            period_dates.push(origin_date);
+                            period_dates.sort_unstable();
+                        }
+                        for d in period_dates {
                             if d < origin_date || d > candidate {
                                 continue;
                             }
-                            if d == origin_date
-                                || matches_monthly_day(
-                                    d,
-                                    origin_date.day(),
-                                    byday_rules.as_deref(),
-                                    bymonthdays.as_deref(),
-                                )
-                            {
-                                seen += 1;
-                                if seen > count {
-                                    return false;
-                                }
+                            seen += 1;
+                            if seen > count {
+                                return false;
                             }
                         }
                         m += interval;
@@ -742,7 +793,23 @@ struct RawEvent {
     duration: Option<ChronoDuration>,
     rrule: Option<String>,
     recurrence_id: Option<ParsedTime>,
-    exdates: Vec<NaiveDate>,
+    exdates: Vec<ParsedTime>,
+}
+
+fn parsed_time_matches_allday(items: &[ParsedTime], date: NaiveDate) -> bool {
+    items.iter().any(|t| t.origin_date() == date)
+}
+
+fn parsed_time_matches_instant(
+    items: &[ParsedTime],
+    cand_date: NaiveDate,
+    projected_start: DateTime<Utc>,
+) -> bool {
+    let target_ms = projected_start.timestamp_millis();
+    items.iter().any(|t| match *t {
+        ParsedTime::AllDay(d) => d == cand_date,
+        ParsedTime::Instant { utc, .. } => utc.timestamp_millis() == target_ms,
+    })
 }
 
 /// Parse RFC 5545 ICS content and return today's non-cancelled events sorted by start time.
@@ -814,7 +881,7 @@ pub fn parse_ics_today(
             "EXDATE" => {
                 for item in val.split(',') {
                     if let Some(parsed) = parse_ics_time(params, item, local_offset) {
-                        ev.exdates.push(parsed.origin_date());
+                        ev.exdates.push(parsed);
                     }
                 }
             }
@@ -822,18 +889,17 @@ pub fn parse_ics_today(
         }
     }
 
-    // Pass 1: record all RECURRENCE-ID overrides (including CANCELLED overrides) per UID
-    // by both origin calendar date and exact UTC instant so cross-timezone overrides never
-    // leak duplicate instances or suppress unrelated instances on the same local date.
-    let mut overrides_by_uid: HashMap<String, (HashSet<NaiveDate>, HashSet<i64>)> = HashMap::new();
+    // Pass 1: record all RECURRENCE-ID overrides (including CANCELLED overrides) per UID as
+    // full `ParsedTime` values so cross-timezone UTC overrides match by exact UTC instant rather
+    // than truncating to a date in another timezone.
+    let mut overrides_by_uid: HashMap<String, Vec<ParsedTime>> = HashMap::new();
     for ev in &raw_events {
         if !ev.uid.is_empty() {
             if let Some(rec) = ev.recurrence_id {
-                let (dates, instants) = overrides_by_uid.entry(ev.uid.clone()).or_default();
-                dates.insert(rec.origin_date());
-                if let ParsedTime::Instant { utc, .. } = rec {
-                    instants.insert(utc.timestamp_millis());
-                }
+                overrides_by_uid
+                    .entry(ev.uid.clone())
+                    .or_default()
+                    .push(rec);
             }
         }
     }
@@ -873,8 +939,8 @@ pub fn parse_ics_today(
                     Some(ParsedTime::AllDay(d)) if d > start_date => d,
                     _ => start_date.succ_opt().unwrap_or(start_date),
                 };
-                let suppressed = ev.exdates.contains(&today)
-                    || uid_overrides.is_some_and(|(dates, _)| dates.contains(&today));
+                let suppressed = parsed_time_matches_allday(&ev.exdates, today)
+                    || uid_overrides.is_some_and(|list| parsed_time_matches_allday(list, today));
                 let spans_today = today >= start_date && today < end_date;
                 let recurs_today = !spans_today
                     && ev
@@ -920,27 +986,24 @@ pub fn parse_ics_today(
                         if !rrule_matches_date(rule, start, *cand, local_offset) {
                             continue;
                         }
-                        if ev.exdates.contains(cand)
-                            || uid_overrides.is_some_and(|(dates, _)| dates.contains(cand))
-                        {
-                            continue;
-                        }
                         let Some(projected_start) = start.project_date(*cand, local_offset) else {
                             continue;
                         };
-                        if uid_overrides.is_some_and(|(_, instants)| {
-                            instants.contains(&projected_start.timestamp_millis())
-                        }) {
+                        if parsed_time_matches_instant(&ev.exdates, *cand, projected_start)
+                            || uid_overrides.is_some_and(|list| {
+                                parsed_time_matches_instant(list, *cand, projected_start)
+                            })
+                        {
                             continue;
                         }
                         instances.push((projected_start, projected_start + event_dur));
                     }
                 } else {
-                    let suppressed = ev.exdates.contains(&origin_date)
-                        || uid_overrides.is_some_and(|(dates, instants)| {
-                            dates.contains(&origin_date)
-                                || instants.contains(&start_utc.timestamp_millis())
-                        });
+                    let suppressed =
+                        parsed_time_matches_instant(&ev.exdates, origin_date, start_utc)
+                            || uid_overrides.is_some_and(|list| {
+                                parsed_time_matches_instant(list, origin_date, start_utc)
+                            });
                     if !suppressed {
                         instances.push((start_utc, start_utc + event_dur));
                     }
@@ -1245,5 +1308,69 @@ mod tests {
             !jun10_events.iter().any(|e| e.id == "count-three"),
             "4th occurrence leaked past COUNT=3: {jun10_events:?}"
         );
+    }
+
+    #[test]
+    fn utc_exdate_cancels_exact_shanghai_instance_and_bysetpos_selects_last_weekday() {
+        let ics = concat!(
+            "BEGIN:VCALENDAR\r\n",
+            "VERSION:2.0\r\n",
+            // 1. Daily 07:30 Asia/Shanghai (+08:00), with UTC EXDATE cancelling Jan 6 07:30 (= Jan 5 23:30Z)
+            "BEGIN:VEVENT\r\n",
+            "UID:shanghai-daily-exdate\r\n",
+            "SUMMARY:Morning Standup\r\n",
+            "DTSTART;TZID=Asia/Shanghai:20260101T073000\r\n",
+            "DURATION:PT30M\r\n",
+            "RRULE:FREQ=DAILY\r\n",
+            "EXDATE:20260105T233000Z\r\n",
+            "END:VEVENT\r\n",
+            // 2. Last weekday (business day) of every month via BYSETPOS=-1
+            "BEGIN:VEVENT\r\n",
+            "UID:last-weekday-monthly\r\n",
+            "SUMMARY:Month-End Close\r\n",
+            "DTSTART;TZID=Asia/Shanghai:20260130T160000\r\n",
+            "DURATION:PT1H\r\n",
+            "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1\r\n",
+            "END:VEVENT\r\n",
+            "END:VCALENDAR\r\n",
+        );
+
+        let shanghai = FixedOffset::east_opt(8 * 3600).unwrap();
+
+        // Jan 5 07:30 Shanghai (= Jan 4 23:30Z) MUST STILL APPEAR!
+        let jan5 = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+        let jan5_events = parse_ics_today(ics, jan5, shanghai, 0);
+        assert!(
+            jan5_events.iter().any(|e| e.id == "shanghai-daily-exdate"),
+            "Jan 5 meeting was wrongly cancelled by UTC EXDATE for Jan 6: {jan5_events:?}"
+        );
+
+        // Jan 6 07:30 Shanghai (= Jan 5 23:30Z) MUST BE EXCLUDED!
+        let jan6 = NaiveDate::from_ymd_opt(2026, 1, 6).unwrap();
+        let jan6_events = parse_ics_today(ics, jan6, shanghai, 0);
+        assert!(
+            !jan6_events.iter().any(|e| e.id == "shanghai-daily-exdate"),
+            "Jan 6 meeting survived its UTC EXDATE: {jan6_events:?}"
+        );
+
+        // Last weekday of May 2026 (May 31 is Sunday) -> ONLY Fri May 29, NOT Thu May 28!
+        let may28 = NaiveDate::from_ymd_opt(2026, 5, 28).unwrap();
+        let may29 = NaiveDate::from_ymd_opt(2026, 5, 29).unwrap();
+        let may31 = NaiveDate::from_ymd_opt(2026, 5, 31).unwrap();
+        assert!(
+            !parse_ics_today(ics, may28, shanghai, 0)
+                .iter()
+                .any(|e| e.id == "last-weekday-monthly"),
+            "BYSETPOS=-1 leaked onto Thursday May 28"
+        );
+        assert!(
+            parse_ics_today(ics, may29, shanghai, 0)
+                .iter()
+                .any(|e| e.id == "last-weekday-monthly"),
+            "BYSETPOS=-1 missed Friday May 29 (last weekday of May 2026)"
+        );
+        assert!(!parse_ics_today(ics, may31, shanghai, 0)
+            .iter()
+            .any(|e| e.id == "last-weekday-monthly"));
     }
 }

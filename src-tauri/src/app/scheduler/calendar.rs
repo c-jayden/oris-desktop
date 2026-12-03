@@ -205,26 +205,40 @@ async fn calendar_tick(
             any(target_os = "macos", target_os = "windows"),
             feature = "isolated-release"
         ))]
-        let ics_secret = core
-            .db
-            .files
-            .as_ref()
-            .and_then(|files| files.env.get("ORIS_CALENDAR_ICS_URL"))
-            .or_else(|| {
+        let (ics_secret, ics_deleted_tombstone) = match core.db.files.as_ref() {
+            Some(files) => {
+                let env_val = files.env.get("ORIS_CALENDAR_ICS_URL");
+                let file_val = files.env.file_value("ORIS_CALENDAR_ICS_URL");
+                let deleted = env_val.as_deref().is_none_or(|v| v.trim().is_empty())
+                    && file_val.as_deref().is_some_and(|v| v.trim().is_empty());
+                (env_val, deleted)
+            }
+            None => (
                 crate::storage::secrets::get_secret("calendar_ics")
                     .ok()
-                    .flatten()
-            });
+                    .flatten(),
+                false,
+            ),
+        };
         #[cfg(not(all(
             any(target_os = "macos", target_os = "windows"),
             feature = "isolated-release"
         )))]
-        let ics_secret = crate::storage::secrets::get_secret("calendar_ics")
-            .ok()
-            .flatten();
+        let (ics_secret, ics_deleted_tombstone) = (
+            crate::storage::secrets::get_secret("calendar_ics")
+                .ok()
+                .flatten(),
+            false,
+        );
         let ics_url = ics_secret
             .filter(|v| !v.trim().is_empty())
-            .unwrap_or_else(|| settings.calendar_ics_url.clone());
+            .unwrap_or_else(|| {
+                if ics_deleted_tombstone {
+                    String::new()
+                } else {
+                    settings.calendar_ics_url.clone()
+                }
+            });
         let ics_configured = !ics_url.trim().is_empty();
         let ics_hash = if ics_configured {
             crate::storage::db::token_hash(ics_url.trim())

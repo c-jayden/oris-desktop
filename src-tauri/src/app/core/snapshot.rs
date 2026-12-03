@@ -67,33 +67,41 @@ impl Core {
         let tts_openai = credential_status["tts_openai"]["configured"] == true;
         let summary = credential_status["summary"]["configured"] == true;
         let summary_fallback = credential_status["summary_fallback"]["configured"] == true;
-        let calendar_ics = credential_status["calendar_ics"]["configured"] == true
-            || !settings.calendar_ics_url.trim().is_empty();
         #[cfg(all(
             any(target_os = "macos", target_os = "windows"),
             feature = "isolated-release"
         ))]
-        let ics_secret = self
-            .db
-            .files
-            .as_ref()
-            .and_then(|files| files.env.get("ORIS_CALENDAR_ICS_URL"))
-            .or_else(|| {
+        let (ics_secret, ics_deleted_tombstone) = match self.db.files.as_ref() {
+            Some(files) => {
+                let env_val = files.env.get("ORIS_CALENDAR_ICS_URL");
+                let file_val = files.env.file_value("ORIS_CALENDAR_ICS_URL");
+                let deleted = env_val.as_deref().is_none_or(|v| v.trim().is_empty())
+                    && file_val.as_deref().is_some_and(|v| v.trim().is_empty());
+                (env_val, deleted)
+            }
+            None => (
                 crate::storage::secrets::get_secret("calendar_ics")
                     .ok()
-                    .flatten()
-            });
+                    .flatten(),
+                false,
+            ),
+        };
         #[cfg(not(all(
             any(target_os = "macos", target_os = "windows"),
             feature = "isolated-release"
         )))]
-        let ics_secret = crate::storage::secrets::get_secret("calendar_ics")
-            .ok()
-            .flatten();
+        let (ics_secret, ics_deleted_tombstone) = (
+            crate::storage::secrets::get_secret("calendar_ics")
+                .ok()
+                .flatten(),
+            false,
+        );
+        let calendar_ics = credential_status["calendar_ics"]["configured"] == true
+            || (!ics_deleted_tombstone && !settings.calendar_ics_url.trim().is_empty());
         let calendar_ics_host = ics_secret
             .filter(|v| !v.trim().is_empty())
             .or_else(|| {
-                (!settings.calendar_ics_url.trim().is_empty())
+                (!ics_deleted_tombstone && !settings.calendar_ics_url.trim().is_empty())
                     .then(|| settings.calendar_ics_url.clone())
             })
             .and_then(|url| crate::integrations::calendar_ics::ics_host_label(&url));

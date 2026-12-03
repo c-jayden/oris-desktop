@@ -123,15 +123,20 @@ pub async fn classify(
         std::borrow::Cow::Borrowed(message)
     };
     let settings = core.settings.read().await.clone();
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(20),
-        services::analyze_mail(
-            &settings.summary,
-            &settings.output_language,
-            &analysis_message,
-        ),
-    )
-    .await;
+    let result = match core.snapshot_summary_auth(None).await {
+        Ok(auth) => {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(20),
+                services::analyze_mail_with_auth(&auth, &auth.output_language, &analysis_message),
+            )
+            .await
+        }
+        Err(failure) => Ok(Err(crate::integrations::services::MailAnalysisError {
+            message: failure.message.clone(),
+            content: false,
+            failure,
+        })),
+    };
     let analysis = match result {
         Ok(Ok(analysis)) => Some(analysis),
         Ok(Err(error)) => {

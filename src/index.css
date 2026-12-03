@@ -1399,6 +1399,9 @@
 }
 
 /* Match InputGroup/Input height; retain native number input and keyboard stepping. */
+.number-stepper {
+  overflow: hidden;
+}
 .number-stepper > input {
   height: 100%;
 }
@@ -1411,7 +1414,12 @@
   -webkit-appearance: none;
   margin: 0;
 }
-.number-stepper-actions {
+.number-stepper [data-slot="input-group-addon"].number-stepper-actions {
+  flex: 0 0 28px;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: stretch;
+  margin-inline: 0;
+  padding-inline: 0;
   display: grid;
   grid-template-rows: repeat(2, minmax(0, 1fr));
   align-self: stretch;
@@ -3403,6 +3411,19 @@ html[lang="en"] .brand-subtitle {
 }
 .settings-group-card .minimax-sites {
   margin: 0;
+}
+.voice-settings-container {
+  overflow-anchor: none;
+}
+.voice-settings .settings-group-stack {
+  gap: 30px;
+}
+.voice-settings-section {
+  display: grid;
+  gap: 12px;
+}
+.voice-settings-section .preference-row {
+  border: 0;
 }
 .voice-provider-controls {
   display: flex;

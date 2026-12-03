@@ -33,7 +33,7 @@ export function OutputCaptionControls({
   useLanguage()
   return (
     <>
-      <div className="settings-group-card">
+      <div className="voice-settings-section">
         <div className="settings-group-header">
           <h3 className="settings-group-title">{t("输出与播报")}</h3>
         </div>
@@ -79,7 +79,7 @@ export function OutputCaptionControls({
           />
         </div>
       </div>
-      <div className="settings-group-card">
+      <div className="voice-settings-section">
         <div className="settings-group-header">
           <h3 className="settings-group-title">{t("桌面字幕")}</h3>
         </div>

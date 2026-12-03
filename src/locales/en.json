@@ -1,4 +1,12 @@
 {
+  "输出与播报": "Output and playback",
+  "桌面字幕": "Desktop captions",
+  "语音合成服务": "Speech synthesis service",
+  "关闭后，打开主窗口时仍会在 Dock 显示，关闭窗口隐藏到菜单栏后自动从 Dock 隐藏。": "When off, ORIS appears in the Dock while its main window is open and disappears when the window closes to the menu bar.",
+  "稍后提醒我": "Remind me later",
+  "5 分钟后": "In 5 minutes",
+  "30 分钟后": "In 30 minutes",
+  "确定": "Confirm",
   "身份匹配；在场状态已变化，请重新核验。": "Identity matched. Presence changed during verification. Please verify again.",
   "请输入大于 0 的整数间隔": "Enter a whole-number interval greater than 0.",
   "总次数必须为大于 0 的整数": "Total count must be a whole number greater than 0.",
@@ -14,32 +22,26 @@
   "系统权限": "System permissions",
   "按需授权，也可以稍后在设置中开启。": "Enable the permissions you need now or later in Settings.",
   "已有身份档案，请使用立即核验": "Your identity is already enrolled. Choose Verify now.",
-
   "摄像头辅助": "Camera assistance",
   "摄像头预览": "Camera preview",
-
   "欢迎回来": "Welcome back",
   "接着上次的进度，继续配置{0}": "Pick up where you left off: {0}",
   "人脸特征仅保存在本机": "Face data stays on this device",
-
   "播放试听": "Play preview",
   "停止试听": "Stop preview",
   "试听会消耗 MiniMax 语音用量。": "Previewing uses your MiniMax speech allowance.",
-
   "你好，我是 ORIS": "Hello, I’m ORIS",
   "你离开时，消息会留到你回来": "When you step away, your messages can wait",
   "粘贴": "Paste",
   "请只复制一行 API Key。": "Copy only the API key, on a single line.",
   "粘贴未完成，可按 ⌘V。": "Paste did not complete. Press ⌘V to paste.",
   "粘贴未完成，请使用粘贴快捷键。": "Paste did not complete. Use your paste shortcut.",
-
   "站点由 ORIS_MINIMAX_BASE_URL 指定。": "The site is set by ORIS_MINIMAX_BASE_URL.",
   "账号站点": "Account site",
   "国内站": "Mainland China",
   "国际站": "International",
   "获取密钥": "Get API key",
   "测试并切换": "Test and switch",
-
   "提醒与消息": "Reminders & sources",
   "配置步骤": "Setup steps",
   "连接 MiniMax": "Connect MiniMax",
@@ -49,7 +51,6 @@
   "按回车保存": "Press Enter to save",
   "测试会消耗 MiniMax 语音用量。": "Testing uses your MiniMax speech allowance.",
   "试听会消耗 MiniMax 语音用量，并遵守当前播报规则。": "Previewing uses your MiniMax speech allowance and follows your playback rules.",
-
   "让 ORIS 开口": "Give ORIS a voice",
   "选择何时播报": "Choose when ORIS speaks",
   "从哪里开始": "Choose where to start",
@@ -64,7 +65,6 @@
   "完成引导": "Finish setup",
   "测试并试听": "Test and play a greeting",
   "使用当前音色播放一句问候，可能产生语音服务费用。": "Play a greeting with the current voice. Voice service charges may apply.",
-
   "待播消息": "Queue",
   "让 ORIS 把新消息和离开期间的事情说给你听。": "Hear new messages and catch up on what happened while you were away.",
   "播报记录": "History",
@@ -428,8 +428,8 @@
   "保存 API Key 后加载可用音色。": "Save an API key to load available voices.",
   "正在加载音色…": "Loading voices…",
   "音色加载失败：{0}。当前选择已保留。": "Could not load voices: {0}. Your selection is preserved.",
-  "没有符合条件且有描述的所选语言音色，原设置未改动。": "No described voices match the selected language. Your saved setting is unchanged.",
-  "当前音色不符合“有描述且符合所选语言”条件，请重新选择；原设置未改动。": "Choose a described voice in the selected language. Your previous selection is preserved.",
+  "没有可用的当前语言音色，已保留原设置。": "No voices are available for the current language. Your selection has been kept.",
+  "当前音色不在此语言的列表中，请重新选择。": "The current voice is not listed for this language. Choose another voice.",
   "先生": "Sir",
   "保存未完成，请重试。": "Save incomplete. Please retry.",
   "播报时降低其他媒体音量": "Lower other media during announcements",
@@ -439,7 +439,7 @@
   "让 ORIS 用熟悉的声音说话": "Give ORIS a familiar voice",
   "语音合成由 MiniMax 提供。": "Speech synthesis is provided by MiniMax.",
   "摘要与播报语言": "App language",
-  "中文": "中文",
+  "中文": "Chinese",
   "用于 AI 摘要和自动播报；切换后请选择对应语言的音色。": "Applies to the interface, AI summaries, and automatic speech. Select a matching voice after switching.",
   "输出设备": "Output device",
   "设备列表未能读取：": "Could not load devices:",
@@ -2086,7 +2086,6 @@
   "沉稳男声": "Steady male voice",
   "按语言配置语速与音调": "Configure speed and pitch per language",
   "参数语言": "Profile language",
-  "中文": "Chinese",
   "英文推荐 1.0，不显急促": "1.0 is recommended for English",
   "中文推荐 1.1，自然不拖沓": "1.1 is recommended for Chinese",
   "英文推荐 -2，更显沉稳": "-2 gives English a steadier tone",
@@ -2248,5 +2247,8 @@
   "日历订阅读取失败，请检查网络或确认链接为有效的 https:// / webcal:// 直连 ICS 地址。": "Could not load the ICS calendar feed. Check your connection or verify the direct https:// or webcal:// ICS URL.",
   "支持 Outlook / Google Calendar / 飞书 / 钉钉 / iCloud 导出的只读 .ics 订阅链接；完整地址存入本地凭据库，界面仅展示主机名。": "Supports read-only .ics links from Outlook, Google Calendar, Feishu, DingTalk, or iCloud. The full URL is stored in local credentials; only the host name is displayed.",
   "日历订阅已清除": "Calendar subscription cleared",
-  "清除订阅": "Clear subscription"
+  "清除订阅": "Clear subscription",
+  "请求地址无效": "Invalid request URL",
+  "选择日期": "Choose a date",
+  "{0}（时刻）": "{0} (time)"
 }

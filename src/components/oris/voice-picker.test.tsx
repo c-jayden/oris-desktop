@@ -114,9 +114,7 @@ it("distinguishes an empty account from missing credentials and unsaved address 
   const change = vi.fn()
   const view = render(picker(change))
   expect(
-    await screen.findByText(
-      "没有符合条件且有描述的所选语言音色，原设置未改动。"
-    )
+    await screen.findByText("没有可用的当前语言音色，已保留原设置。")
   ).toBeVisible()
   expect(change).not.toHaveBeenCalled()
   view.rerender(
@@ -169,12 +167,12 @@ it("ignores a late result from a previous provider or credential context", async
       addressChanged={false}
     />
   )
-  await screen.findByText("没有符合条件且有描述的所选语言音色，原设置未改动。")
+  await screen.findByText("没有可用的当前语言音色，已保留原设置。")
   finish(voices)
   await Promise.resolve()
   expect(screen.getByRole("combobox")).toBeDisabled()
   expect(
-    screen.getByText("没有符合条件且有描述的所选语言音色，原设置未改动。")
+    screen.getByText("没有可用的当前语言音色，已保留原设置。")
   ).toBeVisible()
 })
 
@@ -253,7 +251,7 @@ it("excludes blank descriptions and other languages without mixing an invalid sa
   const change = vi.fn()
   render(picker(change))
   await waitFor(() => expect(screen.getByRole("combobox")).toBeEnabled())
-  expect(screen.getByText(/请重新选择；原设置未改动/)).toBeVisible()
+  expect(screen.getByText(/当前音色不在此语言的列表中/)).toBeVisible()
   expect(change).not.toHaveBeenCalled()
   act(() => screen.getByRole("combobox").focus())
   fireEvent.keyDown(screen.getByRole("combobox"), { key: "ArrowDown" })
@@ -292,7 +290,7 @@ it("filters by saved language while preserving an incompatible selection", async
       addressChanged={false}
     />
   )
-  await screen.findByText(/请重新选择；原设置未改动/)
+  await screen.findByText(/当前音色不在此语言的列表中/)
   const control = screen.getByRole("combobox")
   control.focus()
   fireEvent.keyDown(control, { key: "ArrowDown" })

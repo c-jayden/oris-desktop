@@ -263,18 +263,18 @@ it("cancels parameter drafts and validates dictionary pairs before an explicit s
       base_url: "https://proxy.example.test/v1/t2a_v2",
       model: snapshot.settings.speech.model,
       speed: 1.1,
-      pitch: 0,
+      pitch: -1,
       volume: 1,
       profiles: {
         zh: {
           voice_id: "Chinese (Mandarin)_Gentleman",
           speed: 1.1,
-          pitch: 0,
+          pitch: -1,
         },
         en: {
           voice_id: "English_Trustworthy_Man",
           speed: 1.0,
-          pitch: -2,
+          pitch: -1,
         },
       },
       pronunciation_dict: {
@@ -320,9 +320,7 @@ it("reloads account voices after abandoning an unconfirmed key change", async ()
 })
 it("opens audition in the shared right drawer without stacking or automatically playing", async () => {
   render(<VoiceSettings />)
-  expect(
-    screen.getByRole("heading", { name: "MiniMax 语音服务" })
-  ).toBeVisible()
+  expect(screen.getByRole("heading", { name: "语音合成服务" })).toBeVisible()
   expect(screen.queryByLabelText("应用语言")).toBeNull()
   expect(screen.queryByLabelText("试听文本")).toBeNull()
   const trigger = screen.getByRole("button", { name: "试听一句话" })
@@ -413,9 +411,7 @@ it("saves output language without replacing the saved voice and refreshes compat
   )
   await waitFor(() => expect(api.voices).toHaveBeenCalledTimes(2))
   expect(snapshot.settings.speech.voice_id).toBe(old)
-  expect(
-    screen.getByText(/previous selection is preserved/)
-  ).toBeInTheDocument()
+  expect(screen.getByText(/current voice is not listed/)).toBeInTheDocument()
   await choose("Voice", "English voice")
   expect(snapshot.settings.speech.voice_id).toBe("English_Fixture")
   expect(api.test).not.toHaveBeenCalled()
@@ -684,7 +680,7 @@ it("plays directly even when an earlier sample is still queued", async () => {
   expect(api.sample).not.toHaveBeenCalled()
 })
 
-it("saves independent per-language voice profiles and headphone safety guard", async () => {
+it("uses the general language for voice selection and saves the headphone guard", async () => {
   vi.mocked(api.voices).mockResolvedValue([
     {
       id: "system-fixture",
@@ -698,24 +694,24 @@ it("saves independent per-language voice profiles and headphone safety guard", a
       name: "Calm English",
       kind: "system",
       language: "en",
-      description: ["English voice"],
+      description: [],
     },
   ])
+  snapshot.settings.output_language = "en"
+  snapshot.settings.speech.voice_id = "English_Trustworthy_Man"
   render(<VoiceSettings />)
-  expect(screen.getByText("中文参数：语速 1.1 · 音调 0")).toBeVisible()
-  fireEvent.click(screen.getByRole("button", { name: "English" }))
-  expect(screen.getByText("English参数：语速 1 · 音调 -2")).toBeVisible()
+  expect(screen.queryByRole("group", { name: "播报语言档位" })).toBeNull()
   await choose("音色", "Calm English")
   await waitFor(() =>
     expect(api.settings).toHaveBeenCalledWith({
-      speech: {
-        profiles: {
-          en: { voice_id: "English_Calm", speed: 1, pitch: -2 },
-        },
-      },
+      speech: { voice_id: "English_Calm" },
     })
   )
-  fireEvent.click(screen.getByLabelText("仅在接入耳机或外接音频时自动播报"))
+  fireEvent.click(
+    screen.getByLabelText(
+      /仅在接入耳机或外接音频时自动播报|headphones or external audio/i
+    )
+  )
   await waitFor(() =>
     expect(api.settings).toHaveBeenCalledWith({ require_headphones: true })
   )
@@ -752,6 +748,28 @@ it("saves caption display mode and switches to OpenAI-compatible TTS with option
       })
     )
   )
+})
+
+it("autosaves the OpenAI model before an audible preview", async () => {
+  snapshot.settings.speech.provider = "openai"
+  snapshot.secret_status.tts_openai = true
+  render(<VoiceSettings />)
+  const model = screen.getByLabelText("模型")
+  fireEvent.change(model, { target: { value: "tts-1" } })
+  fireEvent.blur(model)
+  fireEvent.click(screen.getByRole("button", { name: "播放试听" }))
+  await waitFor(() =>
+    expect(api.test).toHaveBeenCalledWith(
+      "voice_preview_active",
+      expect.any(String)
+    )
+  )
+  expect(api.settings).toHaveBeenCalledWith({
+    speech: { openai: { model: "tts-1" } },
+  })
+  expect(
+    screen.queryByRole("button", { name: "保存 OpenAI 语音设置" })
+  ).toBeNull()
 })
 
 it.each([

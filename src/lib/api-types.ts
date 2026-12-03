@@ -2,6 +2,7 @@
 export type SourceKind = "webhook" | "mail" | "notification" | "sms"
 
 export type JobAction =
+  | `caption-time:${string}:${string}`
   | "snooze"
   | "play"
   | "play_original"
@@ -490,6 +491,7 @@ export interface ResourceChange {
 
 // Workspace state is a read model from the Service; React does not own the underlying jobs.
 export interface Snapshot {
+  caption_time_picker?: [string, string] | null
   query_contract?: "paged-v1"
   settings_revision?: number
   counts?: { unspoken: number; queued: number; total: number }

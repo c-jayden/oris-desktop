@@ -228,6 +228,27 @@ extern "C" fn caption_action(raw_action: *const std::ffi::c_char, raw_id: *const
         return;
     }
     core.clone().spawn_background(async move {
+        if action == "choose-reminder-time" && !native::session_blocked() {
+            core.runtime.lock().await.caption_time_picker =
+                Some((id.clone(), uuid::Uuid::new_v4().to_string()));
+            core.changed();
+            if core.host.open_gui().is_err() {
+                log::warn!("CAPTION_PICKER_OPEN_FAILED");
+            }
+            return;
+        }
+        if let Some(at) = action
+            .strip_prefix("remind:")
+            .and_then(|value| value.parse().ok())
+        {
+            if native::session_blocked() {
+                return;
+            }
+            if core.remind_from_caption(&id, at).await.is_err() {
+                log::warn!("CAPTION_REMINDER_FAILED");
+            }
+            return;
+        }
         let (active_caption, active_audio) = {
             let mut rt = core.runtime.lock().await;
             let active_caption = rt.caption_job_id.as_deref() == Some(id.as_str());
@@ -239,12 +260,8 @@ extern "C" fn caption_action(raw_action: *const std::ffi::c_char, raw_id: *const
         };
         let was_subtitle_only = active_caption && !active_audio;
         match action.as_str() {
-            "skip" => {
-                // Scope skip strictly to the job named in the callback so a late caption
-                // button event can never skip or hide the next playing job.
-                if active_audio || active_caption {
-                    let _ = core.stop_if_active(&id).await;
-                }
+            "skip" if active_audio || active_caption => {
+                let _ = core.stop_if_active(&id).await;
                 let _ = core.job_action(id, "skip".into(), false).await;
             }
             "handled" => {

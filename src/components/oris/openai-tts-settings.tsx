@@ -1,8 +1,12 @@
 // Configure OpenAI-compatible TTS (/v1/audio/speech) with optional credential reuse from AI summaries.
 import { systemText, t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
-import { useRef, useState } from "react"
-import { api, type OpenAiVoiceProfile } from "@/lib/api"
+import { useEffect, useRef, useState } from "react"
+import {
+  api,
+  type OpenAiSpeechSettings,
+  type OpenAiVoiceProfile,
+} from "@/lib/api"
 import { useWorkspace } from "@/lib/workspace"
 import {
   BusyButton,
@@ -46,7 +50,7 @@ function urlOrigin(raw: string): string | null {
 
 export function OpenAiTtsSettings() {
   useLanguage()
-  const { snapshot, perform, pending, saveSettings } = useWorkspace()
+  const { snapshot, perform, pending } = useWorkspace()
   const openai = snapshot.settings.speech.openai ?? {
     base_url: "https://api.openai.com/v1",
     model: "gpt-4o-mini-tts",
@@ -58,7 +62,7 @@ export function OpenAiTtsSettings() {
     },
   }
   const activeLang: "zh" | "en" = snapshot.settings.output_language ?? "zh"
-  const [editingLang, setEditingLang] = useState<"zh" | "en">(activeLang)
+  const editingLang = activeLang
   const [baseUrl, setBaseUrl] = useState(
     openai.base_url ?? "https://api.openai.com/v1"
   )
@@ -78,10 +82,6 @@ export function OpenAiTtsSettings() {
   const origin = snapshot.secret_origins?.tts_openai
   const externalKey = origin === "env" || origin === "process_env"
   const savedOrigin = urlOrigin(openai.base_url ?? "https://api.openai.com/v1")
-  const draftOrigin = urlOrigin(baseUrl)
-  const originChanged = Boolean(
-    savedOrigin && draftOrigin && savedOrigin !== draftOrigin
-  )
   const keyOriginMismatch = Boolean(
     !reuse &&
     !externalKey &&
@@ -101,76 +101,47 @@ export function OpenAiTtsSettings() {
     : Boolean(snapshot.secret_status.tts_openai) && !keyOriginMismatch
   const isPreset = OPENAI_VOICES.includes(current.voice_id)
 
-  const updateProfile = (patch: Partial<OpenAiVoiceProfile>) =>
-    setProfiles((prev) => ({
-      ...prev,
-      [editingLang]: { ...prev[editingLang], ...patch },
-    }))
-
+  const writes = useRef(Promise.resolve(true))
+  const enqueue = (task: () => Promise<unknown>) => {
+    writes.current = writes.current.then(() => perform("openai-tts-save", task))
+    return writes.current
+  }
+  const save = (patch: Partial<OpenAiSpeechSettings>) =>
+    enqueue(() => api.settings({ speech: { openai: patch } }))
+  const updateProfile = (
+    patch: Partial<OpenAiVoiceProfile>,
+    persist = true
+  ) => {
+    const next = { ...current, ...patch }
+    setProfiles((prev) => ({ ...prev, [editingLang]: next }))
+    if (persist) void save({ profiles: { [editingLang]: next } })
+  }
+  const preview = useRef<string | null>(null)
+  useEffect(
+    () => () => {
+      if (preview.current)
+        void api.test("voice_preview_stop", preview.current).catch(() => {})
+    },
+    []
+  )
+  const audition = async () => {
+    if (preview.current) {
+      await api.test("voice_preview_stop", preview.current).catch(() => {})
+      return
+    }
+    if (!(await writes.current)) return
+    const id = crypto.randomUUID()
+    preview.current = id
+    try {
+      await perform("openai-preview", () =>
+        api.test("voice_preview_active", id)
+      )
+    } finally {
+      preview.current = null
+    }
+  }
   return (
-    <form
-      className="flex flex-col gap-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        setFormError("")
-        if (
-          !reuse &&
-          !externalKey &&
-          (originChanged || keyOriginMismatch) &&
-          !secret.trim()
-        ) {
-          setFormError(t("更换服务地址后，请填写新地址对应的 API Key 再保存。"))
-          return
-        }
-        void perform(
-          "openai-tts-save",
-          async () => {
-            const targetBaseUrl = baseUrl.trim()
-            await (snapshot.settings_revision === undefined
-              ? api.settings({
-                  speech: {
-                    provider: "openai",
-                    openai: {
-                      base_url: targetBaseUrl,
-                      model: model.trim(),
-                      reuse_summary_credentials: reuse,
-                      instructions: instructions.trim(),
-                      profiles,
-                    },
-                  },
-                })
-              : api.settings(
-                  {
-                    speech: {
-                      provider: "openai",
-                      openai: {
-                        base_url: targetBaseUrl,
-                        model: model.trim(),
-                        reuse_summary_credentials: reuse,
-                        instructions: instructions.trim(),
-                        profiles,
-                      },
-                    },
-                  },
-                  snapshot.settings_revision
-                ))
-            if (!reuse && secret.trim()) {
-              const expected = secretRevision.current
-              const result = await api.secret(
-                "tts_openai",
-                secret.trim(),
-                expected,
-                targetBaseUrl
-              )
-              if (result && secretRevision.current === expected)
-                secretRevision.current = result.revision
-              setSecret("")
-            }
-          },
-          t("OpenAI 兼容语音设置已保存")
-        )
-      }}
-    >
+    <div className="flex flex-col gap-4">
       <Preference
         label={t("复用 AI 摘要的接口与密钥")}
         description={t(
@@ -178,13 +149,7 @@ export function OpenAiTtsSettings() {
         )}
         checked={reuse}
         disabled={pending.has("settings") || pending.has("openai-tts-save")}
-        onChange={(value) =>
-          void saveSettings({
-            speech: {
-              openai: { ...openai, reuse_summary_credentials: value },
-            },
-          })
-        }
+        onChange={(value) => void save({ reuse_summary_credentials: value })}
       />
       <FieldGroup>
         {!reuse && (
@@ -193,6 +158,15 @@ export function OpenAiTtsSettings() {
               label={t("请求地址")}
               value={baseUrl}
               onChange={(event) => setBaseUrl(event.target.value)}
+              onBlur={() => {
+                const url = baseUrl.trim()
+                if (!urlOrigin(url)) {
+                  setFormError(t("请求地址无效"))
+                  return
+                }
+                setFormError("")
+                if (url !== openai.base_url) void save({ base_url: url })
+              }}
               type="url"
               required
               placeholder="https://api.openai.com/v1"
@@ -204,6 +178,21 @@ export function OpenAiTtsSettings() {
               label="API Key"
               value={secret}
               onChange={(event) => setSecret(event.target.value)}
+              onBlur={() => {
+                const key = secret.trim(),
+                  url = baseUrl.trim()
+                if (!key || !urlOrigin(url)) return
+                void enqueue(async () => {
+                  const result = await api.secret(
+                    "tts_openai",
+                    key,
+                    secretRevision.current,
+                    url
+                  )
+                  if (result) secretRevision.current = result.revision
+                  setSecret((prev) => (prev.trim() === key ? "" : prev))
+                })
+              }}
               disabled={externalKey}
               type="password"
               autoComplete="new-password"
@@ -225,31 +214,22 @@ export function OpenAiTtsSettings() {
           value={model}
           onChange={(event) => setModel(event.target.value)}
           required
+          onBlur={() => {
+            if (model.trim() && model.trim() !== openai.model)
+              void save({ model: model.trim() })
+          }}
           placeholder="gpt-4o-mini-tts"
           description={t("推荐使用 gpt-4o-mini-tts 或 tts-1，成本更低。")}
         />
-        <div
-          className="minimax-sites"
-          role="group"
-          aria-label={t("播报语言档位")}
-        >
-          <span>{t("语言档位")}</span>
-          {(["zh", "en"] as const).map((lang) => (
-            <button
-              type="button"
-              key={lang}
-              aria-pressed={editingLang === lang}
-              onClick={() => setEditingLang(lang)}
-            >
-              {lang === "zh" ? t("中文") : "English"}
-            </button>
-          ))}
-        </div>
+
         <ChoiceField
           label={t("内置音色")}
           value={isPreset ? current.voice_id : "__custom__"}
           onChange={(value) => {
-            if (value !== "__custom__") updateProfile({ voice_id: value })
+            updateProfile(
+              { voice_id: value === "__custom__" ? "" : value },
+              value !== "__custom__"
+            )
           }}
           options={[
             ...OPENAI_VOICES.map((voice) => ({ value: voice, label: voice })),
@@ -261,8 +241,12 @@ export function OpenAiTtsSettings() {
             label={t("自定义音色名称")}
             value={current.voice_id}
             onChange={(event) =>
-              updateProfile({ voice_id: event.target.value })
+              updateProfile({ voice_id: event.target.value }, false)
             }
+            onBlur={() => {
+              if (current.voice_id.trim())
+                updateProfile({ voice_id: current.voice_id.trim() })
+            }}
             required
           />
         )}
@@ -286,14 +270,22 @@ export function OpenAiTtsSettings() {
             label={t("播报风格提示（可选）")}
             value={instructions}
             onChange={(event) => setInstructions(event.target.value)}
+            onBlur={() => {
+              if (instructions.trim() !== (openai.instructions ?? ""))
+                void save({ instructions: instructions.trim() })
+            }}
             maxLength={500}
             placeholder={t("例如：语气温和、清晰克制，像桌面助理汇报。")}
           />
         )}
       </FieldGroup>
       <div className="form-footer">
-        <BusyButton type="submit" busy={pending.has("openai-tts-save")}>
-          {t("保存 OpenAI 语音设置")}
+        <BusyButton
+          type="button"
+          disabled={!keyReady}
+          onClick={() => void audition()}
+        >
+          {pending.has("openai-preview") ? t("停止试听") : t("播放试听")}
         </BusyButton>
         <BusyButton
           type="button"
@@ -335,6 +327,6 @@ export function OpenAiTtsSettings() {
           {systemText(t("尚未配置 AI 摘要 API Key，请先在“AI 摘要”中填写。"))}
         </p>
       )}
-    </form>
+    </div>
   )
 }

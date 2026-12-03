@@ -11,19 +11,19 @@ export const defaultSettings: Settings = {
     model: "speech-2.8-hd",
     voice_id: "Chinese (Mandarin)_Gentleman",
     speed: 1.1,
-    pitch: 0,
+    pitch: -1,
     volume: 1,
     pronunciation_dict: { tone: ["ORIS/Oris"] },
     profiles: {
       zh: {
         voice_id: "Chinese (Mandarin)_Gentleman",
         speed: 1.1,
-        pitch: 0,
+        pitch: -1,
       },
       en: {
         voice_id: "English_Trustworthy_Man",
         speed: 1.0,
-        pitch: -2,
+        pitch: -1,
       },
     },
     openai: {

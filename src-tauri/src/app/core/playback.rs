@@ -2,12 +2,96 @@
 use super::*;
 
 impl Core {
+    pub(crate) async fn remind_from_caption(
+        self: &Arc<Self>,
+        id: &str,
+        at: i64,
+    ) -> Result<(), String> {
+        let now = now_ms();
+        if at <= now || at > now + 366 * 86_400_000 {
+            return Err("请选择未来一年内的提醒时间".into());
+        }
+        let job = self.db.job(id).await?;
+        if job.deleted || !self.db.notification_playback_allowed(&job).await? {
+            return Err("当前无法设置提醒".into());
+        }
+        if job.kind == "reminder" {
+            return self.snooze_until(id, at).await;
+        }
+        let source = self.db.source("local-ui").await?;
+        self.ingest(
+            source,
+            Incoming {
+                title: job.title,
+                text: job.text,
+                reminder_at: Some(at),
+                ..Default::default()
+            },
+            "reminder",
+            Some(format!("caption-reminder:{id}:{at}")),
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn snooze_until(&self, id: &str, at: i64) -> Result<(), String> {
+        self.stop_if_active(id).await?;
+        let mut rt = self.runtime.lock().await;
+        rt.manual_batch_jobs.remove(id);
+        rt.clear_manual_grant_for(id);
+        self.db
+            .edit_job(id, move |job| {
+                if job.kind != "reminder" || job.deleted || job.handled || job.status == "cancelled"
+                {
+                    return Err("仅可延后未完成的提醒".into());
+                }
+                job.ready_at = at;
+                job.status = "queued".into();
+                job.wait_reason = None;
+                job.error = None;
+                job.speech = Default::default();
+                job.playback_run_id.clear();
+                Ok(())
+            })
+            .await?;
+        drop(rt);
+        self.changed();
+        Ok(())
+    }
+
     pub async fn job_action(
         self: &Arc<Self>,
         id: String,
         action: String,
         _confirm_private: bool,
     ) -> Result<(), String> {
+        if let Some(request) = action.strip_prefix("caption-time:") {
+            let (token, selection) = request.split_once(':').ok_or("无效的提醒时间")?;
+            let mut rt = self.runtime.lock().await;
+            if !rt
+                .caption_time_picker
+                .as_ref()
+                .is_some_and(|(job, nonce)| job == &id && nonce == token)
+            {
+                return Err("提醒时间选择已过期".into());
+            }
+            if selection != "cancel" {
+                let at = selection.parse().map_err(|_| "无效的提醒时间")?;
+                drop(rt);
+                self.remind_from_caption(&id, at).await?;
+                rt = self.runtime.lock().await;
+            }
+            if rt
+                .caption_time_picker
+                .as_ref()
+                .is_some_and(|(_, nonce)| nonce == token)
+            {
+                rt.caption_time_picker = None;
+            }
+            drop(rt);
+            self.changed();
+            return Ok(());
+        }
         let j = self.db.job(&id).await?;
         if j.deleted {
             return Err("记录已删除".into());
@@ -24,22 +108,7 @@ impl Core {
                 if j.kind != "reminder" || j.handled || j.status == "cancelled" {
                     return Err("仅可延后未完成的提醒".into());
                 }
-                self.stop_if_active(&id).await?;
-                let mut rt = self.runtime.lock().await;
-                rt.manual_batch_jobs.remove(&id);
-                rt.clear_manual_grant_for(&id);
-                self.db
-                    .edit_job(&id, |job| {
-                        job.ready_at = now_ms() + 600_000;
-                        job.status = "queued".into();
-                        job.wait_reason = None;
-                        job.error = None;
-                        job.speech = Default::default();
-                        job.playback_run_id.clear();
-                        Ok(())
-                    })
-                    .await?;
-                drop(rt);
+                self.snooze_until(&id, now_ms() + 600_000).await?;
             }
 
             "archive" | "restore" | "delete" => {
@@ -478,5 +547,34 @@ impl Core {
             return Err("暂无可重听的播报记录".into());
         };
         self.job_action(id, "replay".into(), false).await
+    }
+}
+
+#[cfg(test)]
+mod caption_reminder_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn ordinary_caption_creates_one_reminder_and_reminder_is_rescheduled_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::new_for_test(dir.path()).await;
+        let speech = core.submit_speech("Caption fixture".into()).await.unwrap();
+        let at = now_ms() + 300_000;
+        assert!(core
+            .remind_from_caption(&speech.id, at - 600_000)
+            .await
+            .is_err());
+        core.remind_from_caption(&speech.id, at).await.unwrap();
+        core.remind_from_caption(&speech.id, at).await.unwrap();
+        let reminders = core.db.reminders().await.unwrap();
+        assert_eq!(reminders.len(), 1);
+        assert_eq!(reminders[0].ready_at, at);
+        assert_eq!(reminders[0].text, speech.text);
+        core.remind_from_caption(&reminders[0].id, at + 600_000)
+            .await
+            .unwrap();
+        let updated = core.db.reminders().await.unwrap();
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].ready_at, at + 600_000);
     }
 }

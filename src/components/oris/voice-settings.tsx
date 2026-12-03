@@ -46,22 +46,31 @@ type VoiceSettingsProps = {
 }
 export function VoiceSettings(props: VoiceSettingsProps = {}) {
   const { snapshot } = useWorkspace()
+  const container = useRef<HTMLDivElement>(null)
+  const preserveHeight = () => {
+    const node = container.current
+    if (node && !props.guided) node.style.minHeight = node.offsetHeight + "px"
+  }
   return (
-    <VoiceSettingsForm
-      key={JSON.stringify([
-        snapshot.settings.speech.base_url,
-        snapshot.settings.speech.original_endpoint ??
+    <div ref={container} className="voice-settings-container">
+      <VoiceSettingsForm
+        preserveHeight={preserveHeight}
+        key={JSON.stringify([
           snapshot.settings.speech.base_url,
-      ])}
-      {...props}
-    />
+          snapshot.settings.speech.original_endpoint ??
+            snapshot.settings.speech.base_url,
+        ])}
+        {...props}
+      />
+    </div>
   )
 }
 function VoiceSettingsForm({
   guideStep,
   guided = false,
   onContinue,
-}: { guideStep?: string; guided?: boolean; onContinue?: () => void } = {}) {
+  preserveHeight,
+}: VoiceSettingsProps & { preserveHeight: () => void }) {
   useLanguage()
 
   const { snapshot, perform, pending, saveSettings } = useWorkspace()
@@ -134,6 +143,7 @@ function VoiceSettingsForm({
     return task
   }
   const chooseSite = async (option: MiniMaxSite) => {
+    preserveHeight()
     if (switching && !(await saveCandidate())) return
     setCandidateKey("")
     setCandidateRevision(null)
@@ -221,29 +231,13 @@ function VoiceSettingsForm({
     }
   }
   const activeLanguage: "zh" | "en" = snapshot.settings.output_language ?? "zh"
-  const [selectedProfileLang, setSelectedProfileLang] = useState<
-    "zh" | "en" | null
-  >(null)
-  const editingLang = selectedProfileLang ?? activeLanguage
-  const defaultProfileFor = (lang: "zh" | "en") =>
-    lang === "en"
-      ? { voice_id: "English_Trustworthy_Man", speed: 1.0, pitch: -2 }
-      : { voice_id: "Chinese (Mandarin)_Gentleman", speed: 1.1, pitch: 0 }
-  const savedProfileFor = (lang: "zh" | "en") =>
-    lang === activeLanguage
-      ? {
-          voice_id: snapshot.settings.speech.voice_id,
-          speed: snapshot.settings.speech.speed,
-          pitch: snapshot.settings.speech.pitch,
-        }
-      : (snapshot.settings.speech.profiles?.[lang] ?? defaultProfileFor(lang))
   const [voiceDrafts, setVoiceDrafts] = useState<
     Partial<Record<"zh" | "en", string>>
   >({})
-  const editingProfile = savedProfileFor(editingLang)
-  const voice = voiceDrafts[editingLang] ?? editingProfile.voice_id
+  const editingProfile = snapshot.settings.speech
+  const voice = voiceDrafts[activeLanguage] ?? editingProfile.voice_id
   const setVoice = (next: string) =>
-    setVoiceDrafts((prev) => ({ ...prev, [editingLang]: next }))
+    setVoiceDrafts((prev) => ({ ...prev, [activeLanguage]: next }))
   const [output, setOutput] = useState(snapshot.settings.output_device)
   const [secret, setSecret] = useState("")
   const secretDraft = useRef("")
@@ -270,7 +264,8 @@ function VoiceSettingsForm({
   )
   const serviceHeading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
-    if (guideStep === "voice") serviceHeading.current?.focus()
+    if (guideStep === "voice")
+      serviceHeading.current?.focus({ preventScroll: true })
   }, [guideStep])
   const sheetOrigin = useRef<HTMLButtonElement | null>(null)
   const openRef = useRef(open)
@@ -441,7 +436,9 @@ function VoiceSettingsForm({
     event.preventDefault()
     if (openRef.current) return
     setEditorMounted(false)
-    ;(sheetOrigin.current ?? serviceHeading.current)?.focus()
+    ;(sheetOrigin.current ?? serviceHeading.current)?.focus({
+      preventScroll: true,
+    })
   }
   const providerBody = (
     <>
@@ -487,30 +484,6 @@ function VoiceSettingsForm({
                 </button>
               ))}
             </div>
-            {!switching && !guided && (
-              <div
-                className="minimax-sites"
-                role="group"
-                aria-label={t("播报语言档位")}
-              >
-                <span>{t("语言档位")}</span>
-                {(["zh", "en"] as const).map((lang) => (
-                  <button
-                    type="button"
-                    key={lang}
-                    aria-pressed={editingLang === lang}
-                    disabled={saving > 0 || pending.has("test-minimax")}
-                    onClick={() =>
-                      setSelectedProfileLang(
-                        lang === activeLanguage ? null : lang
-                      )
-                    }
-                  >
-                    {lang === "zh" ? t("中文") : "English"}
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
           {endpointOverride && (
             <p className="form-hint">
@@ -520,24 +493,13 @@ function VoiceSettingsForm({
           {!switching && !guided && (
             <>
               <VoicePicker
-                language={editingLang}
-                key={`${editingLang}:${snapshot.settings.speech.base_url}:${origin}:${configured}:${voiceRevision}`}
+                language={activeLanguage}
+                key={`${activeLanguage}:${snapshot.settings.speech.base_url}:${origin}:${configured}:${voiceRevision}`}
                 value={voice}
                 onChange={(value) => {
                   setVoice(value)
                   void enqueue("voice", () =>
-                    editingLang === activeLanguage
-                      ? api.settings({ speech: { voice_id: value } })
-                      : api.settings({
-                          speech: {
-                            profiles: {
-                              [editingLang]: {
-                                ...editingProfile,
-                                voice_id: value,
-                              },
-                            },
-                          },
-                        })
+                    api.settings({ speech: { voice_id: value } })
                   )
                 }}
                 configured={configured}
@@ -553,7 +515,7 @@ function VoiceSettingsForm({
               <div className="voice-profile-meta">
                 <span>
                   {t("{0}参数：语速 {1} · 音调 {2}", [
-                    editingLang === "zh" ? t("中文") : "English",
+                    activeLanguage === "zh" ? t("中文") : "English",
                     editingProfile.speed,
                     editingProfile.pitch,
                   ])}
@@ -661,18 +623,7 @@ function VoiceSettingsForm({
                   if (kind === "key") saveKey()
                   else if (kind === "voice")
                     void enqueue("voice", () =>
-                      editingLang === activeLanguage
-                        ? api.settings({ speech: { voice_id: voice } })
-                        : api.settings({
-                            speech: {
-                              profiles: {
-                                [editingLang]: {
-                                  ...editingProfile,
-                                  voice_id: voice,
-                                },
-                              },
-                            },
-                          })
+                      api.settings({ speech: { voice_id: voice } })
                     )
                   else
                     void enqueue("output", () =>
@@ -814,10 +765,9 @@ function VoiceSettingsForm({
         )}
         {editorMounted && panel === "parameters" && (
           <VoiceParameters
-            key={editorSession}
+            key={activeLanguage + ":" + editorSession}
             speech={snapshot.settings.speech}
             activeLanguage={activeLanguage}
-            initialLanguage={editingLang}
             revision={snapshot.settings_revision}
             saving={saving > 0}
             save={saveParameters}
@@ -851,7 +801,7 @@ function VoiceSettingsForm({
               busyOutput={pending.has("test-minimax")}
               onSaveSettings={(patch) => void saveSettings(patch)}
             />
-            <div className="settings-group-card">
+            <div className="voice-settings-section">
               <div className="settings-group-header">
                 <h3
                   className="settings-group-title"
@@ -867,9 +817,10 @@ function VoiceSettingsForm({
                     saving > 0 ||
                     pending.has("test-minimax")
                   }
-                  onSelect={(provider) =>
+                  onSelect={(provider) => {
+                    preserveHeight()
                     void saveSettings({ speech: { provider } })
-                  }
+                  }}
                 />
               </div>
               <FieldGroup>{providerBody}</FieldGroup>

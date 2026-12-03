@@ -2,6 +2,9 @@
 // https://platform.minimax.cn/docs/faq/system-voice-id
 // Language namespaces classify new voices automatically. Countries/person names do not.
 pub fn supported_language(id: &str, descriptions: &[String]) -> Option<&'static str> {
+    if id.starts_with("English_") {
+        return Some("en");
+    }
     if descriptions.iter().all(|text| text.trim().is_empty()) {
         return None;
     }
@@ -34,9 +37,7 @@ pub fn supported_language(id: &str, descriptions: &[String]) -> Option<&'static 
     {
         return None;
     }
-    if id.starts_with("English_") {
-        return Some("en");
-    }
+
     if id.starts_with("Cantonese_")
         || id.starts_with("Chinese_")
         || id.strip_prefix("Chinese (").is_some_and(|rest| {

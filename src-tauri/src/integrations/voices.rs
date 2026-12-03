@@ -120,9 +120,6 @@ fn parse_voices(response: &Value) -> Result<Vec<Voice>, String> {
                 Value::String(text) if !text.trim().is_empty() => vec![text.clone()],
                 _ => Vec::new(),
             };
-            if description.is_empty() {
-                continue;
-            }
             let Some(language) = supported_language(id, &description) else {
                 continue;
             };
@@ -239,11 +236,7 @@ mod tests {
         for (id, _, allowed) in ids {
             assert_eq!(result.iter().any(|v| v.id == id), allowed, "{id}");
         }
-        for id in [
-            "male-qn-qingse",
-            "Chinese (Mandarin)_Gentleman",
-            "English_NewVoice",
-        ] {
+        for id in ["male-qn-qingse", "Chinese (Mandarin)_Gentleman"] {
             for description in [json!([]), json!(["", "  ", "\n"]), Value::Null] {
                 assert!(parse_voices(&json!({"base_resp":{"status_code":0},"system_voice":[{"voice_id":id,"description":description}]})).unwrap().is_empty());
             }
@@ -279,6 +272,8 @@ mod tests {
         assert!(supported_language("New_Unknown_ID", &["A non-English voice".into()]).is_none());
         let duplicate=parse_voices(&json!({"base_resp":{"status_code":0},"system_voice":[{"voice_id":"English_NewVoice","description":[]},{"voice_id":"English_NewVoice","description":["English voice"]}]})).unwrap();
         assert_eq!(duplicate.len(), 1);
+        let english = parse_voices(&json!({"base_resp":{"status_code":0},"system_voice":[{"voice_id":"English_Trustworthy_Man"}]})).unwrap();
+        assert_eq!(english[0].language, "en");
     }
     #[test]
     fn empty_lists_differ_from_failed_or_malformed_responses() {

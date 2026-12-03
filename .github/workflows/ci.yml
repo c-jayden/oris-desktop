@@ -155,7 +155,7 @@ jobs:
     name: Rust Native (Windows)
     needs: changes
     if: needs.changes.outputs.native == 'true'
-    runs-on: windows-latest
+    runs-on: windows-2022  # OpenCV uses the VS 2022 generator and VC143 runtime.
 
     steps:
       - name: Checkout
@@ -165,6 +165,12 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+
+      - name: Test native caption painting
+        shell: cmd
+        run: |
+          cl /nologo /std:c++20 /EHsc /utf-8 scripts\windows\caption-paint-test.cpp /Fe:"%RUNNER_TEMP%\caption-paint-test.exe" user32.lib gdi32.lib dwmapi.lib comctl32.lib || exit /b 1
+          "%RUNNER_TEMP%\caption-paint-test.exe"
 
       - name: Cache Windows OpenCV 4.12.0 native runtime
         id: opencv-win-cache

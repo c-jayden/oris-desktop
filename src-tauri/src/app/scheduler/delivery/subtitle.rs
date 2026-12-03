@@ -136,6 +136,7 @@ pub(super) async fn deliver_subtitle_only(
         release_subtitle_runtime(&mut rt, &job.id, dismissed_early)
     };
     if !dismissed_early && !ended_paused {
+        native::finish_caption(&job.id);
         let _ = core.db.complete_job(&job.id).await?;
     } else if ended_paused {
         let _ = core

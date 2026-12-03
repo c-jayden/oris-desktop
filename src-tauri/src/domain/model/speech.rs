@@ -83,13 +83,13 @@ impl SpeechProfile {
             Self {
                 voice_id: "English_Trustworthy_Man".into(),
                 speed: 1.0,
-                pitch: -2,
+                pitch: -1,
             }
         } else {
             Self {
                 voice_id: "Chinese (Mandarin)_Gentleman".into(),
                 speed: 1.1,
-                pitch: 0,
+                pitch: -1,
             }
         }
     }

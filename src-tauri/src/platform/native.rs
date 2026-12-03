@@ -721,6 +721,20 @@ pub fn show_caption(
     }
 }
 
+pub fn finish_caption(id: &str) {
+    #[cfg(any(target_os = "macos", windows))]
+    if let Ok(id) = std::ffi::CString::new(id) {
+        unsafe extern "C" {
+            fn oris_caption_finished(id: *const std::ffi::c_char);
+        }
+        unsafe {
+            oris_caption_finished(id.as_ptr());
+        }
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let _ = id;
+}
+
 pub fn hide_caption() {
     #[cfg(target_os = "macos")]
     unsafe {

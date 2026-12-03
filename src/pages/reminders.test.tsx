@@ -276,7 +276,7 @@ it("shows a localized validation error instead of throwing on cleared reminder t
   fireEvent.change(screen.getByLabelText("提醒什么"), {
     target: { value: "Check date validation" },
   })
-  fireEvent.change(screen.getByLabelText("开始时间"), {
+  fireEvent.change(screen.getByLabelText("开始时间（时刻）"), {
     target: { value: "" },
   })
   fireEvent.click(screen.getByRole("button", { name: "预览计划" }))

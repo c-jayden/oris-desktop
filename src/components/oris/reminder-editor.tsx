@@ -1,3 +1,4 @@
+import { ReminderDateField } from "./reminder-date-field"
 import {
   FieldGroup,
   Field,
@@ -296,22 +297,12 @@ export function ReminderEditor({
                   { value: "interval", label: t("每隔一段时间") },
                 ]}
               />
-              <Field>
-                <label>
-                  {repeat === "daily" ? t("开始日期") : t("开始时间")}
-                  <Input
-                    type={repeat === "daily" ? "date" : "datetime-local"}
-                    value={repeat === "daily" ? at.slice(0, 10) : at}
-                    onChange={(event) =>
-                      setAt(
-                        repeat === "daily"
-                          ? `${event.target.value}T09:00`
-                          : event.target.value
-                      )
-                    }
-                  />
-                </label>
-              </Field>
+              <ReminderDateField
+                label={repeat === "daily" ? t("开始日期") : t("开始时间")}
+                dateOnly={repeat === "daily"}
+                value={at}
+                onChange={setAt}
+              />
               {repeat === "daily" && (
                 <FieldSet>
                   <FieldLegend>{t("每天的提醒时刻")}</FieldLegend>
@@ -416,16 +407,11 @@ export function ReminderEditor({
                     </Field>
                   )}
                   {(end === "until" || end === "both") && (
-                    <Field>
-                      <label>
-                        {t("截止日期和时间")}
-                        <Input
-                          type="datetime-local"
-                          value={until}
-                          onChange={(event) => setUntil(event.target.value)}
-                        />
-                      </label>
-                    </Field>
+                    <ReminderDateField
+                      label={t("截止日期和时间")}
+                      value={until}
+                      onChange={setUntil}
+                    />
                   )}
                 </>
               )}

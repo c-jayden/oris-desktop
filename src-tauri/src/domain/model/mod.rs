@@ -39,14 +39,14 @@ mod tests {
         settings.speech.volume = 0.7;
         let value = settings.api_value();
         assert_eq!(value["speech"]["speed"], serde_json::json!(1.1));
-        assert_eq!(value["speech"]["pitch"], serde_json::json!(0));
+        assert_eq!(value["speech"]["pitch"], serde_json::json!(-1));
         assert_eq!(
             value["speech"]["profiles"]["zh"]["speed"],
             serde_json::json!(1.1)
         );
         assert_eq!(
             value["speech"]["profiles"]["zh"]["pitch"],
-            serde_json::json!(0)
+            serde_json::json!(-1)
         );
         assert_eq!(
             value["speech"]["profiles"]["en"]["speed"],
@@ -54,7 +54,7 @@ mod tests {
         );
         assert_eq!(
             value["speech"]["profiles"]["en"]["pitch"],
-            serde_json::json!(-2)
+            serde_json::json!(-1)
         );
         assert_eq!(value["speech"]["volume"], serde_json::json!(0.7));
         let restored: Settings = serde_json::from_value(value).unwrap();
@@ -69,7 +69,7 @@ mod tests {
         );
         assert_eq!(
             settings.api_value()["speech"]["pitch"],
-            serde_json::json!(0)
+            serde_json::json!(-1)
         );
     }
 
@@ -96,7 +96,7 @@ mod tests {
         let mut v = serde_json::to_value(Settings::default()).unwrap();
         deep_merge(&mut v, serde_json::json!({"speech":{"speed":1.15}}));
         let s: Settings = serde_json::from_value(v).unwrap();
-        assert_eq!(s.speech.pitch, 0);
+        assert_eq!(s.speech.pitch, -1);
         assert_eq!(s.speech.speed, 1.15);
     }
 

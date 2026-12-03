@@ -115,7 +115,7 @@ jobs:
   package-windows:
     name: Build Windows Release Artifacts
     needs: verify-frontend
-    runs-on: windows-latest
+    runs-on: windows-2022  # OpenCV uses the VS 2022 generator and VC143 runtime.
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

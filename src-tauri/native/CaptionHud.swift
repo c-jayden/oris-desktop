@@ -12,162 +12,246 @@ struct OrisCaptionPayload: Decodable {
 }
 
 private enum OrisCaptionColors {
-  static let background = NSColor(srgbRed: 0.13, green: 0.125, blue: 0.155, alpha: 0.96)
-  static let border = NSColor(srgbRed: 0.36, green: 0.33, blue: 0.42, alpha: 0.9)
+  static let tint = NSColor(srgbRed: 0.075, green: 0.075, blue: 0.095, alpha: 0.66)
   static let foreground = NSColor(srgbRed: 0.95, green: 0.94, blue: 0.98, alpha: 1)
   static let secondary = NSColor(srgbRed: 0.72, green: 0.69, blue: 0.79, alpha: 1)
   static let accent = NSColor(srgbRed: 0.82, green: 0.68, blue: 0.97, alpha: 1)
-  static let pillFill = NSColor(srgbRed: 0.24, green: 0.21, blue: 0.30, alpha: 1)
 }
 
 private final class OrisCaptionPanel: NSPanel {
-  override var canBecomeKey: Bool { false }
+  var editing = false
+  override var canBecomeKey: Bool { editing }
   override var canBecomeMain: Bool { false }
+}
+
+private final class CaptionButton: NSButton {
+  override func resetCursorRects() { super.resetCursorRects(); if isEnabled { addCursorRect(bounds, cursor: .pointingHand) } }
+}
+
+private final class CaptionCloseButton: NSButton {
+  override func resetCursorRects() { super.resetCursorRects(); addCursorRect(bounds, cursor: .pointingHand) }
+  override func draw(_ dirtyRect: NSRect) {
+    NSColor.white.withAlphaComponent(isHighlighted ? 0.24 : 0.12).setFill()
+    NSBezierPath(ovalIn: bounds.insetBy(dx: 3, dy: 3)).fill()
+    let x = bounds.midX, y = bounds.midY, radius: CGFloat = 4.5
+    let path = NSBezierPath()
+    path.move(to: NSPoint(x:x-radius,y:y-radius)); path.line(to:NSPoint(x:x+radius,y:y+radius))
+    path.move(to: NSPoint(x:x-radius,y:y+radius)); path.line(to:NSPoint(x:x+radius,y:y-radius))
+    path.lineWidth = 1.8; path.lineCapStyle = .round
+    NSColor.white.setStroke(); path.stroke()
+  }
+}
+private final class CaptionChoices: NSPopUpButton {
+  override func resetCursorRects() { super.resetCursorRects(); addCursorRect(bounds,cursor:.pointingHand) }
+}
+private final class CaptionDocument: NSView {
+  override var isFlipped: Bool { true }
 }
 
 private final class OrisCaptionView: NSView {
   let payload: OrisCaptionPayload
-  let sourceLabel: NSTextField
-  let noticeLabel: NSTextField
-  let bodyLabel: NSTextField
-  let skipButton: NSButton
-  let handledButton: NSButton
-  let snoozeButton: NSButton
-  let closeButton: NSButton
+  let source: NSTextField
+  let notice: NSTextField
+  let body = NSTextView()
+  let scroll = NSScrollView()
+  let close = CaptionCloseButton()
+  let later = CaptionButton()
+  let skip = CaptionButton()
+  let handled = CaptionButton()
+  let choices = CaptionChoices()
+  let confirm = CaptionButton()
+  let cancel = CaptionButton()
+  let ring = CAShapeLayer()
   var onAction: ((String, String) -> Void)?
-  var onHoverChange: ((Bool) -> Void)?
-  private var trackingAreaRef: NSTrackingArea?
-
+  var editing = false
+  private var glyphs = [NSRange]()
+  private var first = 0
+  private let born = ProcessInfo.processInfo.systemUptime
+  private var finishedAt: TimeInterval?
+  private var lastTick = ProcessInfo.processInfo.systemUptime
+  private var remaining = 5.0
+  private var pinned = false
+  private var fadeStarted: TimeInterval?
+  private var bodyHeight: CGFloat = 24
   override var isFlipped: Bool { true }
 
-  init(payload: OrisCaptionPayload) {
-    self.payload = payload
-    sourceLabel = NSTextField(labelWithString: payload.source.isEmpty ? "ORIS" : payload.source)
-    noticeLabel = NSTextField(labelWithString: payload.notice ?? "")
-    bodyLabel = NSTextField(wrappingLabelWithString: payload.text)
-    skipButton = NSButton(title: orisUI("跳过"), target: nil, action: nil)
-    handledButton = NSButton(title: orisUI("已处理"), target: nil, action: nil)
-    snoozeButton = NSButton(title: orisUI("延后 10 分钟"), target: nil, action: nil)
-    closeButton = NSButton(
-      image: NSImage(systemSymbolName: "xmark", accessibilityDescription: orisUI("关闭"))!,
-      target: nil,
-      action: nil
-    )
-    super.init(frame: NSRect(x: 0, y: 0, width: 480, height: 120))
+  init(_ p: OrisCaptionPayload, width: CGFloat, maxHeight: CGFloat) {
+    payload = p
+    source = NSTextField(labelWithString: p.source.isEmpty ? "ORIS" : p.source)
+    notice = NSTextField(labelWithString: p.notice ?? "")
+    super.init(frame: NSRect(x: 0, y: 0, width: width, height: 120))
     wantsLayer = true
-    layer?.backgroundColor = OrisCaptionColors.background.cgColor
+    let glass = NSVisualEffectView(frame: bounds)
+    glass.autoresizingMask = [.width, .height]
+    glass.material = .hudWindow
+    glass.blendingMode = .behindWindow
+    glass.state = .active
+    addSubview(glass)
+    layer?.masksToBounds = true
     layer?.cornerRadius = 14
-    layer?.borderWidth = 1
-    layer?.borderColor = OrisCaptionColors.border.cgColor
+    layer?.cornerCurve = .continuous
+    // Put the tint above the backdrop material so bright windows cannot wash out the text.
+    let tint = NSView(frame: bounds)
+    tint.autoresizingMask = [.width, .height]
+    tint.wantsLayer = true
+    tint.layer?.backgroundColor = OrisCaptionColors.tint.cgColor
+    addSubview(tint)
     appearance = NSAppearance(named: .darkAqua)
-
-    sourceLabel.font = .systemFont(ofSize: 12, weight: .semibold)
-    sourceLabel.textColor = OrisCaptionColors.accent
-    sourceLabel.maximumNumberOfLines = 1
-    sourceLabel.lineBreakMode = .byTruncatingTail
-
-    noticeLabel.font = .systemFont(ofSize: 11, weight: .medium)
-    noticeLabel.textColor = OrisCaptionColors.secondary
-    noticeLabel.maximumNumberOfLines = 1
-    noticeLabel.lineBreakMode = .byTruncatingTail
-    noticeLabel.isHidden = (payload.notice ?? "").isEmpty
-
-    bodyLabel.font = .systemFont(ofSize: 14, weight: .regular)
-    bodyLabel.textColor = OrisCaptionColors.foreground
-    bodyLabel.maximumNumberOfLines = 4
-    bodyLabel.lineBreakMode = .byTruncatingTail
-
-    for button in [skipButton, handledButton, snoozeButton] {
-      button.bezelStyle = .inline
-      button.isBordered = true
-      button.font = .systemFont(ofSize: 11, weight: .medium)
-      button.target = self
+    source.font = .systemFont(ofSize: 12, weight: .semibold)
+    source.textColor = OrisCaptionColors.accent
+    notice.font = .systemFont(ofSize: 11)
+    notice.textColor = OrisCaptionColors.secondary
+    body.isEditable = false
+    body.isSelectable = true
+    body.drawsBackground = false
+    body.textContainerInset = .zero
+    body.isVerticallyResizable = true
+    body.textContainer?.lineFragmentPadding = 0
+    body.textContainer?.widthTracksTextView = true
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.scrollerStyle = .overlay
+    let w = width - 34
+    body.frame = NSRect(x: 0, y: 0, width: w, height: 24)
+    body.textContainer?.containerSize = NSSize(width: w, height: CGFloat.greatestFiniteMagnitude)
+    body.textStorage?.setAttributedString(NSAttributedString(string: p.text, attributes: [
+      .font: NSFont.systemFont(ofSize: 15, weight: .medium), .foregroundColor: NSColor.clear
+    ]))
+    if let manager = body.layoutManager, let container = body.textContainer {
+      manager.ensureLayout(for: container)
+      bodyHeight = max(24, ceil(manager.usedRect(for: container).height) + 4)
     }
-    skipButton.action = #selector(skipClicked)
-    handledButton.action = #selector(handledClicked)
-    snoozeButton.action = #selector(snoozeClicked)
-    snoozeButton.isHidden = !payload.is_reminder
-
-    closeButton.isBordered = false
-    closeButton.contentTintColor = OrisCaptionColors.secondary
-    closeButton.target = self
-    closeButton.action = #selector(closeClicked)
-    closeButton.toolTip = orisUI("关闭")
-
-    for child in [
-      sourceLabel, noticeLabel, bodyLabel, skipButton, handledButton, snoozeButton, closeButton,
+    body.minSize = NSSize(width: 0, height: bodyHeight)
+    body.setFrameSize(NSSize(width: w, height: bodyHeight))
+    let document = CaptionDocument(frame: body.frame)
+    document.addSubview(body)
+    scroll.documentView = document
+    var location = 0
+    for character in p.text {
+      let length = String(character).utf16.count
+      glyphs.append(NSRange(location: location, length: length))
+      location += length
+    }
+    for (button, title, action) in [
+      (later, "稍后提醒我", #selector(chooseTime)), (skip, "跳过", #selector(skipAction)),
+      (handled, "已处理", #selector(handledAction)), (confirm, "确定", #selector(schedule)),
+      (cancel, "取消", #selector(cancelEditing))
     ] {
+      button.title = orisUI(title)
+      button.bezelStyle = .rounded
+      button.controlSize = .small
+      button.target = self
+      button.action = action
+    }
+    close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: orisUI("关闭"))
+    close.setAccessibilityLabel(orisUI("关闭"))
+    close.isBordered = false
+    close.target = self
+    close.action = #selector(closeAction)
+    choices.addItems(withTitles: ["5 分钟后", "10 分钟后", "30 分钟后", "自定义"].map { orisUI($0) })
+    choices.target = self
+    choices.action = #selector(updatePicker)
+    for child in [source, notice, scroll, close, later, skip, handled, choices, confirm, cancel] as [NSView] {
       addSubview(child)
     }
+    ring.strokeColor = OrisCaptionColors.accent.cgColor
+    ring.fillColor = nil
+    ring.lineWidth = 2
+    ring.strokeEnd = 0
+    close.wantsLayer = true
+    close.layer?.addSublayer(ring)
+    let top: CGFloat = notice.stringValue.isEmpty ? 38 : 56
+    frame.size.height = top + min(bodyHeight, 260, max(50, maxHeight - top - 54)) + 50
+    cancelEditing()
   }
-
   required init?(coder: NSCoder) { nil }
-
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    if let existing = trackingAreaRef {
-      removeTrackingArea(existing)
-    }
-    let area = NSTrackingArea(
-      rect: bounds,
-      options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-      owner: self
-    )
-    addTrackingArea(area)
-    trackingAreaRef = area
-  }
-
-  override func mouseEntered(with event: NSEvent) {
-    onHoverChange?(true)
-  }
-
-  override func mouseExited(with event: NSEvent) {
-    onHoverChange?(false)
-  }
-
-  private var contentWidth: CGFloat { max(1, bounds.width - 32) }
-
-  private var bodyHeight: CGFloat {
-    let rect = (bodyLabel.stringValue as NSString).boundingRect(
-      with: NSSize(width: contentWidth, height: 84),
-      options: [.usesLineFragmentOrigin, .usesFontLeading],
-      attributes: [.font: bodyLabel.font!]
-    )
-    return min(84, max(22, ceil(rect.height) + 4))
-  }
-
-  var fittedHeight: CGFloat {
-    let noticeSpace: CGFloat = noticeLabel.isHidden ? 0 : 18
-    return 14 + 18 + noticeSpace + 8 + bodyHeight + 10 + 24 + 12
-  }
 
   override func layout() {
     super.layout()
-    let width = contentWidth
-    sourceLabel.frame = NSRect(x: 16, y: 14, width: width - 32, height: 18)
-    closeButton.frame = NSRect(x: bounds.width - 36, y: 12, width: 22, height: 22)
-    var nextY: CGFloat = 34
-    if !noticeLabel.isHidden {
-      noticeLabel.frame = NSRect(x: 16, y: nextY, width: width, height: 16)
-      nextY += 18
-    }
-    nextY += 6
-    let bh = bodyHeight
-    bodyLabel.frame = NSRect(x: 16, y: nextY, width: width, height: bh)
-    let actionY = nextY + bh + 10
-    var actionX: CGFloat = 16
-    for button in [skipButton, handledButton, snoozeButton] where !button.isHidden {
-      button.sizeToFit()
-      let w = max(56, button.frame.width + 10)
-      button.frame = NSRect(x: actionX, y: actionY, width: w, height: 22)
-      actionX += w + 8
+    let w = bounds.width
+    source.frame = NSRect(x: 16, y: 12, width: w - 65, height: 18)
+    notice.frame = NSRect(x: 16, y: 33, width: w - 32, height: 17)
+    close.frame = NSRect(x: w - 40, y: 8, width: 28, height: 28)
+    ring.frame = close.bounds
+    ring.path = CGPath(ellipseIn: close.bounds.insetBy(dx: 2.5, dy: 2.5), transform: nil)
+    let top: CGFloat = notice.stringValue.isEmpty ? 38 : 56
+    scroll.frame = NSRect(x: 16, y: top, width: w - 32, height: bounds.height - top - 50)
+    let y = bounds.height - 38
+    later.frame = NSRect(x: 14, y: y, width: 112, height: 26)
+    handled.frame = NSRect(x: w - 93, y: y, width: 78, height: 26)
+    skip.frame = NSRect(x: w - 166, y: y, width: 69, height: 26)
+    choices.frame = NSRect(x: 14, y: y, width: 102, height: 26)
+    cancel.frame = NSRect(x: w - 137, y: y, width: 59, height: 26)
+    confirm.frame = NSRect(x: w - 76, y: y, width: 60, height: 26)
+  }
+
+  func finish() {
+    if finishedAt == nil {
+      finishedAt = ProcessInfo.processInfo.systemUptime
+      lastTick = finishedAt!
     }
   }
 
-  @objc private func skipClicked() { onAction?("skip", payload.id) }
-  @objc private func handledClicked() { onAction?("handled", payload.id) }
-  @objc private func snoozeClicked() { onAction?("snooze", payload.id) }
-  @objc private func closeClicked() { onAction?("close", payload.id) }
+  func tick() -> Bool {
+    let now = ProcessInfo.processInfo.systemUptime
+    let age = now - born
+    let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let step = min(0.042, 3.0 / Double(max(1, glyphs.count)))
+    let elapsed = reduce ? 100 : age
+    let end = min(glyphs.count, Int(elapsed / step) + 1)
+    if first < end, let storage = body.textStorage {
+      storage.beginEditing()
+      for i in first..<end {
+        let alpha = min(1, max(0, (elapsed - Double(i) * step) / 0.19))
+        storage.addAttribute(.foregroundColor, value: OrisCaptionColors.foreground.withAlphaComponent(alpha), range: glyphs[i])
+        if alpha >= 1 { first = i + 1 }
+      }
+      storage.endEditing()
+    }
+    if let window {
+      if fadeStarted == nil { fadeStarted = now }
+      let fade = min(1, (now - (fadeStarted ?? now)) / (reduce ? 0.22 : 0.48))
+      window.alphaValue = fade * fade * (3 - 2 * fade)
+      if window.frame.contains(NSEvent.mouseLocation) { pinned = true }
+    }
+    if finishedAt != nil {
+      if !pinned && !editing { remaining -= now - lastTick }
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      ring.strokeEnd = pinned ? 0 : CGFloat(max(0, remaining / 5))
+      CATransaction.commit()
+    }
+    lastTick = now
+    return remaining > 0
+  }
+
+  @objc private func skipAction() { onAction?("skip", payload.id) }
+  @objc private func handledAction() { onAction?("handled", payload.id) }
+  @objc private func closeAction() { onAction?("close", payload.id) }
+  @objc private func chooseTime() {
+    editing = true
+    (window as? OrisCaptionPanel)?.editing = true
+    updatePicker()
+  }
+  @objc private func cancelEditing() {
+    editing = false
+    (window as? OrisCaptionPanel)?.editing = false
+    updatePicker()
+  }
+  @objc private func updatePicker() {
+    for button in [skip, handled, later] { button.isHidden = editing }
+    choices.isHidden = !editing
+    confirm.isHidden = !editing
+    cancel.isHidden = !editing
+  }
+  @objc private func schedule() {
+    let selection = choices.indexOfSelectedItem
+    if selection == 3 { onAction?("choose-reminder-time", payload.id); return }
+    let time = Date().addingTimeInterval([300.0, 600, 1800][selection])
+    guard time > Date() else { NSSound.beep(); return }
+    onAction?("remind:\(Int64(time.timeIntervalSince1970 * 1000))", payload.id)
+  }
 }
 
 final class OrisCaptionHud {
@@ -175,108 +259,50 @@ final class OrisCaptionHud {
   private var panel: OrisCaptionPanel?
   private var view: OrisCaptionView?
   private var dismissTimer: Timer?
-  private var hovering = false
-  private var remainingSeconds: TimeInterval = 0
   private var actionCallback: (@convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void)?
 
-  func setActionCallback(
-    _ callback: (@convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void)?
-  ) {
+  func setActionCallback(_ callback: (@convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void)?) {
     actionCallback = callback
   }
 
-  private func activeWorkArea() -> NSRect {
-    let mouse = NSEvent.mouseLocation
-    let screen =
-      NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) })
-      ?? NSScreen.main
-      ?? NSScreen.screens.first
-    return screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-  }
-
   func present(_ payload: OrisCaptionPayload) {
-    guard !orisCameraSessionBlocked() else {
-      hide()
-      return
-    }
+    guard !orisCameraSessionBlocked() else { hide(); return }
     dismissTimer?.invalidate()
-    dismissTimer = nil
-    hovering = false
-
-    let contentView = OrisCaptionView(payload: payload)
-    contentView.onAction = { [weak self] action, id in
+    let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+    let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+    let content = OrisCaptionView(payload, width: min(520, area.width - 32), maxHeight: area.height - 64)
+    let frame = NSRect(x: area.midX - content.frame.width / 2, y: area.maxY - content.frame.height - 16,
+                       width: content.frame.width, height: content.frame.height)
+    let panel = self.panel ?? OrisCaptionPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                                               backing: .buffered, defer: false)
+    self.panel = panel
+    panel.editing = false
+    panel.level = .floating
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = true
+    panel.hidesOnDeactivate = false
+    content.onAction = { [weak self] action, id in
       self?.emitAction(action, id: id)
       self?.hide()
     }
-    contentView.onHoverChange = { [weak self] isHovering in
-      self?.handleHover(isHovering)
+    panel.setFrame(frame, display: false)
+    panel.contentView = content
+    view = content
+    panel.alphaValue = 0
+    panel.orderFrontRegardless()
+    let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self, weak content] _ in
+      guard let self, let content, self.view === content else { return }
+      if !content.tick() { self.hide() }
     }
-
-    let workArea = activeWorkArea()
-    let width = min(480, max(280, workArea.width - 32))
-    contentView.frame = NSRect(x: 0, y: 0, width: width, height: 120)
-    let height = min(contentView.fittedHeight, max(96, workArea.height - 64))
-    let frame = NSRect(
-      x: workArea.midX - width / 2,
-      y: workArea.minY + 34,
-      width: width,
-      height: height
-    )
-
-    let targetPanel: OrisCaptionPanel
-    if let existing = panel {
-      targetPanel = existing
-      targetPanel.setFrame(frame, display: true)
-    } else {
-      let created = OrisCaptionPanel(
-        contentRect: frame,
-        styleMask: [.borderless, .nonactivatingPanel],
-        backing: .buffered,
-        defer: false
-      )
-      created.level = .floating
-      created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-      created.isOpaque = false
-      created.backgroundColor = .clear
-      created.hasShadow = true
-      created.hidesOnDeactivate = false
-      panel = created
-      targetPanel = created
-    }
-    contentView.frame = NSRect(origin: .zero, size: frame.size)
-    targetPanel.contentView = contentView
-    view = contentView
-    targetPanel.orderFrontRegardless()
-
-    if payload.duration_ms > 0 {
-      remainingSeconds = TimeInterval(payload.duration_ms) / 1000.0
-      scheduleTimer()
-    } else {
-      remainingSeconds = 0
-    }
+    RunLoop.main.add(timer, forMode: .common)
+    dismissTimer = timer
   }
 
-  private func scheduleTimer() {
-    dismissTimer?.invalidate()
-    dismissTimer = nil
-    guard remainingSeconds > 0, !hovering else { return }
-    let target = remainingSeconds
-    dismissTimer = Timer.scheduledTimer(withTimeInterval: target, repeats: false) { [weak self] _ in
-      self?.hide()
-    }
-  }
-
-  private func handleHover(_ isHovering: Bool) {
-    hovering = isHovering
-    if isHovering {
-      if let fireDate = dismissTimer?.fireDate {
-        remainingSeconds = max(1.0, fireDate.timeIntervalSinceNow)
-      }
-      dismissTimer?.invalidate()
-      dismissTimer = nil
-    } else if remainingSeconds > 0 {
-      scheduleTimer()
-    }
+  func finish(id: String) {
+    guard view?.payload.id == id else { return }
+    view?.finish()
   }
 
   private func emitAction(_ action: String, id: String) {
@@ -291,8 +317,6 @@ final class OrisCaptionHud {
   func hide() {
     dismissTimer?.invalidate()
     dismissTimer = nil
-    remainingSeconds = 0
-    hovering = false
     panel?.orderOut(nil)
     view = nil
   }
@@ -328,4 +352,12 @@ public func orisCaptionSetActionCallback(
   DispatchQueue.main.async {
     OrisCaptionHud.shared.setActionCallback(callback)
   }
+}
+
+
+@_cdecl("oris_caption_finished")
+public func orisCaptionFinished(_ raw: UnsafePointer<CChar>?) {
+  guard let raw else { return }
+  let id = String(cString: raw)
+  DispatchQueue.main.async { OrisCaptionHud.shared.finish(id: id) }
 }

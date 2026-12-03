@@ -1,6 +1,16 @@
 import { t } from "@/lib/i18n"
 import { useLanguage } from "@/lib/use-language"
 // Compose navigation, page content and player controls around the Service snapshot.
+import { ReminderDateField } from "@/components/oris/reminder-date-field"
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog"
+import { Button } from "@/components/ui/button"
+import { localInputDate } from "@/lib/reminders"
 import { ConfirmDialog } from "@/components/oris/confirm-dialog"
 import type { ReviewDraft } from "@/components/oris/mail-review"
 import { useTheme } from "@/components/theme-provider"
@@ -96,6 +106,12 @@ export function DesktopWorkspace() {
   const locked = snapshot.history_lock.locked
   return (
     <TooltipProvider delayDuration={300}>
+      {ready && !locked && snapshot.caption_time_picker && (
+        <CaptionTimeDialog
+          key={snapshot.caption_time_picker[1]}
+          request={snapshot.caption_time_picker}
+        />
+      )}
       {ready &&
       !locked &&
       (finishingGuide ||
@@ -170,5 +186,59 @@ export function DesktopWorkspace() {
         </div>
       )}
     </TooltipProvider>
+  )
+}
+
+function CaptionTimeDialog({
+  request: [id, token],
+}: {
+  request: [string, string]
+}) {
+  const { perform, pending } = useWorkspace()
+  const [time, setTime] = useState(() =>
+    localInputDate(new Date(Date.now() + 30 * 60000))
+  )
+  const [openedAt] = useState(Date.now)
+  const at = new Date(time).getTime(),
+    busy = pending.has("caption-time")
+  const finish = (selection: string) =>
+    void perform("caption-time", () =>
+      api.job(id, `caption-time:${token}:${selection}`)
+    )
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) finish("cancel")
+      }}
+    >
+      <DialogContent aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>{t("稍后提醒我")}</DialogTitle>
+        </DialogHeader>
+        <ReminderDateField
+          label={t("指定日期和时间")}
+          value={time}
+          onChange={setTime}
+        />
+        <DialogFooter>
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() => finish("cancel")}
+          >
+            {t("取消")}
+          </Button>
+          <Button
+            disabled={
+              busy || !(at > openedAt && at <= openedAt + 366 * 86400000)
+            }
+            onClick={() => finish(String(at))}
+          >
+            {t("确定")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }

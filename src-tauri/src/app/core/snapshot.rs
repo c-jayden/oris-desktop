@@ -163,6 +163,9 @@ impl Core {
         // Check after all database reads: a lock during a read must redact that response.
         let rt = self.runtime.lock().await;
         value["history_lock"] = rt.history.status();
+        if !rt.history.is_locked() {
+            value["caption_time_picker"] = json!(rt.caption_time_picker);
+        }
         value["settings_revision"] = json!(settings_revision);
         value["presence"]["basis"] = json!(rt.presence_basis);
         value["settings"]["muted"] = json!(rt.muted);

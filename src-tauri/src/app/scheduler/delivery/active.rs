@@ -116,7 +116,7 @@ pub(super) async fn tick_active_playback(
         }
         drop(rt);
         if finished {
-            native::hide_caption();
+            native::finish_caption(&id);
             let _ = core
                 .db
                 .edit_job(&id, |j| {

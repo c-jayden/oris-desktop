@@ -199,6 +199,7 @@ fn build_windows() {
     for library in [
         "user32",
         "gdi32",
+        "comctl32",
         "dwmapi",
         "advapi32",
         "propsys",

@@ -56,7 +56,8 @@ export function VoicePicker({
                 (language
                   ? voice.language === language
                   : voice.language === "zh" || voice.language === "en") &&
-                voice.description.some((text) => text.trim())
+                (voice.id.startsWith("English_") ||
+                  voice.description.some((text) => text.trim()))
             )
           )
           setError("")
@@ -78,7 +79,11 @@ export function VoicePicker({
   const selected = voices.find((voice) => voice.id === value)
   const options = voices.map((voice, index) => ({
     value: voice.id,
-    label: voice.name.trim() || t("未命名音色 {0}", [index + 1]),
+    label:
+      voice.name.trim() ||
+      (voice.id.startsWith("English_")
+        ? voice.id
+        : t("未命名音色 {0}", [index + 1])),
     description: voice.description.filter((text) => text.trim()),
   }))
   const storedName =
@@ -176,11 +181,9 @@ export function VoicePicker({
                 : error
                   ? t("音色加载失败：{0}。当前选择已保留。", [error])
                   : !voices.length
-                    ? t("没有符合条件且有描述的所选语言音色，原设置未改动。")
+                    ? t("没有可用的当前语言音色，已保留原设置。")
                     : !selected && value
-                      ? t(
-                          "当前音色不符合“有描述且符合所选语言”条件，请重新选择；原设置未改动。"
-                        )
+                      ? t("当前音色不在此语言的列表中，请重新选择。")
                       : ""}
         </p>
       </div>

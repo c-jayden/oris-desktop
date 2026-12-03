@@ -5,7 +5,7 @@ fn pronunciation_rules_are_sent_without_rewriting_original_text() {
     let payload = speech_payload(&settings, "zh", "ORIS is ready.");
     assert_eq!(payload["text"], "ORIS is ready.");
     assert_eq!(payload["voice_setting"]["speed"], json!(1.1));
-    assert_eq!(payload["voice_setting"]["pitch"], json!(0));
+    assert_eq!(payload["voice_setting"]["pitch"], json!(-1));
     assert_eq!(payload["pronunciation_dict"]["tone"][0], "ORIS/Oris");
     settings.pronunciation_dict.tone.clear();
     assert!(speech_payload(&settings, "zh", "ORIS")

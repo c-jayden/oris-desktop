@@ -32,8 +32,8 @@ import { Plus, Trash2 } from "lucide-react"
 
 function defaultProfile(language: "zh" | "en"): SpeechProfile {
   return language === "en"
-    ? { voice_id: "English_Trustworthy_Man", speed: 1.0, pitch: -2 }
-    : { voice_id: "Chinese (Mandarin)_Gentleman", speed: 1.1, pitch: 0 }
+    ? { voice_id: "English_Trustworthy_Man", speed: 1.0, pitch: -1 }
+    : { voice_id: "Chinese (Mandarin)_Gentleman", speed: 1.1, pitch: -1 }
 }
 
 function resolveProfiles(
@@ -59,7 +59,6 @@ function resolveProfiles(
 export function VoiceParameters({
   speech,
   activeLanguage,
-  initialLanguage,
   revision,
   saving,
   save,
@@ -68,7 +67,6 @@ export function VoiceParameters({
 }: {
   speech: Settings["speech"]
   activeLanguage: "zh" | "en"
-  initialLanguage?: "zh" | "en"
   saving: boolean
   revision?: number
   save: (patch: SettingsPatch, revision?: number) => Promise<boolean>
@@ -78,9 +76,7 @@ export function VoiceParameters({
   useLanguage()
 
   const [draft, setDraft] = useState(speech)
-  const [profileLang, setProfileLang] = useState<"zh" | "en">(
-    initialLanguage ?? activeLanguage
-  )
+  const profileLang = activeLanguage
   const [profiles, setProfiles] = useState<Record<"zh" | "en", SpeechProfile>>(
     () => resolveProfiles(speech, activeLanguage)
   )
@@ -158,24 +154,7 @@ export function VoiceParameters({
               required
               disabled={saving}
             />
-            <div
-              className="minimax-sites"
-              role="group"
-              aria-label={t("按语言配置语速与音调")}
-            >
-              <span>{t("参数语言")}</span>
-              {(["zh", "en"] as const).map((lang) => (
-                <button
-                  key={lang}
-                  type="button"
-                  aria-pressed={profileLang === lang}
-                  disabled={saving}
-                  onClick={() => setProfileLang(lang)}
-                >
-                  {lang === "zh" ? t("中文") : "English"}
-                </button>
-              ))}
-            </div>
+
             <div className="form-columns">
               <NumberField
                 label={t("语速")}

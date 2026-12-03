@@ -168,11 +168,6 @@ async fn request_summary(
     inputs: Vec<Value>,
     require_all: bool,
 ) -> Result<SummaryResult, SummaryFailure> {
-    if config.model.trim().is_empty() {
-        return Err("Summary model is required".into());
-    }
-    let secret =
-        get_secret("summary")?.ok_or_else(|| "Summary API key is not configured".to_string())?;
     let input_count = inputs.len();
     let code_sources: Vec<_> = inputs
         .iter()
@@ -199,34 +194,7 @@ async fn request_summary(
         require_all,
     );
     instructions.push_str(crate::domain::spoken::language_policy(language));
-    let response = request_json_detailed(
-        client()?,
-        endpoint(&config.base_url, "chat/completions")?,
-        &secret,
-        json!({
-            "model": config.model,
-            "stream": false,
-            "messages": [
-                {"role":"system", "content":instructions},
-                {"role":"user", "content":serde_json::to_string(&json!({"events": inputs})).map_err(|error| error.to_string())?}
-            ]
-        }),
-        MAX_SUMMARY_RESPONSE_BYTES,
-    )
-    .await?;
-    let choice = response
-        .pointer("/choices/0")
-        .ok_or_else(|| "Summary provider returned no completion".to_string())?;
-    if matches!(
-        choice["finish_reason"].as_str(),
-        Some("length" | "content_filter" | "tool_calls")
-    ) {
-        return Err("Summary provider did not finish a complete text response".into());
-    }
-    let content = choice
-        .pointer("/message/content")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "Summary provider returned no text".to_string())?;
+    let content = content_json(config, instructions, json!({"events": inputs})).await?;
     let mut result = parse_summary(content, &allowed_ids, require_all)?;
     crate::domain::spoken::validate_length(&result.text, language, input_count)?;
     for mail in code_sources {
@@ -248,14 +216,13 @@ struct SummaryResponse {
 
 // Accept only message IDs that were actually included in this summary request.
 fn parse_summary(
-    content: &str,
+    content: Value,
     allowed_ids: &HashSet<String>,
     require_all: bool,
 ) -> Result<SummaryResult, String> {
-    let parsed: SummaryResponse =
-        serde_json::from_str(crate::domain::content::model_json_text(content)).map_err(|_| {
-            "Summary response did not contain the required summary and source IDs".to_string()
-        })?;
+    let parsed: SummaryResponse = serde_json::from_value(content).map_err(|_| {
+        "Summary response did not contain the required summary and source IDs".to_string()
+    })?;
     let cleaned = crate::domain::spoken::clean_summary(&parsed.summary);
     let summary = cleaned.as_str();
     if summary.is_empty() || summary.chars().count() > 1_200 {
@@ -294,11 +261,38 @@ pub async fn test_summary(config: &SummarySettings, language: &str) -> Result<St
     Ok("Summary provider returned a valid summary with its source ID".into())
 }
 
-// Supported hybrid models can skip their reasoning pass for this request without changing saved settings.
-fn content_payload(config: &SummarySettings, prompt: String, input: &Value, fast: bool) -> Value {
-    let mut payload = json!({"model":config.model,"max_tokens":if input.get("reminder_description").is_some(){(config.context_tokens/2).clamp(1024,8192)}else if input.get("reading_points").is_some(){2048u32.min(config.context_tokens/2)}else if input.get("draft").is_some(){1024u32.min(config.context_tokens/2)}else if input.get("core").is_some(){(config.context_tokens/2).clamp(512,8192)}else if input.get("body").is_some(){(config.context_tokens/3).clamp(512,1536)}else{(config.context_tokens/3).clamp(512,1024)},"stream":false,"messages":[{"role":"system","content":prompt},{"role":"user","content":input.to_string()}]});
+fn content_payload(
+    config: &SummarySettings,
+    prompt: String,
+    input: &Value,
+    token_limit: u32,
+) -> Value {
+    let mut payload = json!({
+        "model": config.model,
+        "stream": false,
+        "messages": [
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": input.to_string()}
+        ]
+    });
     let model = config.model.to_ascii_lowercase();
-    if fast && (model.starts_with("qwen3.8-max") || model.starts_with("qwen3.8-flash")) {
+    let name = model.rsplit('/').next().unwrap_or(&model);
+    let mut parts = name.split(['-', '.']);
+    let uses_completion_limit = match parts.next() {
+        Some("gpt") => parts
+            .next()
+            .and_then(|major| major.parse::<u32>().ok())
+            .is_some_and(|major| major >= 5),
+        Some("o1" | "o3" | "o4") => true,
+        _ => false,
+    };
+    let limit_key = if uses_completion_limit {
+        "max_completion_tokens"
+    } else {
+        "max_tokens"
+    };
+    payload[limit_key] = json!(token_limit);
+    if model.starts_with("qwen3.8-max") || model.starts_with("qwen3.8-flash") {
         payload["enable_thinking"] = json!(false);
     }
     payload
@@ -350,7 +344,21 @@ pub(crate) async fn content_json(
             .try_with(Clone::clone)
             .unwrap_or_else(|_| "translation".into())
     );
-    let payload = content_payload(config, prompt, &input, true);
+    let context = config.context_tokens;
+    let token_limit = if input.get("reminder_description").is_some() {
+        (context / 2).clamp(1024, 8192)
+    } else if input.get("reading_points").is_some() {
+        2048.min(context / 2)
+    } else if input.get("draft").is_some() {
+        1024.min(context / 2)
+    } else if input.get("core").is_some() {
+        (context / 2).clamp(512, 8192)
+    } else if input.get("body").is_some() {
+        (context / 3).clamp(512, 1536)
+    } else {
+        (context / 3).clamp(512, 1024)
+    };
+    let payload = content_payload(config, prompt, &input, token_limit);
     let response = request_json_detailed(
         client()?,
         endpoint(&config.base_url, "chat/completions")?,

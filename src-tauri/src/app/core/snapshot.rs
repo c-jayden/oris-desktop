@@ -141,6 +141,7 @@ impl Core {
             let mut public_settings = Settings::default().api_value();
             public_settings["muted"] = json!(rt.muted);
             public_settings["theme"] = json!(settings.theme);
+            public_settings["show_in_dock"] = json!(settings.show_in_dock);
             public_settings["presence_enabled"] = json!(settings.presence_enabled);
             public_settings["camera_assist_enabled"] = json!(settings.camera_assist_enabled);
             public_settings["speech"]["volume"] = json!(settings.speech.volume);

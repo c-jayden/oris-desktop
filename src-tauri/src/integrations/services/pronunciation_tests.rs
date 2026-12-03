@@ -70,25 +70,25 @@ fn missing_mail_body_is_explicit_and_unknown_types_are_not_guessed() {
 fn briefing_rejects_omitted_unknown_and_duplicate_events() {
     let allowed = HashSet::from(["a".to_string(), "b".to_string()]);
     assert!(parse_summary(
-        r#"{"summary":"One update","source_ids":["a"]}"#,
+        json!({"summary":"One update","source_ids":["a"]}),
         &allowed,
         true
     )
     .is_err());
     assert!(parse_summary(
-        r#"{"summary":"Updates","source_ids":["a","b","b"]}"#,
+        json!({"summary":"Updates","source_ids":["a","b","b"]}),
         &allowed,
         true
     )
     .is_err());
     assert!(parse_summary(
-        r#"{"summary":"Updates","source_ids":["a","other"]}"#,
+        json!({"summary":"Updates","source_ids":["a","other"]}),
         &allowed,
         true
     )
     .is_err());
     let complete = parse_summary(
-        r#"{"summary":"Two updates","source_ids":["b","a"]}"#,
+        json!({"summary":"Two updates","source_ids":["b","a"]}),
         &allowed,
         true,
     )
@@ -96,7 +96,7 @@ fn briefing_rejects_omitted_unknown_and_duplicate_events() {
     assert_eq!(complete.covered_event_ids, ["b", "a"]);
     assert_eq!(complete.text, "Two updates");
     assert!(parse_summary(
-        r#"{"summary":"One update","source_ids":["a"]}"#,
+        json!({"summary":"One update","source_ids":["a"]}),
         &allowed,
         false
     )

@@ -134,8 +134,8 @@ async fn analyze_mail_once(
     } else {
         crate::domain::mail_review::text(message)
     };
-    let mut payload = content_payload(config, instructions, &json!({"body":input}), true);
-    payload["max_tokens"] = json!((config.context_tokens / 2).clamp(512, 2048));
+    let token_limit = (config.context_tokens / 2).clamp(512, 2048);
+    let payload = content_payload(config, instructions, &json!({"body":input}), token_limit);
     let response = request_json_detailed(
         client().map_err(E::service)?,
         endpoint(&config.base_url, "chat/completions").map_err(E::service)?,
@@ -269,8 +269,8 @@ async fn analyze_sms_once(
         "received_at": message.received_at,
         "body": message.body
     });
-    let mut payload = content_payload(config, instructions, &input, true);
-    payload["max_tokens"] = json!((config.context_tokens / 2).clamp(512, 2048));
+    let token_limit = (config.context_tokens / 2).clamp(512, 2048);
+    let payload = content_payload(config, instructions, &input, token_limit);
     let response = request_json_detailed(
         client().map_err(E::service)?,
         endpoint(&config.base_url, "chat/completions").map_err(E::service)?,

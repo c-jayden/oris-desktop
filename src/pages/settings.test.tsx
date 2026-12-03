@@ -8,7 +8,12 @@ import {
   waitFor,
 } from "@testing-library/react"
 import "@testing-library/jest-dom/vitest"
-import { api, previewSnapshot, type Snapshot } from "@/lib/api"
+import {
+  api,
+  desktopAvailable,
+  previewSnapshot,
+  type Snapshot,
+} from "@/lib/api"
 import { WorkspaceProvider } from "@/lib/workspace"
 import { SettingsPage } from "./settings"
 let cameraPermission = "authorized"
@@ -16,11 +21,12 @@ vi.mock("@/lib/api", async (original) => {
   const actual = await original<typeof import("@/lib/api")>()
   return {
     ...actual,
-    desktopAvailable: () => false,
+    desktopAvailable: vi.fn(() => false),
     api: {
       ...actual.api,
       snapshot: vi.fn(),
       settings: vi.fn().mockResolvedValue(actual.previewSnapshot.settings),
+      setDockVisibility: vi.fn().mockResolvedValue(undefined),
       onChanged: vi.fn().mockResolvedValue(() => {}),
       cameraDevices: vi.fn().mockResolvedValue([]),
       outputDevices: vi.fn().mockResolvedValue([]),
@@ -42,6 +48,7 @@ vi.mock("@/components/theme-provider", () => ({
 let snapshot: Snapshot
 beforeEach(() => {
   cameraPermission = "authorized"
+  vi.mocked(desktopAvailable).mockReturnValue(false)
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -152,7 +159,39 @@ it("starts with general settings and saves an empty salutation", async () => {
   )
 })
 
-it("uses automatic window Dock visibility and preserves login startup", async () => {
+it("applies the saved macOS Dock preference on startup and after toggling it", async () => {
+  vi.mocked(desktopAvailable).mockReturnValue(true)
+  snapshot.capabilities = { platform: "macos" }
+  snapshot.settings = { ...snapshot.settings, show_in_dock: false }
+  vi.mocked(api.settings).mockImplementationOnce(async () => {
+    snapshot.settings = { ...snapshot.settings, show_in_dock: true }
+    return snapshot.settings
+  })
+  render(
+    <WorkspaceProvider>
+      <SettingsPage />
+    </WorkspaceProvider>
+  )
+  const dock = await screen.findByRole("switch", { name: "在 Dock 中显示" })
+  expect(dock).not.toBeChecked()
+  await waitFor(
+    () => expect(api.setDockVisibility).toHaveBeenCalledWith(false),
+    {
+      timeout: 2500,
+    }
+  )
+  fireEvent.click(dock)
+  await waitFor(() =>
+    expect(api.settings).toHaveBeenCalledWith({ show_in_dock: true })
+  )
+  await waitFor(() =>
+    expect(api.setDockVisibility).toHaveBeenLastCalledWith(true)
+  )
+  expect(dock).toBeChecked()
+})
+
+it("keeps the macOS Dock preference off the Windows settings page", async () => {
+  snapshot.capabilities = { platform: "windows" }
   render(
     <WorkspaceProvider>
       <SettingsPage />

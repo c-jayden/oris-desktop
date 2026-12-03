@@ -72,6 +72,15 @@ export function GeneralSettings({ onOpenGuide }: { onOpenGuide?: () => void }) {
         />
       </FieldGroup>
       <div className="mt-4">
+        {snapshot.capabilities?.platform === "macos" && (
+          <Preference
+            label={t("在 Dock 中显示")}
+            description={t("关闭后仍可从菜单栏打开 ORIS。")}
+            checked={snapshot.settings.show_in_dock}
+            onChange={(value) => void saveSettings({ show_in_dock: value })}
+            disabled={pending.has("settings")}
+          />
+        )}
         <Preference
           label={t("登录时启动")}
           description={t("关闭窗口后，ORIS 仍会接收和播报消息。")}

@@ -298,3 +298,68 @@ fn reminders_are_literal_speech_not_summary_language_work() {
     assert!(!reminder.requires_output_language());
     assert!(gate(&settings, &runtime, &reminder, false).is_none());
 }
+
+#[test]
+fn explicit_builtin_speaker_and_unknown_speaker_block_headphones_guard() {
+    let (mut settings, mut runtime) = present();
+    settings.require_headphones = true;
+    // Explicitly selecting MacBook built-in speakers must still be blocked even if connected.
+    settings.output_device = "MacBook Pro Speakers".into();
+    runtime.presence.output_device_available = true;
+    runtime.presence.output_builtin_speaker = true;
+    runtime.presence.output_speaker_unknown = false;
+    assert!(gate(&settings, &runtime, &job(false), false).is_some());
+
+    // When speaker kind is unknown (e.g. Windows default output), fail safe and hold speech.
+    settings.output_device = "default".into();
+    runtime.presence.output_builtin_speaker = false;
+    runtime.presence.output_speaker_unknown = true;
+    assert!(gate(&settings, &runtime, &job(false), false).is_some());
+
+    // Verified external headphones are permitted.
+    runtime.presence.output_speaker_unknown = false;
+    assert!(gate(&settings, &runtime, &job(false), false).is_none());
+}
+
+#[test]
+fn backlog_bypass_allows_supported_mute_subtitles_and_vip_quiet_override_only() {
+    let (mut settings, mut runtime) = present();
+    let source = Source {
+        revision: 0,
+        id: "mail-vip".into(),
+        name: "VIP Mail".into(),
+        kind: "mail".into(),
+        enabled: true,
+        sensitivity: "normal".into(),
+        summary_enabled: true,
+        token_hint: None,
+        config: serde_json::json!({"vip_bypass_quiet": true}),
+        created_at: 1,
+    };
+    let mut urgent = job(false);
+    urgent.priority = "urgent".into();
+    let normal = job(false);
+
+    // Muted + when_muted_or_unavailable: bypasses backlog on macOS (captions_supported=true),
+    // but NEVER on Windows (captions_supported=false) so jobs aren't silently completed.
+    settings.caption_mode = "when_muted_or_unavailable".into();
+    runtime.muted = true;
+    assert!(super::core::job_bypasses_backlog(
+        &settings, &runtime, &normal, &source, true
+    ));
+    assert!(!super::core::job_bypasses_backlog(
+        &settings, &runtime, &normal, &source, false
+    ));
+    runtime.muted = false;
+
+    // Quiet hours: urgent VIP with vip_bypass_quiet bypasses backlog, normal does not.
+    settings.quiet_schedule_enabled = true;
+    settings.quiet_start = "00:00".into();
+    settings.quiet_end = "23:59".into();
+    assert!(super::core::job_bypasses_backlog(
+        &settings, &runtime, &urgent, &source, true
+    ));
+    assert!(!super::core::job_bypasses_backlog(
+        &settings, &runtime, &normal, &source, true
+    ));
+}

@@ -31,6 +31,22 @@ const HARD_SAFETY_GATES: &[GateRule] = &[
     |_, rt, _| rt.user_paused.then(|| "手动暂停".into()),
 ];
 
+fn headphones_block_reason(settings: &Settings, rt: &Runtime) -> Option<String> {
+    if !settings.require_headphones {
+        return None;
+    }
+    if settings.output_device != "default" && !rt.presence.output_device_available {
+        return Some("指定音频设备未连接，等待接入耳机后播报".into());
+    }
+    if rt.presence.output_builtin_speaker {
+        return Some("当前为本机外放扬声器，等待接入耳机后播报".into());
+    }
+    if rt.presence.output_speaker_unknown {
+        return Some("无法确认当前音频输出是否为耳机，等待接入耳机后播报".into());
+    }
+    None
+}
+
 const SOFT_DELIVERY_GATES: &[GateRule] = &[
     |settings, _, _| (!settings.presence_enabled).then(|| "自动播报未开启，可手动播放".into()),
     |settings, _, opts| {
@@ -52,18 +68,7 @@ const SOFT_DELIVERY_GATES: &[GateRule] = &[
         (settings.respect_system_focus && rt.presence.focus_active)
             .then(|| "系统专注模式已开启，消息继续积累".into())
     },
-    |settings, rt, _| {
-        if !settings.require_headphones {
-            return None;
-        }
-        if settings.output_device != "default" && !rt.presence.output_device_available {
-            return Some("指定音频设备未连接，等待接入耳机后播报".into());
-        }
-        if settings.output_device == "default" && rt.presence.output_builtin_speaker {
-            return Some("当前为本机外放扬声器，等待接入耳机后播报".into());
-        }
-        None
-    },
+    |settings, rt, _| headphones_block_reason(settings, rt),
     |_, rt, _| (rt.presence.state != "present").then(|| rt.presence.reason.clone()),
 ];
 
@@ -122,10 +127,7 @@ pub fn subtitle_fallback_notice(
             || (settings.calendar_enabled
                 && settings.calendar_meeting_guard
                 && rt.presence.calendar_busy)
-            || (settings.require_headphones
-                && ((settings.output_device != "default" && !rt.presence.output_device_available)
-                    || (settings.output_device == "default"
-                        && rt.presence.output_builtin_speaker)));
+            || headphones_block_reason(settings, rt).is_some();
         if audio_blocked {
             return Some("当前静音或处于防打扰保护，已切换为纯字幕显示".into());
         }
@@ -133,6 +135,38 @@ pub fn subtitle_fallback_notice(
     None
 }
 
+/// Shared backlog-bypass predicate used during queued job selection so immediate
+/// subtitle fallback (when supported) and VIP quiet-hour overrides are never starved
+/// behind general backlog accumulation.
+pub fn job_bypasses_backlog(
+    settings: &Settings,
+    rt: &Runtime,
+    job: &Job,
+    source: &Source,
+    captions_supported: bool,
+) -> bool {
+    if rt.manual_grant.as_deref() == Some(&job.id) {
+        return true;
+    }
+    let billing_blocked = rt.tts_billing_blocked.is_some();
+    if captions_supported
+        && subtitle_fallback_notice(settings, rt, billing_blocked).is_some()
+        && (billing_blocked || gate_for_source(settings, rt, job, source).is_some())
+    {
+        return true;
+    }
+    let vip_bypass = job.priority == "urgent"
+        && source
+            .config
+            .get("vip_bypass_quiet")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
+    vip_bypass
+        && automatic_block_reason(settings, rt).is_some()
+        && gate_for_source(settings, rt, job, source).is_none()
+}
+
+#[cfg(test)]
 pub fn gate(settings: &Settings, rt: &Runtime, job: &Job, legacy_private: bool) -> Option<String> {
     gate_with_options(settings, rt, job, legacy_private, GateOptions::default())
 }

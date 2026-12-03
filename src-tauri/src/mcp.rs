@@ -154,9 +154,23 @@ fn tool_text_result(payload: Value, is_error: bool) -> Value {
     })
 }
 
+fn write_request_key(tool: &str, args: &Value) -> String {
+    if let Some(supplied) = args
+        .get("idempotency_key")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| {
+            !value.is_empty() && value.len() <= 80 && !value.chars().any(char::is_control)
+        })
+    {
+        return format!("mcp:{tool}:{supplied}");
+    }
+    format!("mcp:{tool}:{}", uuid::Uuid::new_v4())
+}
+
 pub async fn handle_request<F, Fut>(request: Value, call_service: F) -> Option<Value>
 where
-    F: FnOnce(String, Value) -> Fut,
+    F: FnOnce(String, Value, Option<String>) -> Fut,
     Fut: std::future::Future<Output = Result<Value, String>>,
 {
     let method = request.get("method").and_then(Value::as_str).unwrap_or("");
@@ -201,7 +215,12 @@ where
                             tool_text_result(json!({"error": "text is required"}), true),
                         ));
                     };
-                    call_service("submit_speech".into(), json!({ "text": text })).await
+                    call_service(
+                        "submit_speech".into(),
+                        json!({ "text": text }),
+                        Some(write_request_key(name, &args)),
+                    )
+                    .await
                 }
                 "oris_create_reminder" => {
                     let Some(text) = args
@@ -228,36 +247,45 @@ where
                             ))
                         }
                     };
-                    call_service("create_reminder".into(), json!({ "text": text, "at": due })).await
+                    call_service(
+                        "create_reminder".into(),
+                        json!({ "text": text, "at": due }),
+                        Some(write_request_key(name, &args)),
+                    )
+                    .await
                 }
-                "oris_list_reminders" => call_service("get_reminders".into(), json!({})).await,
-                "oris_presence_status" => {
-                    call_service("get_snapshot".into(), json!({}))
-                        .await
-                        .map(|snapshot| {
-                            json!({
-                                "presence": snapshot["presence"],
-                                "playback": snapshot["playback"],
-                                "muted": snapshot["settings"]["muted"],
-                                "muted_until": snapshot["settings"]["muted_until"],
-                                "caption_mode": snapshot["settings"]["caption_mode"],
-                                "tts_billing_blocked": snapshot["tts_billing_blocked"],
-                                "counts": snapshot["counts"],
-                            })
+                "oris_list_reminders" => {
+                    call_service("get_reminders".into(), json!({}), None).await
+                }
+                "oris_presence_status" => call_service("get_snapshot".into(), json!({}), None)
+                    .await
+                    .map(|snapshot| {
+                        json!({
+                            "presence": snapshot["presence"],
+                            "playback": snapshot["playback"],
+                            "muted": snapshot["settings"]["muted"],
+                            "muted_until": snapshot["settings"]["muted_until"],
+                            "caption_mode": snapshot["settings"]["caption_mode"],
+                            "tts_billing_blocked": snapshot["tts_billing_blocked"],
+                            "counts": snapshot["counts"],
                         })
-                }
+                    }),
                 "oris_playback_control" => {
                     let action = args.get("action").and_then(Value::as_str).unwrap_or("");
+                    let key = Some(write_request_key(name, &args));
                     match action {
                         "check_and_speak" => {
-                            call_service("check_and_speak".into(), json!({})).await
+                            call_service("check_and_speak".into(), json!({}), key).await
                         }
                         "pause" | "resume" | "skip" | "stop" => {
-                            call_service("player_action".into(), json!({ "action": action })).await
+                            call_service("player_action".into(), json!({ "action": action }), key)
+                                .await
                         }
-                        "mute" => call_service("set_muted".into(), json!({ "muted": true })).await,
+                        "mute" => {
+                            call_service("set_muted".into(), json!({ "muted": true }), key).await
+                        }
                         "unmute" => {
-                            call_service("set_muted".into(), json!({ "muted": false })).await
+                            call_service("set_muted".into(), json!({ "muted": false }), key).await
                         }
                         _ => Err("Unsupported playback action".into()),
                     }
@@ -274,6 +302,7 @@ where
                         call_service(
                             "job_action".into(),
                             json!({ "id": id_arg, "action": action }),
+                            Some(write_request_key(name, &args)),
                         )
                         .await
                     }
@@ -327,10 +356,13 @@ pub fn serve_stdio(data_dir: &Path) -> Result<(), String> {
             }
         };
         let dir = data_dir.to_path_buf();
-        let response = runtime.block_on(handle_request(parsed, move |method, params| async move {
-            let mut client = crate::control::client::Client::connect(&dir).await?;
-            client.call(&method, params, None).await
-        }));
+        let response = runtime.block_on(handle_request(
+            parsed,
+            move |method, params, request_key| async move {
+                let mut client = crate::control::client::Client::connect(&dir).await?;
+                client.call(&method, params, request_key.as_deref()).await
+            },
+        ));
         if let Some(reply) = response {
             writeln!(out, "{reply}").map_err(|e| format!("MCP stdout write failed: {e}"))?;
             out.flush()
@@ -348,7 +380,7 @@ mod tests {
     async fn handles_initialize_list_and_speak_calls() {
         let init = handle_request(
             json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
-            |_, _| async { Ok(json!({})) },
+            |_, _, _| async { Ok(json!({})) },
         )
         .await
         .unwrap();
@@ -356,7 +388,7 @@ mod tests {
 
         let list = handle_request(
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
-            |_, _| async { Ok(json!({})) },
+            |_, _, _| async { Ok(json!({})) },
         )
         .await
         .unwrap();
@@ -372,9 +404,12 @@ mod tests {
                     "arguments": { "text": "Build finished" }
                 }
             }),
-            |method, params| async move {
+            |method, params, request_key| async move {
                 assert_eq!(method, "submit_speech");
                 assert_eq!(params["text"], "Build finished");
+                assert!(request_key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("mcp:oris_speak:")));
                 Ok(json!({ "id": "job-1", "status": "queued" }))
             },
         )
@@ -384,7 +419,7 @@ mod tests {
 
         let notif = handle_request(
             json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-            |_, _| async { Ok(json!({})) },
+            |_, _, _| async { Ok(json!({})) },
         )
         .await;
         assert!(notif.is_none());

@@ -22,6 +22,8 @@ pub struct Presence {
     pub output_muted: bool,
     #[serde(default)]
     pub output_builtin_speaker: bool,
+    #[serde(default)]
+    pub output_speaker_unknown: bool,
     #[serde(default = "default_true")]
     pub output_device_available: bool,
     #[serde(default)]
@@ -60,6 +62,7 @@ impl Default for Presence {
             camera_busy: false,
             output_muted: false,
             output_builtin_speaker: false,
+            output_speaker_unknown: false,
             output_device_available: true,
             focus_active: false,
             focus_status: "unsupported".into(),

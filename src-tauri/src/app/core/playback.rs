@@ -378,8 +378,14 @@ impl Core {
         }
     }
     pub async fn replay_last_spoken(self: &Arc<Self>) -> Result<(), String> {
-        if self.runtime.lock().await.playback.job_id.is_some() {
-            return Err("已有内容正在播放，请先暂停或结束".into());
+        {
+            let rt = self.runtime.lock().await;
+            if rt.history.is_locked() {
+                return Err("请先解锁历史消息".into());
+            }
+            if rt.playback.job_id.is_some() {
+                return Err("已有内容正在播放，请先暂停或结束".into());
+            }
         }
         let Some(id) = self.db.last_completed_spoken_job().await? else {
             return Err("暂无可重听的播报记录".into());

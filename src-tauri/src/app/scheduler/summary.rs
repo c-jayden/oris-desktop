@@ -204,11 +204,12 @@ async fn run_summary_attempt(
             &events,
             credential_tag.as_deref().unwrap_or(""),
         );
-        crate::integrations::content::run(
+        crate::integrations::content::run_with_style(
             &core.db,
             &attempt,
             &key,
             &settings.output_language,
+            &settings.summary.style,
             &events,
             crate::domain::content::model_chunk_bytes(settings.summary.context_tokens),
             |prompt, input| {

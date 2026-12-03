@@ -33,6 +33,17 @@ function defaultOpenAiProfile(lang: "zh" | "en"): OpenAiVoiceProfile {
     : { voice_id: "coral", speed: 1.1 }
 }
 
+function urlOrigin(raw: string): string | null {
+  try {
+    const parsed = new URL(raw.trim())
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? parsed.origin
+      : null
+  } catch {
+    return null
+  }
+}
+
 export function OpenAiTtsSettings() {
   useLanguage()
   const { snapshot, perform, pending, saveSettings } = useWorkspace()
@@ -60,14 +71,27 @@ export function OpenAiTtsSettings() {
     en: openai.profiles?.en ?? defaultOpenAiProfile("en"),
   }))
   const [secret, setSecret] = useState("")
+  const [formError, setFormError] = useState("")
   const secretRevision = useRef(snapshot.secret_revisions?.tts_openai ?? 0)
   const reuse = Boolean(openai.reuse_summary_credentials)
   const current = profiles[editingLang]
-  const keyReady = reuse
-    ? snapshot.secret_status.summary
-    : Boolean(snapshot.secret_status.tts_openai)
   const origin = snapshot.secret_origins?.tts_openai
   const externalKey = origin === "env" || origin === "process_env"
+  const savedOrigin = urlOrigin(openai.base_url ?? "https://api.openai.com/v1")
+  const draftOrigin = urlOrigin(baseUrl)
+  const originChanged = Boolean(
+    savedOrigin && draftOrigin && savedOrigin !== draftOrigin
+  )
+  const keyOriginMismatch = Boolean(
+    !reuse &&
+    !externalKey &&
+    openai.credential_origin &&
+    savedOrigin &&
+    openai.credential_origin !== savedOrigin
+  )
+  const keyReady = reuse
+    ? snapshot.secret_status.summary
+    : Boolean(snapshot.secret_status.tts_openai) && !keyOriginMismatch
   const isPreset = OPENAI_VOICES.includes(current.voice_id)
 
   const updateProfile = (patch: Partial<OpenAiVoiceProfile>) =>
@@ -81,6 +105,16 @@ export function OpenAiTtsSettings() {
       className="flex flex-col gap-4"
       onSubmit={(event) => {
         event.preventDefault()
+        setFormError("")
+        if (
+          !reuse &&
+          !externalKey &&
+          (originChanged || keyOriginMismatch) &&
+          !secret.trim()
+        ) {
+          setFormError(t("更换服务地址后，请填写新地址对应的 API Key 再保存。"))
+          return
+        }
         void perform(
           "openai-tts-save",
           async () => {
@@ -252,6 +286,18 @@ export function OpenAiTtsSettings() {
           {t("测试连接")}
         </BusyButton>
       </div>
+      {formError && (
+        <p className="form-hint text-destructive" role="alert">
+          {formError}
+        </p>
+      )}
+      {keyOriginMismatch && (
+        <p className="form-hint text-destructive" role="alert">
+          {t(
+            "服务地址已变更，旧 API Key 已停止发送到新地址，请填写并保存新地址对应的 API Key。"
+          )}
+        </p>
+      )}
       {reuse && !snapshot.secret_status.summary && (
         <p className="form-hint text-destructive">
           {systemText(t("尚未配置 AI 摘要 API Key，请先在“AI 摘要”中填写。"))}

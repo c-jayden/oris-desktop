@@ -450,20 +450,91 @@ impl Database {
         key: &str,
         audio: Vec<u8>,
     ) -> Result<(), String> {
+        self.cache_speech_audio_with_budget(id, key, audio, 256 * 1024 * 1024)
+            .await
+    }
+    pub(crate) async fn cache_speech_audio_with_budget(
+        &self,
+        id: &str,
+        key: &str,
+        audio: Vec<u8>,
+        budget: i64,
+    ) -> Result<(), String> {
         let (id, key) = (id.to_owned(), key.to_owned());
-        self.call(move|c|{
-        let owner=job_from(c,&id)?;if owner.terminal()||owner.handled||owner.deleted{return Ok(());}
-        let mut total:i64=c.query_row("SELECT COALESCE(SUM(length(audio)),0) FROM speech_audio",[],|r|r.get(0)).map_err(error)?;
-        while total+audio.len() as i64>256*1024*1024 {
-            let victim:Option<String>=c.query_row("SELECT a.job_id FROM speech_audio a JOIN jobs j ON j.id=a.job_id WHERE j.status IN ('completed','skipped','expired','cancelled') AND a.job_id<>?1 ORDER BY j.updated_at LIMIT 1",[&id],|r|r.get(0)).optional().map_err(error)?;
-            let Some(victim)=victim else{break};c.execute("DELETE FROM speech_audio WHERE job_id=?1",[victim]).map_err(error)?;total=c.query_row("SELECT COALESCE(SUM(length(audio)),0) FROM speech_audio",[],|r|r.get(0)).map_err(error)?;
-        }
-        let mut bytes:i64=c.query_row("SELECT COALESCE(SUM(length(audio)),0) FROM speech_audio",[],|r|r.get(0)).map_err(error)?;
-        if bytes+audio.len() as i64>256*1024*1024{let mut query=c.prepare("SELECT part_key,length(audio) FROM speech_audio WHERE job_id=?1").map_err(error)?;let obsolete=query.query_map([&id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).map_err(error)?.collect::<Result<Vec<_>,_>>().map_err(error)?;drop(query);for (old_key,length) in obsolete{if bytes+audio.len() as i64<=256*1024*1024{break;}
-        if !owner.speech.parts.iter().any(|part|part.key==old_key){c.execute("DELETE FROM speech_audio WHERE job_id=?1 AND part_key=?2",params![id,old_key]).map_err(error)?;bytes-=length;}}}
-        if audio.len()>20*1024*1024||bytes+audio.len() as i64>256*1024*1024{return Err("语音缓存达到资源预算，成功片段已保留".into());}
-        c.execute("INSERT OR IGNORE INTO speech_audio VALUES(?1,?2,?3)",params![id,key,audio]).map_err(error)?;Ok(())
-    }).await
+        self.call(move |c| {
+            let owner = job_from(c, &id)?;
+            if owner.terminal() || owner.handled || owner.deleted {
+                return Ok(());
+            }
+            let mut total: i64 = c
+                .query_row(
+                    "SELECT COALESCE(SUM(length(audio)),0) FROM speech_audio",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(error)?;
+            while total + audio.len() as i64 > budget {
+                let victim: Option<String> = c
+                    .query_row(
+                        "SELECT a.job_id FROM speech_audio a JOIN jobs j ON j.id=a.job_id WHERE j.status IN ('completed','skipped','expired','cancelled') AND a.job_id<>?1 ORDER BY COALESCE(CAST(json_extract(j.data,'$.updated_at') AS INTEGER), j.created_at), j.id LIMIT 1",
+                        [&id],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(error)?;
+                let Some(victim) = victim else { break };
+                c.execute("DELETE FROM speech_audio WHERE job_id=?1", [victim])
+                    .map_err(error)?;
+                total = c
+                    .query_row(
+                        "SELECT COALESCE(SUM(length(audio)),0) FROM speech_audio",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .map_err(error)?;
+            }
+            let mut bytes: i64 = c
+                .query_row(
+                    "SELECT COALESCE(SUM(length(audio)),0) FROM speech_audio",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(error)?;
+            if bytes + audio.len() as i64 > budget {
+                let mut query = c
+                    .prepare("SELECT part_key,length(audio) FROM speech_audio WHERE job_id=?1")
+                    .map_err(error)?;
+                let obsolete = query
+                    .query_map([&id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                    .map_err(error)?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(error)?;
+                drop(query);
+                for (old_key, length) in obsolete {
+                    if bytes + audio.len() as i64 <= budget {
+                        break;
+                    }
+                    if !owner.speech.parts.iter().any(|part| part.key == old_key) {
+                        c.execute(
+                            "DELETE FROM speech_audio WHERE job_id=?1 AND part_key=?2",
+                            params![id, old_key],
+                        )
+                        .map_err(error)?;
+                        bytes -= length;
+                    }
+                }
+            }
+            if audio.len() > 20 * 1024 * 1024 || bytes + audio.len() as i64 > budget {
+                return Err("语音缓存达到资源预算，成功片段已保留".into());
+            }
+            c.execute(
+                "INSERT OR IGNORE INTO speech_audio VALUES(?1,?2,?3)",
+                params![id, key, audio],
+            )
+            .map_err(error)?;
+            Ok(())
+        })
+        .await
     }
     pub async fn speech_checkpoint(
         &self,

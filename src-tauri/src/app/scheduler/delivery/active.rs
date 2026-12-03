@@ -42,10 +42,10 @@ pub(super) async fn tick_active_playback(
             .await?;
         return Ok(());
     }
-    let reason = if source.as_ref().is_none_or(|s| !s.enabled) {
-        Some("来源已停用或删除".into())
-    } else {
-        gate(settings, &rt, &job, false)
+    let reason = match source.as_ref() {
+        None => Some("来源已停用或删除".into()),
+        Some(src) if !src.enabled => Some("来源已停用或删除".into()),
+        Some(src) => crate::app::core::gate_for_source(settings, &rt, &job, src),
     };
     if let Some(reason) = reason {
         drop(rt);

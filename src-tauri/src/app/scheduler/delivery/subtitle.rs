@@ -15,8 +15,23 @@ pub(super) async fn deliver_subtitle_only(
     settings: &Settings,
     job: &Job,
     notice: &str,
-) -> Result<(), String> {
+) -> Result<bool, String> {
+    if !native::captions_supported() {
+        return Ok(false);
+    }
     let duration_ms = subtitle_duration_ms(&settings.output_language, &job.text);
+    let presented = native::show_caption(
+        &job.id,
+        &job.source_name,
+        &job.text,
+        true,
+        Some(notice),
+        job.kind == "reminder",
+        duration_ms,
+    );
+    if !presented {
+        return Ok(false);
+    }
     {
         let mut rt = core.runtime.lock().await;
         rt.caption_job_id = Some(job.id.clone());
@@ -32,15 +47,6 @@ pub(super) async fn deliver_subtitle_only(
             Ok(())
         })
         .await?;
-    native::show_caption(
-        &job.id,
-        &job.source_name,
-        &job.text,
-        true,
-        Some(notice),
-        job.kind == "reminder",
-        duration_ms,
-    );
     let _ = core
         .db
         .record_usage(
@@ -60,7 +66,7 @@ pub(super) async fn deliver_subtitle_only(
         if core.is_stopping() || native::snapshot()["locked"].as_bool().unwrap_or(true) {
             native::hide_caption();
             core.runtime.lock().await.caption_job_id = None;
-            return Ok(());
+            return Ok(true);
         }
         let still_active = core.runtime.lock().await.caption_job_id.as_deref() == Some(&job.id);
         if !still_active {
@@ -86,5 +92,5 @@ pub(super) async fn deliver_subtitle_only(
         let _ = core.db.complete_job(&job.id).await?;
     }
     core.changed();
-    Ok(())
+    Ok(true)
 }

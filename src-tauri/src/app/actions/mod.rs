@@ -115,7 +115,14 @@ pub async fn provider_write(
     ))]
     {
         let expected = super::context::expected_configuration("credential", &name);
-        let status = core.db.write_provider(&name, value, expected).await?;
+        let status = core
+            .db
+            .write_provider(&name, value.clone(), expected)
+            .await?;
+        if name == "tts_openai" {
+            core.bind_openai_tts_credential_origin(value.is_none())
+                .await?;
+        }
         // File assignments, including empty tombstones, already suppress legacy import.
         core.credentials_changed(status.mail_changed);
         core.runtime.lock().await.tts_billing_blocked = None;

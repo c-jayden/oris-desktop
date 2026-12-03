@@ -546,6 +546,35 @@ pub fn set_ui_language(language: &str) {
     let _ = language;
 }
 
+pub fn captions_supported() -> bool {
+    cfg!(target_os = "macos")
+}
+
+/// Detect whether the selected output device (`"default"` or an explicit device name)
+/// is a built-in speaker. Returns `Some(true)` for built-in speakers, `Some(false)` for
+/// external/headphones, or `None` when the platform or device cannot be verified.
+pub fn output_device_builtin_state(device_name: &str) -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn oris_output_device_builtin_state(name: *const std::ffi::c_char) -> i32;
+        }
+        let Ok(cstr) = std::ffi::CString::new(device_name) else {
+            return None;
+        };
+        match unsafe { oris_output_device_builtin_state(cstr.as_ptr()) } {
+            1 => Some(true),
+            0 => Some(false),
+            _ => None,
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = device_name;
+        None
+    }
+}
+
 pub fn show_caption(
     id: &str,
     source: &str,
@@ -554,7 +583,7 @@ pub fn show_caption(
     notice: Option<&str>,
     is_reminder: bool,
     duration_ms: u64,
-) {
+) -> bool {
     #[cfg(target_os = "macos")]
     {
         unsafe extern "C" {
@@ -571,10 +600,9 @@ pub fn show_caption(
         })
         .to_string();
         if let Ok(cstr) = std::ffi::CString::new(payload) {
-            unsafe {
-                let _ = oris_caption_present(cstr.as_ptr());
-            }
+            return unsafe { oris_caption_present(cstr.as_ptr()) == 1 };
         }
+        false
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -587,6 +615,7 @@ pub fn show_caption(
             is_reminder,
             duration_ms,
         );
+        false
     }
 }
 

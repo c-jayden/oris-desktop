@@ -5,7 +5,7 @@ mod subtitle;
 
 use super::*;
 use active::tick_active_playback;
-use prefetch::spawn_next_part_prefetch;
+use prefetch::{await_inflight_prefetch, spawn_next_part_prefetch};
 use subtitle::deliver_subtitle_only;
 
 fn source_allows_speech(source: &Source, kind: &str) -> bool {
@@ -62,7 +62,16 @@ async fn next_delivery_sleep(core: &Arc<Core>) -> Duration {
         return Duration::from_millis(250);
     }
     let now = now_ms();
-    let mut next_due = core.db.next_delivery_wake_ms().await.ok().flatten();
+    let mut next_due = match core.db.next_delivery_wake_ms().await {
+        Ok(value) => value,
+        Err(error) => {
+            log::warn!(
+                "DELIVERY_WAKE_QUERY_FAILED category={}",
+                crate::app::diagnostics::category(&error)
+            );
+            None
+        }
+    };
     let muted_until = core.settings.read().await.muted_until;
     if let Some(until) = muted_until {
         if until > now {
@@ -169,12 +178,6 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         if job.status != "queued" || job.handled || job.ready_at > now_ms() {
             continue;
         }
-        if job.kind == "event"
-            && (backlog_pending || (timeline_pending && job.priority != "urgent"))
-            && core.runtime.lock().await.manual_grant.as_deref() != Some(&job.id)
-        {
-            continue;
-        }
         if job.kind == "briefing" && !core.db.validate_briefing(&job.id).await? {
             continue;
         }
@@ -192,6 +195,20 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         };
         if !source.enabled {
             continue;
+        }
+        if job.kind == "event"
+            && (backlog_pending || (timeline_pending && job.priority != "urgent"))
+        {
+            let rt = core.runtime.lock().await;
+            if !crate::app::core::job_bypasses_backlog(
+                &settings,
+                &rt,
+                &job,
+                &source,
+                native::captions_supported(),
+            ) {
+                continue;
+            }
         }
         if !source_allows_speech(&source, &job.kind) {
             update_wait(
@@ -251,12 +268,16 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         }
         let billing_blocked = rt.tts_billing_blocked.is_some();
         if let Some(reason) = crate::app::core::gate_for_source(&settings, &rt, &job, &source) {
-            let subtitle_notice =
-                crate::app::core::subtitle_fallback_notice(&settings, &rt, billing_blocked);
+            let subtitle_notice = if native::captions_supported() {
+                crate::app::core::subtitle_fallback_notice(&settings, &rt, billing_blocked)
+            } else {
+                None
+            };
             drop(rt);
             if let Some(notice) = subtitle_notice {
-                deliver_subtitle_only(core, &settings, &job, &notice).await?;
-                return Ok(());
+                if deliver_subtitle_only(core, &settings, &job, &notice).await? {
+                    return Ok(());
+                }
             }
             update_wait(core, &job.id, Some(reason)).await;
             continue;
@@ -267,10 +288,15 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
                 .as_ref()
                 .map(|(_, reason)| reason.clone())
                 .unwrap_or_else(|| "语音余额或额度不足，已切换为纯字幕显示".into());
-            let subtitle_notice = crate::app::core::subtitle_fallback_notice(&settings, &rt, true);
+            let subtitle_notice = if native::captions_supported() {
+                crate::app::core::subtitle_fallback_notice(&settings, &rt, true)
+            } else {
+                None
+            };
             drop(rt);
-            if subtitle_notice.is_some() {
-                deliver_subtitle_only(core, &settings, &job, &notice).await?;
+            if subtitle_notice.is_some()
+                && deliver_subtitle_only(core, &settings, &job, &notice).await?
+            {
                 return Ok(());
             }
             update_wait(core, &job.id, Some(notice)).await;
@@ -368,7 +394,16 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         rt.speech_part = Some((speech_key.clone(), index));
         drop(rt);
         core.changed();
-        let cached = core.db.speech_audio(&job.id, &part.key).await?;
+        let mut cached = core.db.speech_audio(&job.id, &part.key).await?;
+        if cached.is_none() {
+            if let Some(prefetched) = await_inflight_prefetch(core, &job.id, &part.key).await {
+                let _ = core
+                    .db
+                    .cache_speech_audio(&job.id, &part.key, prefetched.clone())
+                    .await;
+                cached = Some(prefetched);
+            }
+        }
         let mut prepared = None;
         if let Some(audio) = cached {
             {
@@ -416,21 +451,36 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
                 }
                 Err(error) if error.is_billing() => {
                     let billing_notice = error.message.clone();
-                    let can_subtitle = {
+                    let current_provider = core.settings.read().await.speech.provider.clone();
+                    let take_subtitle = {
                         let mut rt = core.runtime.lock().await;
-                        rt.tts_billing_blocked =
-                            Some((settings.speech.provider.clone(), billing_notice.clone()));
-                        if rt.playback.job_id.as_deref() == Some(&job.id) {
+                        let same_attempt = rt.generation == generation
+                            && rt.playback.job_id.as_deref() == Some(&job.id);
+                        if current_provider == settings.speech.provider {
+                            rt.tts_billing_blocked =
+                                Some((settings.speech.provider.clone(), billing_notice.clone()));
+                        }
+                        if !same_attempt {
+                            None
+                        } else if native::captions_supported()
+                            && crate::app::core::subtitle_fallback_notice(&settings, &rt, true)
+                                .is_some()
+                        {
                             rt.playback = Playback::default();
                             rt.speech_part = None;
+                            Some(true)
+                        } else {
+                            // Preserve rt.playback so fail_active matches this attempt and marks DB status failed.
+                            Some(false)
                         }
-                        crate::app::core::subtitle_fallback_notice(&settings, &rt, true).is_some()
                     };
-                    if can_subtitle {
-                        deliver_subtitle_only(core, &settings, &job, &billing_notice).await?;
-                        return Ok(());
+                    if take_subtitle == Some(true) {
+                        if !deliver_subtitle_only(core, &settings, &job, &billing_notice).await? {
+                            fail(core, &job.id, billing_notice).await;
+                        }
+                    } else if take_subtitle == Some(false) {
+                        fail_active(core, &job.id, generation, billing_notice).await?;
                     }
-                    fail_active(core, &job.id, generation, billing_notice).await?;
                     return Ok(());
                 }
                 Err(error) => {
@@ -534,8 +584,8 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<(), String> {
         let prefetch_settings = settings.clone();
         drop(rt);
         drop(settings);
-        if show_live_caption {
-            native::show_caption(
+        if show_live_caption && native::captions_supported() {
+            let _ = native::show_caption(
                 &job.id,
                 &job.source_name,
                 &part.text,
@@ -582,5 +632,26 @@ mod tests {
         assert!(!source_allows_speech(&source, "webhook_batch"));
         source.summary_enabled = true;
         assert!(source_allows_speech(&source, "webhook_batch"));
+    }
+
+    #[tokio::test]
+    async fn inflight_prefetch_coalesces_foreground_waiter_without_double_synthesis() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::new_for_test(dir.path()).await;
+        let key = prefetch::inflight_key("job-42", "part-1");
+        let (tx, rx) = tokio::sync::watch::channel(None);
+        core.speech_inflight.lock().unwrap().insert(key.clone(), rx);
+
+        let waiter_core = core.clone();
+        let waiter =
+            tokio::spawn(
+                async move { await_inflight_prefetch(&waiter_core, "job-42", "part-1").await },
+            );
+        tokio::task::yield_now().await;
+        tx.send(Some(Ok(b"MP3-BYTES".to_vec()))).unwrap();
+        core.speech_inflight.lock().unwrap().remove(&key);
+
+        let received = waiter.await.unwrap();
+        assert_eq!(received.as_deref(), Some(&b"MP3-BYTES"[..]));
     }
 }

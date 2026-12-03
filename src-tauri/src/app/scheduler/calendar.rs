@@ -68,27 +68,30 @@ pub(crate) fn build_morning_briefing_text(
     language: &str,
     salutation: &str,
     upcoming_meetings: &[CalendarEvent],
+    calendar_available: bool,
     pending_count: u64,
 ) -> String {
     let meeting_count = upcoming_meetings.len();
     let first = upcoming_meetings.first();
     if language == "en" {
         let mut parts = vec!["Good morning.".to_string()];
-        if let Some(first) = first {
-            let clock = format_clock(first.start_ms);
-            if meeting_count == 1 {
-                parts.push(format!(
-                    "You have 1 upcoming meeting today: {} at {}.",
-                    first.title, clock
-                ));
+        if calendar_available {
+            if let Some(first) = first {
+                let clock = format_clock(first.start_ms);
+                if meeting_count == 1 {
+                    parts.push(format!(
+                        "You have 1 upcoming meeting today: {} at {}.",
+                        first.title, clock
+                    ));
+                } else {
+                    parts.push(format!(
+                        "You have {} upcoming meetings today, starting with {} at {}.",
+                        meeting_count, first.title, clock
+                    ));
+                }
             } else {
-                parts.push(format!(
-                    "You have {} upcoming meetings today, starting with {} at {}.",
-                    meeting_count, first.title, clock
-                ));
+                parts.push("Your calendar is clear for the rest of today.".into());
             }
-        } else {
-            parts.push("Your calendar is clear for the rest of today.".into());
         }
         if pending_count > 0 {
             parts.push(format!(
@@ -97,6 +100,8 @@ pub(crate) fn build_morning_briefing_text(
                 pending_count,
                 if pending_count == 1 { "item" } else { "items" }
             ));
+        } else if !calendar_available {
+            parts.push("You have no unhandled messages right now.".into());
         }
         parts.join(" ")
     } else {
@@ -106,32 +111,41 @@ pub(crate) fn build_morning_briefing_text(
             format!("早上好，{}。", salutation.trim())
         };
         let mut parts = vec![greeting];
-        if let Some(first) = first {
-            let clock = format_clock(first.start_ms);
-            if meeting_count == 1 {
-                parts.push(format!(
-                    "今天还有 1 场日程，{} 的「{}」。",
-                    clock, first.title
-                ));
+        if calendar_available {
+            if let Some(first) = first {
+                let clock = format_clock(first.start_ms);
+                if meeting_count == 1 {
+                    parts.push(format!(
+                        "今天还有 1 场日程，{} 的「{}」。",
+                        clock, first.title
+                    ));
+                } else {
+                    parts.push(format!(
+                        "今天还有 {} 场日程，下一场是 {} 的「{}」。",
+                        meeting_count, clock, first.title
+                    ));
+                }
             } else {
-                parts.push(format!(
-                    "今天还有 {} 场日程，下一场是 {} 的「{}」。",
-                    meeting_count, clock, first.title
-                ));
+                parts.push("今天接下来暂无日历日程安排。".into());
             }
-        } else {
-            parts.push("今天接下来暂无日历日程安排。".into());
         }
         if pending_count > 0 {
             parts.push(format!("当前还有 {} 条未处理消息。", pending_count));
+        } else if !calendar_available {
+            parts.push("当前没有未处理消息。".into());
         }
         parts.join("")
     }
 }
 
+pub(crate) fn pre_meeting_ttl_seconds(start_ms: i64, now: i64) -> u64 {
+    ((start_ms - now) / 1000).clamp(30, 1800) as u64
+}
+
 async fn calendar_tick(core: &Arc<Core>) -> Result<(), String> {
     let settings = core.settings.read().await.clone();
     let mut events = Vec::new();
+    let mut calendar_available = false;
     let mut changed = false;
 
     if settings.calendar_enabled {
@@ -165,25 +179,27 @@ async fn calendar_tick(core: &Arc<Core>) -> Result<(), String> {
             }
         }
         if status == "authorized" {
+            calendar_available = true;
             for upcoming in
                 due_pre_meeting_events(&fetched, now, settings.calendar_pre_meeting_minutes)
             {
                 let key = format!("calendar_pre:{}:{}", upcoming.id, upcoming.start_ms);
                 let mins = ((upcoming.start_ms - now + 59_999) / 60_000).max(1);
+                let ttl_seconds = pre_meeting_ttl_seconds(upcoming.start_ms, now);
                 let text = if settings.output_language == "en" {
                     format!(
-                        "Upcoming meeting in {} {}: {} at {}.",
-                        mins,
-                        if mins == 1 { "minute" } else { "minutes" },
+                        "Upcoming meeting: {} starts at {} (in about {} {}).",
                         upcoming.title,
-                        format_clock(upcoming.start_ms)
+                        format_clock(upcoming.start_ms),
+                        mins,
+                        if mins == 1 { "minute" } else { "minutes" }
                     )
                 } else {
                     format!(
-                        "{} 分钟后有日程「{}」（{}）。",
-                        mins,
+                        "即将开会：「{}」将于 {} 开始（约 {} 分钟后）。",
                         upcoming.title,
-                        format_clock(upcoming.start_ms)
+                        format_clock(upcoming.start_ms),
+                        mins
                     )
                 };
                 if let Ok(source) = core.db.source("local-ui").await {
@@ -194,7 +210,7 @@ async fn calendar_tick(core: &Arc<Core>) -> Result<(), String> {
                                 title: format!("会前提醒 · {}", upcoming.title),
                                 text,
                                 priority: "urgent".into(),
-                                ttl_seconds: Some(1800),
+                                ttl_seconds: Some(ttl_seconds),
                                 ..Default::default()
                             },
                             "speak",
@@ -253,6 +269,7 @@ async fn calendar_tick(core: &Arc<Core>) -> Result<(), String> {
                     &settings.output_language,
                     &settings.salutation,
                     &upcoming,
+                    calendar_available,
                     pending,
                 );
                 if let Ok(source) = core.db.source("local-ui").await {
@@ -335,15 +352,26 @@ mod tests {
             event("m1", "产品评审", now + 600_000, now + 3_600_000, false),
             event("m2", "架构对齐", now + 7_200_000, now + 10_800_000, false),
         ];
-        let zh = build_morning_briefing_text("zh", "先生", &meetings, 3);
+        let zh = build_morning_briefing_text("zh", "先生", &meetings, true, 3);
         assert!(zh.contains("早上好，先生"));
         assert!(zh.contains("2 场日程"));
         assert!(zh.contains("产品评审"));
         assert!(zh.contains("3 条未处理消息"));
 
-        let en = build_morning_briefing_text("en", "Sir", &meetings, 1);
+        let en = build_morning_briefing_text("en", "Sir", &meetings, true, 1);
         assert!(en.contains("Good morning."));
         assert!(en.contains("2 upcoming meetings"));
         assert!(en.contains("1 pending item"));
+
+        // When calendar is disabled or unauthorized, never claim the calendar is empty.
+        let zh_no_cal = build_morning_briefing_text("zh", "先生", &[], false, 2);
+        assert!(!zh_no_cal.contains("暂无日历日程"));
+        assert!(zh_no_cal.contains("2 条未处理消息"));
+        let en_no_cal = build_morning_briefing_text("en", "Sir", &[], false, 0);
+        assert!(!en_no_cal.contains("calendar is clear"));
+        assert!(en_no_cal.contains("no unhandled messages"));
+        // Pre-meeting TTL expires at meeting start rather than 30 minutes later.
+        assert_eq!(pre_meeting_ttl_seconds(now + 240_000, now), 240);
+        assert_eq!(pre_meeting_ttl_seconds(now + 10_000, now), 30);
     }
 }

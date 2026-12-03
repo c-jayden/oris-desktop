@@ -141,6 +141,22 @@ pub(crate) async fn synthesize_openai(
     } else {
         (openai.base_url.as_str(), "tts_openai")
     };
+    let url = openai_speech_endpoint(raw_url).map_err(SpeechError::config)?;
+    if !openai.reuse_summary_credentials {
+        if let Some(bound_origin) = openai
+            .credential_origin
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let target_origin = url.origin().ascii_serialization();
+            if bound_origin != target_origin {
+                return Err(SpeechError::config(
+                    "OpenAI TTS 服务地址已更换，请为新地址重新保存对应的 API Key",
+                ));
+            }
+        }
+    }
     let secret = get_secret(secret_slot)
         .map_err(SpeechError::config)?
         .ok_or_else(|| {
@@ -150,7 +166,6 @@ pub(crate) async fn synthesize_openai(
                 "OpenAI TTS API Key 尚未配置"
             })
         })?;
-    let url = openai_speech_endpoint(raw_url).map_err(SpeechError::config)?;
     let payload = openai_speech_payload(settings, language, text);
     let body_bytes = serde_json::to_vec(&payload)
         .map_err(|_| SpeechError::config("Could not encode TTS request"))?;

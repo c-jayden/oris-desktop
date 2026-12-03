@@ -371,7 +371,9 @@ pub async fn load_original(
             .try_acquire_owned()
             .map_err(|_| "已有邮件原文读取正在进行，请稍后重试")?,
     );
-    let message = mail::history_original(&config, location.2, location.3, permit.clone()).await?;
+    let folder_config = config.for_mailbox(&location.1);
+    let message =
+        mail::history_original(&folder_config, location.2, location.3, permit.clone()).await?;
     core.require_history_unlocked().await?;
     let current = core.db.source(&event.source_id).await?;
     if current.kind != "mail" {
@@ -387,7 +389,11 @@ fn validate_original_location(
     location: &(String, String, u32, u32),
 ) -> Result<(), String> {
     if account(config) != location.0
-        || identity(&location.0, &config.mailbox, location.2, location.3) != key
+        || !config
+            .mailboxes()
+            .iter()
+            .any(|folder| MailConfig::same_mailbox(folder, &location.1))
+        || identity(&location.0, &location.1, location.2, location.3) != key
     {
         return Err("邮箱账号或文件夹已改变，请重新检查范围".into());
     }

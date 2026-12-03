@@ -79,9 +79,10 @@ For local development, `scripts/release-mac.mjs` signs with an Apple Development
 ### Local Release & Notarization Steps
 1. Build and sign with Developer ID + Hardened Runtime (`--options runtime --timestamp`):
    ```bash
-   ORIS_SIGN_IDENTITY="Developer ID Application: <Your Name> (<TEAM_ID>)" \
+   APPLE_SIGNING_IDENTITY="Developer ID Application: <Your Name> (<TEAM_ID>)" \
      pnpm release:mac
    ```
+   (For local development builds, `ORIS_DEV_SIGNING_IDENTITY` is also accepted by `scripts/signing.mjs`.)
 2. Submit the resulting `.dmg` (or zipped `.app`) to Apple Notary Service:
    ```bash
    xcrun notarytool submit <path-to-ORIS-Desktop.dmg> \

@@ -24,7 +24,7 @@ use translation::translation_loop;
 
 // Background loops decide when to collect messages, summarize them, and speak.
 use crate::{
-    app::core::{gate, invalidate, Core},
+    app::core::{invalidate, Core},
     domain::model::*,
     integrations::{mail, services},
     platform::{native, notifications},

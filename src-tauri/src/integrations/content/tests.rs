@@ -567,3 +567,43 @@ fn spoken_validation_rejects_invented_links_before_the_step_is_cached() {
     };
     assert!(validate_speech("请访问 https://invented.example.test", "zh", &[event]).is_err());
 }
+
+#[tokio::test]
+async fn summary_style_changes_context_key_and_reaches_production_prompt() {
+    let (_dir, db, _job, attempt, events) = fixture("测试服务已完成升级。".into()).await;
+    let concise_cfg = SummarySettings {
+        style: "concise".into(),
+        ..Default::default()
+    };
+    let detailed_cfg = SummarySettings {
+        style: "detailed".into(),
+        ..Default::default()
+    };
+    assert_ne!(
+        context_key(&concise_cfg, "zh", &events, "cred"),
+        context_key(&detailed_cfg, "zh", &events, "cred")
+    );
+
+    let seen_prompt = Arc::new(Mutex::new(String::new()));
+    let capture = seen_prompt.clone();
+    let result = run_with_style(
+        &db,
+        &attempt,
+        "style-key",
+        "zh",
+        "concise",
+        &events,
+        CHUNK_BYTES,
+        move |prompt, input| {
+            *capture.lock().unwrap() = prompt;
+            std::future::ready(Ok(extracted(&input, "测试团队通知服务已完成升级。")))
+        },
+    )
+    .await
+    .unwrap();
+    assert!(result.text.contains("升级"));
+    assert!(seen_prompt
+        .lock()
+        .unwrap()
+        .contains(crate::domain::spoken::style_policy("concise").trim()));
+}

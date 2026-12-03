@@ -2226,5 +2226,7 @@
   "提前 15 分钟": "15 minutes before",
   "每日首次在场开场简报": "Daily first-presence morning briefing",
   "每天首次回到电脑前时，用一句简短语音概括今日日程与待处理消息（每天最多一次）。": "Speaks a short summary of today's schedule and pending items the first time you arrive each day (at most once daily).",
-  "日历日程进行中，会议保护中": "Calendar meeting in progress; meeting protection active"
+  "日历日程进行中，会议保护中": "Calendar meeting in progress; meeting protection active",
+  "更换服务地址后，请填写新地址对应的 API Key 再保存。": "Enter the API key for the new endpoint before saving a changed base URL.",
+  "服务地址已变更，旧 API Key 已停止发送到新地址，请填写并保存新地址对应的 API Key。": "Endpoint changed. The previous API key will not be sent to the new host; enter and save a key for this endpoint."
 }

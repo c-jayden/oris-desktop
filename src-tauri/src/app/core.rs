@@ -8,7 +8,11 @@ mod snapshot;
 mod sources;
 mod voice_preview;
 
-pub use gates::{automatic_block_reason, gate, gate_for_source, subtitle_fallback_notice};
+#[cfg(test)]
+pub use gates::gate;
+pub use gates::{
+    automatic_block_reason, gate_for_source, job_bypasses_backlog, subtitle_fallback_notice,
+};
 #[cfg(test)]
 pub(crate) use presence::input_clock_advanced;
 pub use runtime::{invalidate, Runtime};
@@ -65,6 +69,10 @@ extern "C" fn system_blocked() {
     }
 }
 
+pub type SpeechPrefetchState = Option<Result<Vec<u8>, String>>;
+pub type SpeechPrefetchTx = tokio::sync::watch::Sender<SpeechPrefetchState>;
+pub type SpeechPrefetchRx = tokio::sync::watch::Receiver<SpeechPrefetchState>;
+
 // The app service shared by UI commands, HTTP requests, and background workers.
 pub struct Core {
     pub db: Database,
@@ -95,6 +103,7 @@ pub struct Core {
     pub refresh_changed: Notify,
     pub presence_changed: Notify,
     pub delivery_wake: Notify,
+    pub speech_inflight: std::sync::Mutex<HashMap<String, SpeechPrefetchRx>>,
     pub mail_interrupts: Arc<std::sync::Mutex<HashMap<String, std::net::TcpStream>>>,
 }
 impl Core {
@@ -216,6 +225,7 @@ impl Core {
             refresh_changed: Notify::new(),
             presence_changed: Notify::new(),
             delivery_wake: Notify::new(),
+            speech_inflight: std::sync::Mutex::new(HashMap::new()),
             mail_interrupts: Arc::new(std::sync::Mutex::new(HashMap::new())),
         });
         core.bootstrap_sources().await?;
@@ -238,6 +248,74 @@ impl Core {
         }));
         crate::integrations::codex_hook::bootstrap(&core).await?;
         Ok(core)
+    }
+    #[cfg(test)]
+    pub async fn new_for_test(dir: &std::path::Path) -> Arc<Self> {
+        struct NoopHost;
+        impl super::host::SessionHost for NoopHost {
+            fn changed(&self) {}
+            fn dispatch(&self, _task: Box<dyn FnOnce() + Send>) -> Result<(), String> {
+                Ok(())
+            }
+            fn replace_shortcuts(
+                &self,
+                _old: &ShortcutSettings,
+                _new: &ShortcutSettings,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+            fn set_autostart(&self, _enabled: bool) -> Result<(), String> {
+                Ok(())
+            }
+            fn main_window_focused(&self) -> bool {
+                false
+            }
+        }
+        let db = Database::open(&dir.join("oris.sqlite")).unwrap();
+        #[cfg(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        ))]
+        let db = {
+            let env =
+                crate::storage::env_file::EnvStore::open(dir, std::collections::BTreeMap::new())
+                    .unwrap();
+            db.with_files(dir, env).await.unwrap()
+        };
+        let settings = db.settings().await.unwrap();
+        let player = speech::AudioPlayer::new().unwrap();
+        let core = Arc::new(Self {
+            db,
+            executor: tokio::runtime::Handle::current(),
+            tasks: Default::default(),
+            stopping: std::sync::atomic::AtomicBool::new(false),
+            settings: RwLock::new(settings),
+            runtime: Mutex::new(Runtime::default()),
+            sms_policy: Mutex::new(()),
+            player,
+            preview: Mutex::new(None),
+            host: Arc::new(NoopHost),
+            data_dir: dir.to_path_buf(),
+            log_dir: dir.join("logs"),
+            resources: dir.join("resources"),
+            env_path: None,
+            review_slots: Arc::new(Semaphore::new(1)),
+            summary_slots: Arc::new(Semaphore::new(2)),
+            mail_original_slots: Arc::new(Semaphore::new(1)),
+            script_slots: Arc::new(Semaphore::new(2)),
+            tray_changed: Notify::new(),
+            history_control: Mutex::new(()),
+            settings_control: Mutex::new(()),
+            mute_intent: std::sync::Mutex::new(false),
+            refresh_epoch: Arc::new(AtomicU64::new(0)),
+            refresh_changed: Notify::new(),
+            presence_changed: Notify::new(),
+            delivery_wake: Notify::new(),
+            speech_inflight: std::sync::Mutex::new(HashMap::new()),
+            mail_interrupts: Arc::new(std::sync::Mutex::new(HashMap::new())),
+        });
+        core.bootstrap_sources().await.unwrap();
+        core
     }
     // Register work with the Service task group so shutdown can cancel and drain it.
     pub fn spawn_background(

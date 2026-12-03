@@ -153,4 +153,19 @@ mod tests {
             .unwrap();
         assert!(probe.contains("Custom Mock TTS"));
     }
+
+    #[tokio::test]
+    async fn openai_tts_blocks_cross_origin_key_leak_until_rebound() {
+        let mut settings = Settings::default();
+        settings.speech.provider = "openai".into();
+        settings.speech.openai.reuse_summary_credentials = false;
+        settings.speech.openai.base_url = "https://third-party.example/v1".into();
+        settings.speech.openai.credential_origin = Some("https://api.openai.com".into());
+
+        let err = synthesize_openai(&settings, "en", "Hello world")
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind, SpeechErrorKind::Configuration);
+        assert!(err.message.contains("服务地址已更换"));
+    }
 }

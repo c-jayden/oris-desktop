@@ -134,10 +134,20 @@ pub struct OpenAiSpeechSettings {
     pub model: String,
     pub reuse_summary_credentials: bool,
     pub instructions: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_origin: Option<String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub profiles: std::collections::BTreeMap<String, OpenAiVoiceProfile>,
 }
 impl OpenAiSpeechSettings {
+    pub fn origin_of_url(raw: &str) -> Option<String> {
+        let parsed = reqwest::Url::parse(raw.trim()).ok()?;
+        if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+            return None;
+        }
+        Some(parsed.origin().ascii_serialization())
+    }
+
     pub fn profile_for(&self, language: &str) -> OpenAiVoiceProfile {
         let lang = if language == "en" { "en" } else { "zh" };
         self.profiles
@@ -165,6 +175,7 @@ impl Default for OpenAiSpeechSettings {
             model: "gpt-4o-mini-tts".into(),
             reuse_summary_credentials: false,
             instructions: String::new(),
+            credential_origin: None,
             profiles,
         }
     }

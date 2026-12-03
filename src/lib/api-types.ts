@@ -143,6 +143,7 @@ export interface OpenAiSpeechSettings {
   model: string
   reuse_summary_credentials: boolean
   instructions?: string
+  credential_origin?: string | null
   profiles?: Partial<Record<"zh" | "en", OpenAiVoiceProfile>>
 }
 

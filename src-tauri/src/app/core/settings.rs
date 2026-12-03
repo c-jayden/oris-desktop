@@ -164,7 +164,18 @@ impl Core {
         deep_merge(&mut value, patch);
         value["paused"] = json!(false);
         value["quiet"] = json!(false);
+        let old_openai_origin = old.speech.openai.credential_origin.clone();
         let mut persisted: Settings = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        // Never allow client patches to forge credential_origin; bind existing keys to their original host on cross-origin URL changes.
+        persisted.speech.openai.credential_origin = old_openai_origin;
+        let old_url_origin = OpenAiSpeechSettings::origin_of_url(&old.speech.openai.base_url);
+        let new_url_origin = OpenAiSpeechSettings::origin_of_url(&persisted.speech.openai.base_url);
+        if old_url_origin != new_url_origin
+            && persisted.speech.openai.credential_origin.is_none()
+            && secrets::get_secret("tts_openai").ok().flatten().is_some()
+        {
+            persisted.speech.openai.credential_origin = old_url_origin;
+        }
         if explicit_unmute {
             persisted.muted_until = None;
         }
@@ -348,6 +359,42 @@ impl Core {
         {
             let _ = theme;
         }
+        Ok(())
+    }
+    pub async fn bind_openai_tts_credential_origin(&self, clear: bool) -> Result<(), String> {
+        let _control = self.settings_control.lock().await;
+        let mut guard = self.settings.write().await;
+        #[cfg(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        ))]
+        let mut persisted = if self.db.files.is_some() {
+            self.db.settings().await?
+        } else {
+            guard.clone()
+        };
+        #[cfg(not(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        )))]
+        let mut persisted = guard.clone();
+        let next_origin = if clear {
+            None
+        } else {
+            OpenAiSpeechSettings::origin_of_url(&guard.speech.openai.base_url)
+        };
+        if persisted.speech.openai.credential_origin == next_origin
+            && guard.speech.openai.credential_origin == next_origin
+        {
+            return Ok(());
+        }
+        persisted.speech.openai.credential_origin = next_origin.clone();
+        self.db
+            .save_settings_intent(&persisted, None, false, false)
+            .await?;
+        guard.speech.openai.credential_origin = next_origin;
+        drop(guard);
+        self.changed();
         Ok(())
     }
     pub async fn clear_override(&self, variable: &str) -> Result<(), String> {

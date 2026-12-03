@@ -197,6 +197,22 @@ impl MailConfig {
         copy.mailbox = folder.to_owned();
         copy
     }
+
+    pub fn same_mailbox(a: &str, b: &str) -> bool {
+        let (a, b) = (a.trim(), b.trim());
+        a == b || (a.eq_ignore_ascii_case("INBOX") && b.eq_ignore_ascii_case("INBOX"))
+    }
+
+    pub fn contains_folder_config(&self, folder_cfg: &MailConfig) -> bool {
+        self.host.eq_ignore_ascii_case(&folder_cfg.host)
+            && self.port == folder_cfg.port
+            && self.username == folder_cfg.username
+            && self.is_xoauth2() == folder_cfg.is_xoauth2()
+            && self
+                .mailboxes()
+                .iter()
+                .any(|folder| Self::same_mailbox(folder, &folder_cfg.mailbox))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -428,8 +428,54 @@ private func systemOutputMuted() -> Bool {
   return false
 }
 
-// Detect whether the system default output is the Mac's internal built-in speakers
+// Detect whether a specific CoreAudio device is the Mac's internal built-in speaker
 // (distinguishing wired 3.5mm headphones `'hdpn'` and Bluetooth/USB headsets).
+// Returns: 1 = built-in speaker, 0 = external/headphones, -1 = unknown.
+private func audioDeviceBuiltinState(_ device: AudioObjectID) -> Int32 {
+  guard
+    let transport = audioUInt32(device, selector: kAudioDevicePropertyTransportType).value
+  else { return -1 }
+  if transport != kAudioDeviceTransportTypeBuiltIn {
+    return 0
+  }
+  if let source = audioUInt32(
+    device, selector: kAudioDevicePropertyDataSource,
+    scope: kAudioDevicePropertyScopeOutput
+  ).value {
+    let wiredHeadphones: UInt32 = 0x6864706E // 'hdpn'
+    if source == wiredHeadphones {
+      return 0
+    }
+  }
+  return 1
+}
+
+private func audioDeviceHasOutputStreams(_ device: AudioObjectID) -> Bool {
+  var address = AudioObjectPropertyAddress(
+    mSelector: kAudioDevicePropertyStreams,
+    mScope: kAudioDevicePropertyScopeOutput,
+    mElement: kAudioObjectPropertyElementMain
+  )
+  var size: UInt32 = 0
+  let status = AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size)
+  return status == noErr && size > 0
+}
+
+private func audioDeviceName(_ device: AudioObjectID) -> String? {
+  var address = AudioObjectPropertyAddress(
+    mSelector: kAudioObjectPropertyName,
+    mScope: kAudioObjectPropertyScopeGlobal,
+    mElement: kAudioObjectPropertyElementMain
+  )
+  var raw: Unmanaged<CFString>?
+  var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+  let status = withUnsafeMutablePointer(to: &raw) { ptr in
+    AudioObjectGetPropertyData(device, &address, 0, nil, &size, ptr)
+  }
+  guard status == noErr, let cf = raw?.takeRetainedValue() else { return nil }
+  return cf as String
+}
+
 private func systemOutputIsBuiltinSpeaker() -> Bool {
   guard
     let device = audioUInt32(
@@ -438,22 +484,43 @@ private func systemOutputIsBuiltinSpeaker() -> Bool {
     ).value,
     device != kAudioObjectUnknown
   else { return false }
-  guard
-    let transport = audioUInt32(device, selector: kAudioDevicePropertyTransportType).value
-  else { return false }
-  if transport != kAudioDeviceTransportTypeBuiltIn {
-    return false
+  return audioDeviceBuiltinState(device) == 1
+}
+
+@_cdecl("oris_output_device_builtin_state")
+public func orisOutputDeviceBuiltinState(_ rawName: UnsafePointer<CChar>?) -> Int32 {
+  let requested = rawName.map { String(cString: $0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+  if requested.isEmpty || requested == "default" {
+    guard
+      let device = audioUInt32(
+        AudioObjectID(kAudioObjectSystemObject),
+        selector: kAudioHardwarePropertyDefaultOutputDevice
+      ).value,
+      device != kAudioObjectUnknown
+    else { return -1 }
+    return audioDeviceBuiltinState(device)
   }
-  if let source = audioUInt32(
-    device, selector: kAudioDevicePropertyDataSource,
-    scope: kAudioDevicePropertyScopeOutput
-  ).value {
-    let wiredHeadphones: UInt32 = 0x6864706E // 'hdpn'
-    if source == wiredHeadphones {
-      return false
+  var address = AudioObjectPropertyAddress(
+    mSelector: kAudioHardwarePropertyDevices,
+    mScope: kAudioObjectPropertyScopeGlobal,
+    mElement: kAudioObjectPropertyElementMain
+  )
+  var size: UInt32 = 0
+  guard AudioObjectGetPropertyDataSize(
+    AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size
+  ) == noErr, size > 0 else { return -1 }
+  let count = Int(size) / MemoryLayout<AudioObjectID>.size
+  var devices = Array(repeating: AudioObjectID(0), count: count)
+  guard AudioObjectGetPropertyData(
+    AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &devices
+  ) == noErr else { return -1 }
+  for device in devices {
+    guard audioDeviceHasOutputStreams(device), let name = audioDeviceName(device) else { continue }
+    if name == requested {
+      return audioDeviceBuiltinState(device)
     }
   }
-  return true
+  return -1
 }
 
 // Best-effort read-only check of macOS Focus / Do Not Disturb assertions without prompting.

@@ -80,7 +80,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Build macOS client, Service & CLI
+      - name: Build and assemble self-contained macOS ORIS.app
         env:
           RUSTC_WRAPPER: sccache
           SCCACHE_GHA_ENABLED: "true"
@@ -88,17 +88,25 @@ jobs:
         run: |
           export ORIS_OPENCV_PREFIX="$(brew --prefix opencv@4)"
           export ORIS_BUILD_ID="${{ inputs.build_id || github.ref_name }}"
-          pnpm build
-          cargo build --manifest-path src-tauri/Cargo.toml --release --features isolated-release --bin oris-desktop
+          ARCH="$(uname -m)"
+          python3 scripts/bundle-native.py --libdir "$ORIS_OPENCV_PREFIX/lib" --architecture "$ARCH"
+          node scripts/tauri.mjs build --features isolated-release --bundles app --config '{"productName":"ORISClient","identifier":"com.jaydenh.oris.release.client"}'
           cargo build --manifest-path src-tauri/Cargo.toml --release --no-default-features --features isolated-release --bin oris-service --bin oris
+          mkdir -p "$RUNNER_TEMP/release"
+          python3 scripts/package-service-mac.py \
+            --service "$PWD/src-tauri/target/release/oris-service" \
+            --cli "$PWD/src-tauri/target/release/oris" \
+            --client-app "$PWD/src-tauri/target/release/bundle/macos/ORISClient.app" \
+            --resources "$PWD/src-tauri/resources" \
+            --output "$RUNNER_TEMP/release/ORIS.app" \
+            --identity "$APPLE_SIGNING_IDENTITY" \
+            --development
+          tar -czf "$RUNNER_TEMP/ORIS-macos-${ARCH}-${ORIS_BUILD_ID}.app.tar.gz" -C "$RUNNER_TEMP/release" ORIS.app
           sccache --show-stats
 
-      - name: Upload macOS release binaries
+      - name: Upload self-contained macOS ORIS.app archive
         uses: actions/upload-artifact@v4
         with:
           name: oris-macos-${{ runner.arch }}-${{ github.ref_name }}
-          path: |
-            src-tauri/target/release/oris-desktop
-            src-tauri/target/release/oris-service
-            src-tauri/target/release/oris
+          path: ${{ runner.temp }}/ORIS-macos-*.app.tar.gz
           retention-days: 14

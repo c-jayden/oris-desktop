@@ -1,8 +1,7 @@
 //! Full-text search index (SQLite FTS5 trigram) and generated-column indexes for jobs.
 use super::*;
 
-const MAX_FTS_ORIGINAL_CHARS: usize = 32_000;
-const MAX_FTS_EVENT_CHARS: usize = 16_000;
+const FTS_INDEX_VERSION: &str = "2";
 
 fn existing_columns(
     conn: &Connection,
@@ -56,17 +55,52 @@ pub(super) fn initialize(conn: &Connection) -> Result<(), String> {
     }
 
     conn.execute_batch(
-        "CREATE VIRTUAL TABLE IF NOT EXISTS jobs_fts USING fts5(job_id UNINDEXED, content, tokenize='trigram');",
+        "CREATE VIRTUAL TABLE IF NOT EXISTS jobs_fts USING fts5(job_id UNINDEXED, content, tokenize='trigram');
+         CREATE TABLE IF NOT EXISTS jobs_fts_indexed(job_id TEXT PRIMARY KEY);",
     )
     .map_err(error)?;
 
-    // Backfill any existing non-deleted jobs not yet indexed into FTS5.
+    let current_version: Option<String> = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key='fts5_index_version'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(error)?;
+    if current_version.as_deref() != Some(FTS_INDEX_VERSION) {
+        conn.execute_batch("DELETE FROM jobs_fts; DELETE FROM jobs_fts_indexed;")
+            .map_err(error)?;
+        let all_active: Vec<String> = {
+            let mut stmt = conn
+                .prepare("SELECT data FROM jobs WHERE COALESCE(json_extract(data,'$.deleted'),0)=0")
+                .map_err(error)?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(error)?;
+            rows.map(|r| r.map_err(error)).collect::<Result<_, _>>()?
+        };
+        for raw in all_active {
+            if let Ok(job) = decode::<Job>(raw) {
+                sync_job(conn, &job)?;
+            }
+        }
+        conn.execute(
+            "INSERT OR REPLACE INTO meta(key,value) VALUES('fts5_index_version',?1)",
+            [FTS_INDEX_VERSION],
+        )
+        .map_err(error)?;
+        return Ok(());
+    }
+
+    // Backfill only active jobs absent from the primary-keyed jobs_fts_indexed table (O(log N) probe).
     let missing: Vec<String> = {
         let mut stmt = conn
             .prepare(
                 "SELECT j.data FROM jobs j
+                 LEFT JOIN jobs_fts_indexed i ON i.job_id=j.id
                  WHERE COALESCE(json_extract(j.data,'$.deleted'),0)=0
-                 AND NOT EXISTS (SELECT 1 FROM jobs_fts f WHERE f.job_id=j.id)",
+                 AND i.job_id IS NULL",
             )
             .map_err(error)?;
         let rows = stmt
@@ -98,15 +132,9 @@ fn build_fts_content(conn: &Connection, job: &Job) -> String {
         if !content.is_empty() {
             content.push('\n');
         }
-        for ch in original.chars().take(MAX_FTS_ORIGINAL_CHARS) {
-            content.push(ch);
-        }
+        content.push_str(original);
     }
-    let mut event_chars = 0usize;
     for event_id in &job.event_ids {
-        if event_chars >= MAX_FTS_EVENT_CHARS {
-            break;
-        }
         let raw: Option<String> = conn
             .query_row("SELECT data FROM events WHERE id=?1", [event_id], |row| {
                 row.get(0)
@@ -121,17 +149,10 @@ fn build_fts_content(conn: &Connection, job: &Job) -> String {
                     if trimmed.is_empty() {
                         continue;
                     }
-                    let remaining = MAX_FTS_EVENT_CHARS.saturating_sub(event_chars);
-                    if remaining == 0 {
-                        break;
-                    }
                     if !content.is_empty() {
                         content.push('\n');
                     }
-                    for ch in trimmed.chars().take(remaining) {
-                        content.push(ch);
-                        event_chars += 1;
-                    }
+                    content.push_str(trimmed);
                 }
             }
         }
@@ -153,11 +174,18 @@ pub(super) fn sync_job(conn: &Connection, job: &Job) -> Result<(), String> {
     }
     conn.execute("DELETE FROM jobs_fts WHERE job_id=?1", [&job.id])
         .map_err(error)?;
+    conn.execute("DELETE FROM jobs_fts_indexed WHERE job_id=?1", [&job.id])
+        .map_err(error)?;
     if !job.deleted {
         let content = build_fts_content(conn, job);
         conn.execute(
             "INSERT INTO jobs_fts(job_id, content) VALUES(?1, ?2)",
             params![job.id, content],
+        )
+        .map_err(error)?;
+        conn.execute(
+            "INSERT OR REPLACE INTO jobs_fts_indexed(job_id) VALUES(?1)",
+            [&job.id],
         )
         .map_err(error)?;
     }
@@ -167,6 +195,11 @@ pub(super) fn sync_job(conn: &Connection, job: &Job) -> Result<(), String> {
 pub(super) fn prune_orphans(conn: &Connection) -> Result<(), String> {
     conn.execute(
         "DELETE FROM jobs_fts WHERE job_id NOT IN (SELECT id FROM jobs WHERE COALESCE(json_extract(data,'$.deleted'),0)=0)",
+        [],
+    )
+    .map_err(error)?;
+    conn.execute(
+        "DELETE FROM jobs_fts_indexed WHERE job_id NOT IN (SELECT id FROM jobs WHERE COALESCE(json_extract(data,'$.deleted'),0)=0)",
         [],
     )
     .map_err(error)?;
@@ -312,5 +345,162 @@ mod tests {
             .unwrap();
         assert_eq!(short.items.len(), 1);
         assert_eq!(short.items[0].id, needle.id);
+    }
+
+    #[tokio::test]
+    async fn fts5_indexes_long_mail_tail_past_32k_chars_and_uses_indexed_tracker() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("fts-long.sqlite");
+        let needle_id = {
+            let db = Database::open(&db_path).unwrap();
+            let source = Source {
+                revision: 0,
+                id: "src-mail-long".into(),
+                name: "Long Mail".into(),
+                kind: "mail".into(),
+                enabled: true,
+                sensitivity: "normal".into(),
+                summary_enabled: false,
+                token_hint: None,
+                config: serde_json::json!({}),
+                created_at: 1,
+            };
+            db.save_source(&source, None).await.unwrap();
+            let long_body = format!(
+                "发件人：billing@example.com\n{}Order confirmation tail code: ORD-TAIL-88421",
+                "Filler invoice line item details. ".repeat(1_200)
+            );
+            assert!(long_body.chars().count() > 36_000);
+            let (job, _) = db
+                .ingest(
+                    source,
+                    Incoming {
+                        title: "Monthly statement".into(),
+                        body: long_body,
+                        ..Default::default()
+                    },
+                    "event".into(),
+                    Some("long-mail-1".into()),
+                    0,
+                )
+                .await
+                .unwrap();
+            job.id
+        };
+
+        // Reopen database: indexed tracker avoids full rebuild and tail order ID remains searchable.
+        let reopened = Database::open(&db_path).unwrap();
+        let found = reopened
+            .messages(queries::MessageQuery {
+                search: Some("ORD-TAIL-88421".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(found.items.len(), 1);
+        assert_eq!(found.items[0].id, needle_id);
+        let tracked: i64 = reopened
+            .call(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM jobs_fts_indexed", [], |r| r.get(0))
+                    .map_err(error)
+            })
+            .await
+            .unwrap();
+        assert_eq!(tracked, 1);
+    }
+
+    #[tokio::test]
+    async fn next_delivery_wake_ms_reads_reminder_plan_json_next_at_and_audio_cache_evicts_cleanly()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("wake-and-cache.sqlite")).unwrap();
+        let source = Source {
+            revision: 0,
+            id: "local-ui".into(),
+            name: "Local".into(),
+            kind: "local".into(),
+            enabled: true,
+            sensitivity: "normal".into(),
+            summary_enabled: false,
+            token_hint: None,
+            config: serde_json::json!({}),
+            created_at: 1,
+        };
+        db.save_source(&source, None).await.unwrap();
+
+        // 1. Insert a recurring reminder plan with next_at in JSON and confirm next_delivery_wake_ms succeeds without SQL error.
+        let plan_due = now_ms() + 120_000;
+        db.call(move |conn| {
+            let plan = serde_json::json!({
+                "id": "plan-1",
+                "source_id": "local-ui",
+                "key": "daily-standup",
+                "title": "Standup",
+                "text": "Standup",
+                "schedule": { "kind": "once", "at": "2099-01-01T09:00:00+08:00" },
+                "end": {},
+                "emitted": 0,
+                "next_at": plan_due,
+                "paused": false,
+                "cancelled": false,
+                "created_at": 1
+            })
+            .to_string();
+            conn.execute(
+                "INSERT INTO reminder_plans(id, source_id, data) VALUES('plan-1', 'local-ui', ?1)",
+                [plan],
+            )
+            .map_err(error)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(db.next_delivery_wake_ms().await.unwrap(), Some(plan_due));
+
+        // 2. Exceed speech audio cache budget and verify eviction uses json updated_at without `no such column: j.updated_at`.
+        let (old_job, _) = db
+            .ingest(
+                source.clone(),
+                Incoming {
+                    text: "Old completed audio".into(),
+                    ..Default::default()
+                },
+                "speak".into(),
+                Some("cache-old".into()),
+                0,
+            )
+            .await
+            .unwrap();
+        let (new_job, _) = db
+            .ingest(
+                source,
+                Incoming {
+                    text: "Active audio".into(),
+                    ..Default::default()
+                },
+                "speak".into(),
+                Some("cache-new".into()),
+                0,
+            )
+            .await
+            .unwrap();
+        db.cache_speech_audio_with_budget(&old_job.id, "p1", vec![1u8; 800], 1024)
+            .await
+            .unwrap();
+        db.complete_job(&old_job.id).await.unwrap();
+
+        // Caching 600 bytes exceeds the 1024-byte test budget -> must evict completed old_job cleanly!
+        db.cache_speech_audio_with_budget(&new_job.id, "p1", vec![2u8; 600], 1024)
+            .await
+            .unwrap();
+        assert!(db.speech_audio(&old_job.id, "p1").await.unwrap().is_none());
+        assert_eq!(
+            db.speech_audio(&new_job.id, "p1")
+                .await
+                .unwrap()
+                .unwrap()
+                .len(),
+            600
+        );
     }
 }

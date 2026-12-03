@@ -68,6 +68,7 @@ pub async fn classify(
         }
     };
     let haystack = format!("{} {}", message.subject, message.body).to_lowercase();
+    let sender_haystack = format!("{} {}", message.subject, message.from).to_lowercase();
     let words = |name: &str| {
         source
             .config
@@ -77,16 +78,20 @@ pub async fn classify(
                 items
                     .iter()
                     .filter_map(serde_json::Value::as_str)
-                    .filter(|word| !word.trim().is_empty())
+                    .map(str::trim)
+                    .filter(|word| !word.is_empty())
                     .map(str::to_lowercase)
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default()
     };
     let include = words("include_keywords");
-    if words("exclude_keywords")
+    if words("muted_senders")
         .iter()
-        .any(|word| haystack.contains(word))
+        .any(|word| sender_haystack.contains(word))
+        || words("exclude_keywords")
+            .iter()
+            .any(|word| haystack.contains(word))
         || (!include.is_empty() && !include.iter().any(|word| haystack.contains(word)))
     {
         return Ok(Delivery::Ordinary);
@@ -146,10 +151,7 @@ pub async fn classify(
     let current = core.db.source(&source.id).await?;
     let current_config: MailConfig =
         serde_json::from_value(current.config.clone()).map_err(|_| "邮箱配置已改变")?;
-    if !current.enabled
-        || crate::storage::config::mail_fingerprint(config)
-            != crate::storage::config::mail_fingerprint(&current_config)
-    {
+    if !current.enabled || !current_config.contains_folder_config(config) {
         core.db.finish_live_mail(key, "discarded", None).await?;
         return Ok(Delivery::Consumed);
     }
@@ -255,5 +257,99 @@ mod tests {
         let speech = crate::domain::spoken::mail_notice(&message.from, "", "希望确认账户设置");
         assert!(!speech.contains("482916"));
         assert!(speech.contains("邮件里说"));
+    }
+
+    #[test]
+    fn multi_folder_config_matches_member_folder_and_rejects_removed_folder() {
+        let multi = MailConfig {
+            host: "imap.example.com".into(),
+            port: 993,
+            username: "user@example.com".into(),
+            mailbox: "INBOX, Work".into(),
+            ..Default::default()
+        };
+        let inbox = multi.for_mailbox("INBOX");
+        let work = multi.for_mailbox("Work");
+        let archived = multi.for_mailbox("Archive");
+        assert!(multi.contains_folder_config(&inbox));
+        assert!(multi.contains_folder_config(&work));
+        assert!(!multi.contains_folder_config(&archived));
+    }
+
+    #[tokio::test]
+    async fn muted_sender_skips_live_mail_ai_and_mail_toggle_preserves_sender_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::new_for_test(dir.path()).await;
+        let mail_source = Source {
+            revision: 0,
+            id: "mail-1".into(),
+            name: "Work Mail".into(),
+            kind: "mail".into(),
+            enabled: true,
+            sensitivity: "normal".into(),
+            summary_enabled: true,
+            token_hint: None,
+            config: serde_json::json!({
+                "id": "mail-1",
+                "host": "imap.example.com",
+                "port": 993,
+                "username": "me@example.com",
+                "mailbox": "INBOX, Work",
+                "vip_senders": ["ceo@example.com"],
+                "muted_senders": ["noreply@noisy.test"],
+                "vip_bypass_quiet": true
+            }),
+            created_at: now_ms(),
+        };
+        let saved = core.db.save_source(&mail_source, None).await.unwrap();
+
+        // Muted sender must return Ordinary immediately without claiming live_mail or invoking remote AI.
+        let msg = MailMessage {
+            uid: 42,
+            subject: "482916 verification code".into(),
+            from: "Noisy Bot <noreply@noisy.test>".into(),
+            date: String::new(),
+            body: "Your verification code is 482916".into(),
+        };
+        let folder_cfg = serde_json::from_value::<MailConfig>(saved.config.clone())
+            .unwrap()
+            .for_mailbox("Work");
+        let ledger_key = core
+            .db
+            .cache_mail(
+                &crate::domain::mail_review::account(&folder_cfg),
+                &folder_cfg.mailbox,
+                77,
+                msg.clone(),
+            )
+            .await
+            .unwrap();
+        let delivery = classify(&core, &saved, &folder_cfg, &ledger_key, &msg)
+            .await
+            .unwrap();
+        assert!(matches!(delivery, Delivery::Ordinary));
+        // Confirm no live_mail claim was created (proving classification stopped locally before AI).
+        let (fresh_after, _) = core.db.claim_live_mail(&ledger_key).await.unwrap();
+        assert!(fresh_after);
+
+        // Disable then re-enable mail source via Core::save_source: VIP/muted/bypass rules must survive.
+        let mut disabled = saved.clone();
+        disabled.enabled = false;
+        let after_disable = core.save_source(disabled).await.unwrap();
+        let mut reenabled = after_disable.clone();
+        reenabled.enabled = true;
+        let after_enable = core.save_source(reenabled).await.unwrap();
+        assert_eq!(
+            after_enable.config["vip_senders"],
+            serde_json::json!(["ceo@example.com"])
+        );
+        assert_eq!(
+            after_enable.config["muted_senders"],
+            serde_json::json!(["noreply@noisy.test"])
+        );
+        assert_eq!(
+            after_enable.config["vip_bypass_quiet"],
+            serde_json::json!(true)
+        );
     }
 }

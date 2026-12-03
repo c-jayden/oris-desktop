@@ -194,7 +194,7 @@ impl Database {
                 .map_err(error)?;
             let plan_ready: Option<i64> = c
                 .query_row(
-                    "SELECT MIN(next_at) FROM reminder_plans WHERE next_at IS NOT NULL AND COALESCE(json_extract(data,'$.enabled'),1)=1",
+                    "SELECT MIN(CAST(json_extract(data,'$.next_at') AS INTEGER)) FROM reminder_plans WHERE json_extract(data,'$.next_at') IS NOT NULL AND COALESCE(json_extract(data,'$.paused'),0)=0 AND COALESCE(json_extract(data,'$.cancelled'),0)=0",
                     [],
                     |r| r.get(0),
                 )

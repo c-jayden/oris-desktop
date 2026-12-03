@@ -217,27 +217,34 @@ impl Core {
         s.kind = old.kind.clone();
         s.created_at = old.created_at;
         s.token_hint = old.token_hint.clone();
-        let keyword_config = ["include_keywords", "exclude_keywords", "urgent_keywords"]
-            .into_iter()
-            .map(|key| {
-                let values = s
-                    .config
-                    .get(key)
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                (
-                    key,
-                    Value::Array(
-                        values
-                            .into_iter()
-                            .filter(|v| v.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 200))
-                            .take(50)
-                            .collect(),
-                    ),
-                )
-            })
-            .collect::<Vec<_>>();
+        let keyword_config = [
+            "include_keywords",
+            "exclude_keywords",
+            "urgent_keywords",
+            "vip_senders",
+            "muted_senders",
+        ]
+        .into_iter()
+        .map(|key| {
+            let values = s
+                .config
+                .get(key)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            (
+                key,
+                Value::Array(
+                    values
+                        .into_iter()
+                        .filter(|v| v.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 200))
+                        .take(50)
+                        .collect(),
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+        let vip_bypass_quiet = s.config.get("vip_bypass_quiet").and_then(Value::as_bool);
         if s.kind == "sms" {
             native::set_sms_codes_allowed(false);
             s.summary_enabled = false;
@@ -292,6 +299,9 @@ impl Core {
         }
         for (key, value) in keyword_config {
             s.config[key] = value;
+        }
+        if let Some(bypass) = vip_bypass_quiet {
+            s.config["vip_bypass_quiet"] = json!(bypass);
         }
         // Playback commits, grant changes and source policy changes share this
         // lock. A late prepared buffer cannot start between save and revocation.

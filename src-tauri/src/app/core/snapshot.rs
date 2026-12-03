@@ -167,6 +167,13 @@ impl Core {
             value["diagnostics"] = json!({"api_running":rt.api_running});
             value["onboarding"] = json!({});
             value["counts"] = json!({"unspoken":0,"queued":0,"total":0});
+            if let Some(presence) = value["presence"].as_object_mut() {
+                presence.insert("next_meeting_title".into(), json!(null));
+                presence.insert("next_meeting_start_ms".into(), json!(null));
+            }
+            if let Some(playback) = value["playback"].as_object_mut() {
+                playback.insert("job_id".into(), json!(null));
+            }
         }
         Ok(value)
     }

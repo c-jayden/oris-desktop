@@ -31,6 +31,8 @@ vi.mock("@/lib/api", async (original) => {
       cameraDevices: vi.fn().mockResolvedValue([]),
       outputDevices: vi.fn().mockResolvedValue([]),
       authorizeSecret: vi.fn().mockResolvedValue(undefined),
+      secret: vi.fn().mockResolvedValue(undefined),
+      removeSecret: vi.fn().mockResolvedValue(undefined),
       presence: vi.fn().mockResolvedValue({ samples: 1 }),
       verifyIdentity: vi.fn(),
     },
@@ -375,9 +377,11 @@ it("exposes Focus Assist, ICS calendar subscription, and media ducking on Window
   })
   fireEvent.click(screen.getByRole("button", { name: "保存日历订阅" }))
   await waitFor(() =>
-    expect(api.settings).toHaveBeenCalledWith({
-      calendar_ics_url: "webcal://calendar.example.com/feed.ics",
-    })
+    expect(api.secret).toHaveBeenCalledWith(
+      "calendar_ics",
+      "webcal://calendar.example.com/feed.ics",
+      undefined
+    )
   )
 
   fireEvent.click(screen.getByRole("button", { name: "声音与字幕" }))

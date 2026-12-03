@@ -137,12 +137,27 @@ jobs:
             .native-build/opencv-4.12.0-windows-x64-install
             .native-build/opencv-windows-x64.prefix
             src-tauri/resources/native-windows
-          key: windows-x64-opencv-4.12.0-v1
+          key: ${{ runner.os }}-x64-opencv-4.12.0-${{ hashFiles('scripts/windows/prepare-native.ps1') }}-v2
 
       - name: Prepare Windows OpenCV 4.12.0 (on cache miss)
         if: steps.opencv-win-cache.outputs.cache-hit != 'true'
         shell: pwsh
-        run: powershell -ExecutionPolicy Bypass -File scripts/windows/prepare-native.ps1 -Jobs 4
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          powershell -ExecutionPolicy Bypass -File scripts/windows/prepare-native.ps1 -Jobs 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify staged OpenCV and MSVC runtime DLLs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = "src-tauri\resources\native-windows"
+          foreach ($dll in @("opencv_core4120.dll", "opencv_imgproc4120.dll", "opencv_dnn4120.dll", "opencv_objdetect4120.dll", "vcruntime140.dll", "msvcp140.dll")) {
+            if (-not (Test-Path (Join-Path $dir $dll))) {
+              throw "Missing required native runtime DLL: $dll"
+            }
+          }
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: mozilla-actions/sccache-action@v0.0.9
@@ -159,14 +174,21 @@ jobs:
           RUSTC_WRAPPER: sccache
           SCCACHE_GHA_ENABLED: "true"
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $env:ORIS_OPENCV_PREFIX = "$PWD\.native-build\opencv-4.12.0-windows-x64-install"
           $buildId = if ("${{ inputs.build_id }}") { "${{ inputs.build_id }}" } else { "${{ github.ref_name }}" }
           $outDir = Join-Path $env:RUNNER_TEMP "release\ORIS-windows"
           if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
-          python scripts/windows/build-service-dev.py --output $outDir
+          python scripts/windows/build-service-dev.py --output $outDir --build-id $buildId
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $zipPath = Join-Path $env:RUNNER_TEMP "ORIS-windows-x86_64-$buildId.zip"
           Compress-Archive -Path "$outDir\*" -DestinationPath $zipPath -Force
-          sccache --show-stats
+
+      - name: Show sccache stats (Windows)
+        if: always()
+        shell: pwsh
+        run: sccache --show-stats
 
       - name: Upload Windows x64 ORIS archive
         uses: actions/upload-artifact@v4

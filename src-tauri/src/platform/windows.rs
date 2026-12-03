@@ -18,6 +18,7 @@ pub(crate) mod ffi {
         pub fn oris_win_output_device_builtin_state(name: *const c_char) -> i32;
         pub fn oris_win_begin_media_duck() -> u32;
         pub fn oris_win_end_media_duck(token: u32);
+        pub fn oris_win_restore_all_media_ducks();
         pub fn oris_win_caption_present(
             id: *const c_char,
             source: *const c_char,

@@ -22,7 +22,11 @@ export function QuietSettings() {
   const [start, setStart] = useState(snapshot.settings.quiet_start)
   const [end, setEnd] = useState(snapshot.settings.quiet_end)
   const [merge, setMerge] = useState(snapshot.settings.merge_window_seconds)
-  const [icsUrl, setIcsUrl] = useState(snapshot.settings.calendar_ics_url ?? "")
+  const [icsUrl, setIcsUrl] = useState("")
+  const icsConfigured = Boolean(snapshot.secret_status.calendar_ics)
+  const icsHost = snapshot.calendar_ics_host ?? null
+  const icsProcessControlled =
+    snapshot.secret_origins?.calendar_ics === "process_env"
   const mutedUntil = snapshot.settings.muted_until ?? null
   const [now] = useState(() => Date.now())
   const tempMuted = mutedUntil !== null && mutedUntil > now
@@ -198,8 +202,18 @@ export function QuietSettings() {
           <form
             onSubmit={(event) => {
               event.preventDefault()
-              void saveSettings(
-                { calendar_ics_url: icsUrl.trim() },
+              const trimmed = icsUrl.trim()
+              if (!trimmed) return
+              void perform(
+                "calendar-ics",
+                async () => {
+                  await api.secret(
+                    "calendar_ics",
+                    trimmed,
+                    snapshot.secret_revisions?.calendar_ics
+                  )
+                  setIcsUrl("")
+                },
                 t("日历订阅已保存")
               )
             }}
@@ -211,26 +225,63 @@ export function QuietSettings() {
                     ? t("附加 ICS 日历订阅链接（选填）")
                     : t("ICS 日历订阅链接（只读）")
                 }
-                type="text"
+                type="password"
                 inputMode="url"
+                autoComplete="off"
                 value={icsUrl}
+                disabled={icsProcessControlled || pending.has("calendar-ics")}
                 onChange={(event) => setIcsUrl(event.target.value)}
-                placeholder="https://... / webcal://..."
+                placeholder={
+                  icsConfigured
+                    ? icsHost
+                      ? t("已配置（{0}），输入新链接以替换", [icsHost])
+                      : t("已配置订阅链接，输入新链接以替换")
+                    : "https://... / webcal://..."
+                }
                 description={
-                  snapshot.presence.calendar_status === "error"
-                    ? t(
-                        "日历订阅读取失败，请检查网络或确认链接为有效的 https:// / webcal:// 公开或私有 ICS 地址。"
-                      )
-                    : t(
-                        "支持 Outlook / Google Calendar / 飞书 / 钉钉 / iCloud 导出的只读 .ics 订阅链接，留空可清除。"
-                      )
+                  icsProcessControlled
+                    ? t("此日历订阅链接由环境变量 ORIS_CALENDAR_ICS_URL 提供。")
+                    : snapshot.presence.calendar_status === "error"
+                      ? t(
+                          "日历订阅读取失败，请检查网络或确认链接为有效的 https:// / webcal:// 直连 ICS 地址。"
+                        )
+                      : t(
+                          "支持 Outlook / Google Calendar / 飞书 / 钉钉 / iCloud 导出的只读 .ics 订阅链接；完整地址存入本地凭据库，界面仅展示主机名。"
+                        )
                 }
               />
             </FieldGroup>
-            <div className="form-footer">
-              <BusyButton type="submit" busy={pending.has("settings")}>
+            <div className="form-footer flex flex-wrap items-center gap-2">
+              <BusyButton
+                type="submit"
+                busy={pending.has("calendar-ics")}
+                disabled={icsProcessControlled || !icsUrl.trim()}
+              >
                 {t("保存日历订阅")}
               </BusyButton>
+              {icsConfigured && !icsProcessControlled && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={pending.has("calendar-ics")}
+                  onClick={() =>
+                    void perform(
+                      "calendar-ics",
+                      async () => {
+                        await api.removeSecret(
+                          "calendar_ics",
+                          snapshot.secret_revisions?.calendar_ics ?? 0
+                        )
+                        setIcsUrl("")
+                      },
+                      t("日历订阅已清除")
+                    )
+                  }
+                >
+                  {t("清除订阅")}
+                </Button>
+              )}
             </div>
           </form>
           <Preference

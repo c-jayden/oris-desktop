@@ -67,6 +67,17 @@ impl Core {
         let tts_openai = credential_status["tts_openai"]["configured"] == true;
         let summary = credential_status["summary"]["configured"] == true;
         let summary_fallback = credential_status["summary_fallback"]["configured"] == true;
+        let calendar_ics = credential_status["calendar_ics"]["configured"] == true
+            || !settings.calendar_ics_url.trim().is_empty();
+        let calendar_ics_host = crate::storage::secrets::get_secret("calendar_ics")
+            .ok()
+            .flatten()
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| {
+                (!settings.calendar_ics_url.trim().is_empty())
+                    .then(|| settings.calendar_ics_url.clone())
+            })
+            .and_then(|url| crate::integrations::calendar_ics::ics_host_label(&url));
         let missing = services::review_missing(&settings.summary, summary);
         let (jobs, events) = if include_content {
             (
@@ -100,7 +111,7 @@ impl Core {
         } else {
             self.db.run_rows().await?
         };
-        let mut value = json!({"summary_readiness":{"ready":missing.is_empty(),"missing":missing},"onboarding":onboarding,"settings":settings.api_value(),"secret_status":{"minimax":minimax,"tts_openai":tts_openai,"summary":summary,"summary_fallback":summary_fallback},"secret_origins":{"minimax":credential_status[active_voice]["origin"],"tts_openai":credential_status["tts_openai"]["origin"],"summary":credential_status["summary"]["origin"],"summary_fallback":credential_status["summary_fallback"]["origin"]},"secret_revisions":{"minimax":credential_status[active_voice]["revision"],"tts_openai":credential_status["tts_openai"]["revision"],"summary":credential_status["summary"]["revision"],"summary_fallback":credential_status["summary_fallback"]["revision"]},"presence":presence,"playback":playback,"diagnostics":diagnostics,"sources":sources,"jobs":jobs,"events":events,"automations":self.db.automations().await?,"automation_runs":runs});
+        let mut value = json!({"summary_readiness":{"ready":missing.is_empty(),"missing":missing},"onboarding":onboarding,"settings":settings.api_value(),"secret_status":{"minimax":minimax,"tts_openai":tts_openai,"summary":summary,"summary_fallback":summary_fallback,"calendar_ics":calendar_ics},"secret_origins":{"minimax":credential_status[active_voice]["origin"],"tts_openai":credential_status["tts_openai"]["origin"],"summary":credential_status["summary"]["origin"],"summary_fallback":credential_status["summary_fallback"]["origin"],"calendar_ics":credential_status["calendar_ics"]["origin"]},"secret_revisions":{"minimax":credential_status[active_voice]["revision"],"tts_openai":credential_status["tts_openai"]["revision"],"summary":credential_status["summary"]["revision"],"summary_fallback":credential_status["summary_fallback"]["revision"],"calendar_ics":credential_status["calendar_ics"]["revision"]},"calendar_ics_host":calendar_ics_host,"presence":presence,"playback":playback,"diagnostics":diagnostics,"sources":sources,"jobs":jobs,"events":events,"automations":self.db.automations().await?,"automation_runs":runs});
         value["usage_7d"] = serde_json::to_value(self.db.usage_7d().await?)
             .map_err(|_| "Cannot encode usage stats")?;
         #[cfg(all(target_os = "macos", feature = "isolated-release"))]
@@ -167,6 +178,7 @@ impl Core {
             value["diagnostics"] = json!({"api_running":rt.api_running});
             value["onboarding"] = json!({});
             value["counts"] = json!({"unspoken":0,"queued":0,"total":0});
+            value["calendar_ics_host"] = json!(null);
             if let Some(presence) = value["presence"].as_object_mut() {
                 presence.insert("next_meeting_title".into(), json!(null));
                 presence.insert("next_meeting_start_ms".into(), json!(null));

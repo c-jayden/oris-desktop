@@ -18,6 +18,7 @@ pub struct HistoryLock {
     failures: u32,
     retry_after: Option<Instant>,
     grants: std::collections::HashMap<uuid::Uuid, (Instant, u64)>,
+    local_shortcut_holder: Option<uuid::Uuid>,
 }
 impl HistoryLock {
     pub fn new(hash: Option<String>) -> Self {
@@ -32,21 +33,25 @@ impl HistoryLock {
         self.version = self.version.wrapping_add(1);
         self.locked = self.hash.is_some();
         self.grants.clear();
+        self.local_shortcut_holder = None;
     }
     pub fn is_locked(&self) -> bool {
         self.is_locked_for(super::context::active_session_id(), Instant::now())
     }
-    /// Used by session-less local desktop shortcuts (which have no active IPC session ID)
-    /// while still denying access whenever a history password is set and no active GUI
-    /// session has unlocked it (or the screen/idle lock has revoked all grants).
-    pub fn is_unlocked_anywhere(&self) -> bool {
+    /// Used by session-less local desktop shortcuts (which have no active IPC session ID).
+    /// Requires the holder session to still hold a valid non-expired grant AND is immediately
+    /// revoked whenever ANY client explicitly triggers `lock_history()` or the holder disconnects.
+    pub fn is_unlocked_for_local_shortcut(&self) -> bool {
         if self.hash.is_none() {
             return true;
         }
+        let Some(holder) = self.local_shortcut_holder else {
+            return false;
+        };
         let now = Instant::now();
         self.grants
-            .values()
-            .any(|(expiry, version)| *expiry > now && *version == self.version)
+            .get(&holder)
+            .is_some_and(|(expiry, version)| *expiry > now && *version == self.version)
     }
     fn is_locked_for(&self, connection: Option<uuid::Uuid>, now: Instant) -> bool {
         if self.hash.is_none() {
@@ -68,10 +73,17 @@ impl HistoryLock {
                 id,
                 (Instant::now() + Duration::from_secs(15 * 60), self.version),
             );
+            self.local_shortcut_holder = Some(id);
         }
     }
     pub fn revoke_connection(&mut self, id: uuid::Uuid) {
         self.grants.remove(&id);
+        if self.local_shortcut_holder == Some(id) {
+            self.local_shortcut_holder = None;
+        }
+    }
+    pub fn revoke_local_shortcut(&mut self) {
+        self.local_shortcut_holder = None;
     }
     pub fn status(&self) -> Value {
         json!({"enabled": self.hash.is_some(), "locked": self.is_locked()})
@@ -90,6 +102,7 @@ impl Core {
         let mut rt = self.runtime.lock().await;
         if let Some(id) = super::context::active_session_id() {
             rt.history.revoke_connection(id);
+            rt.history.revoke_local_shortcut();
         } else {
             rt.history.lock();
         }

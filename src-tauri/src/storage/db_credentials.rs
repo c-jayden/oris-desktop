@@ -22,6 +22,7 @@ fn variable(name: &str) -> Result<String, String> {
             | "tts_openai"
             | "summary"
             | "summary_fallback"
+            | "calendar_ics"
     ) {
         return Err("Unknown provider credential".into());
     }
@@ -145,6 +146,7 @@ impl Database {
                 "tts_openai",
                 "summary",
                 "summary_fallback",
+                "calendar_ics",
             ] {
                 result.insert(
                     name.into(),
@@ -156,11 +158,26 @@ impl Database {
         })
         .await
     }
+    #[cfg(test)]
     pub async fn write_provider(
         &self,
         name: &str,
         value: Option<String>,
         expected: Option<u64>,
+    ) -> Result<Status, String> {
+        self.write_provider_with_settings(name, value, expected, None)
+            .await
+    }
+
+    /// Atomically commit a provider credential and optional updated `Settings`
+    /// (such as its bound `credential_origin`) in one SQLite transaction + staged
+    /// file checkpoint, rolling back both `.env`/DPAPI and `config.toml` on any failure.
+    pub async fn write_provider_with_settings(
+        &self,
+        name: &str,
+        value: Option<String>,
+        expected: Option<u64>,
+        next_settings: Option<Settings>,
     ) -> Result<Status, String> {
         let variable = variable(name)?;
         let name = name.to_owned();
@@ -190,6 +207,11 @@ impl Database {
                 old.as_deref(),
                 Some(value.as_deref().unwrap_or("")),
             )?;
+            let settings_checkpoint = if next_settings.is_some() {
+                Some(files.checkpoint()?)
+            } else {
+                None
+            };
             let changed = (|| {
                 let mut result = stamp(
                     &tx,
@@ -204,6 +226,21 @@ impl Database {
                     None,
                     Some((&variable, Some(value.as_deref().unwrap_or("")))),
                 )?;
+                if let Some(updated_settings) = next_settings.as_ref() {
+                    let next_rev = super::settings_store::revision(&tx)?
+                        .checked_add(1)
+                        .ok_or("Settings revision exhausted")?;
+                    tx.execute(
+                        "INSERT INTO meta VALUES('settings_revision',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        [next_rev.to_string()],
+                    )
+                    .map_err(error)?;
+                    let signature = super::settings_store::fingerprint(updated_settings, &|key| {
+                        files.env.get(key)
+                    })?;
+                    super::settings_store::store_fingerprint(&tx, &signature)?;
+                    files.save_settings_intent(updated_settings, false)?;
+                }
                 tx.commit().map_err(error)?;
                 Ok(result)
             })();
@@ -213,6 +250,11 @@ impl Database {
                     Ok(status)
                 }
                 Err(error) => {
+                    if let Some(checkpoint) = settings_checkpoint {
+                        if files.restore(checkpoint).is_err() {
+                            files.block();
+                        }
+                    }
                     if staged.rollback().is_err() {
                         files.block();
                     }

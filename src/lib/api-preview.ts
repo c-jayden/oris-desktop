@@ -95,13 +95,16 @@ export const previewSnapshot: Snapshot = {
     tts_openai: false,
     summary: false,
     summary_fallback: false,
+    calendar_ics: false,
   },
   secret_origins: {
     minimax: "missing",
     tts_openai: "missing",
     summary: "missing",
     summary_fallback: "missing",
+    calendar_ics: "missing",
   },
+  calendar_ics_host: null,
   presence: {
     state: "unknown",
     identity_valid: false,

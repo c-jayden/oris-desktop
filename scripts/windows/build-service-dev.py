@@ -22,6 +22,7 @@ from build_policy import build_environment
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True)
+    parser.add_argument("--build-id", default=None)
     args = parser.parse_args()
     if os.name != "nt":
         parser.error(
@@ -32,7 +33,9 @@ def main():
     if not output.is_absolute() or output.exists():
         parser.error("Output must be a new absolute directory.")
     environment = build_environment(root)
-    build_id = str(uuid.uuid4())
+    build_id = (args.build_id or os.environ.get("ORIS_BUILD_ID") or "").strip() or str(
+        uuid.uuid4()
+    )
     environment["ORIS_BUILD_ID"] = build_id
 
     def run(command):

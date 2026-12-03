@@ -476,6 +476,14 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<bool, String> {
             }
         }
         if prepared.is_none() {
+            // Re-verify active playback ownership after awaiting prefetch so a job skipped
+            // during a failed prefetch never triggers redundant foreground TTS synthesis.
+            {
+                let rt = core.runtime.lock().await;
+                if rt.generation != generation || rt.playback.job_id.as_deref() != Some(&job.id) {
+                    return Ok(true);
+                }
+            }
             let attempted_account_fp = speech_account_fingerprint(&settings);
             let audio = match services::synthesize_for_settings(
                 &settings,
@@ -499,34 +507,54 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<bool, String> {
                     let billing_notice = error.message.clone();
                     let active_account_fp =
                         speech_account_fingerprint(&*core.settings.read().await);
-                    let take_subtitle = {
+                    #[derive(PartialEq, Eq)]
+                    enum BillingOutcome {
+                        Stale,
+                        RequeueRotated,
+                        SubtitleFallback,
+                        FailJob,
+                    }
+                    let outcome = {
                         let mut rt = core.runtime.lock().await;
                         let same_attempt = rt.generation == generation
                             && rt.playback.job_id.as_deref() == Some(&job.id);
-                        if active_account_fp == attempted_account_fp {
+                        if !same_attempt {
+                            BillingOutcome::Stale
+                        } else if active_account_fp != attempted_account_fp {
+                            // User rotated API key or switched TTS endpoint while this request was
+                            // in flight: never fail/downgrade the job for the superseded account.
+                            BillingOutcome::RequeueRotated
+                        } else {
                             rt.tts_billing_blocked =
                                 Some((attempted_account_fp, billing_notice.clone()));
-                        }
-                        if !same_attempt {
-                            None
-                        } else if native::captions_supported()
-                            && crate::app::core::subtitle_fallback_notice(&settings, &rt, true)
-                                .is_some()
-                        {
-                            rt.playback = Playback::default();
-                            rt.speech_part = None;
-                            Some(true)
-                        } else {
-                            // Preserve rt.playback so fail_active matches this attempt and marks DB status failed.
-                            Some(false)
+                            if native::captions_supported()
+                                && crate::app::core::subtitle_fallback_notice(&settings, &rt, true)
+                                    .is_some()
+                            {
+                                rt.playback = Playback::default();
+                                rt.speech_part = None;
+                                BillingOutcome::SubtitleFallback
+                            } else {
+                                // Preserve rt.playback so fail_active matches this attempt and marks DB status failed.
+                                BillingOutcome::FailJob
+                            }
                         }
                     };
-                    if take_subtitle == Some(true) {
-                        if !deliver_subtitle_only(core, &settings, &job, &billing_notice).await? {
-                            fail(core, &job.id, billing_notice).await;
+                    match outcome {
+                        BillingOutcome::Stale => {}
+                        BillingOutcome::RequeueRotated => {
+                            core.requeue_active("语音凭据已更新，等待重新合成").await?;
                         }
-                    } else if take_subtitle == Some(false) {
-                        fail_active(core, &job.id, generation, billing_notice).await?;
+                        BillingOutcome::SubtitleFallback => {
+                            if !deliver_subtitle_only(core, &settings, &job, &billing_notice)
+                                .await?
+                            {
+                                fail(core, &job.id, billing_notice).await;
+                            }
+                        }
+                        BillingOutcome::FailJob => {
+                            fail_active(core, &job.id, generation, billing_notice).await?;
+                        }
                     }
                     return Ok(true);
                 }

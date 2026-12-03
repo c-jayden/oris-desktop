@@ -75,6 +75,34 @@ pub type SpeechPrefetchTx = tokio::sync::watch::Sender<SpeechPrefetchState>;
 pub type SpeechPrefetchRx = tokio::sync::watch::Receiver<SpeechPrefetchState>;
 
 // The app service shared by UI commands, HTTP requests, and background workers.
+/// Pin legacy unbound credential origins before environment URL overrides are applied so a
+/// launch-time `ORIS_SUMMARY_BASE_URL` change never sends an older persisted key to a new host.
+pub(crate) fn pin_legacy_origins_before_env_override(settings: &mut Settings) {
+    pin_legacy_origins_with(
+        settings,
+        secrets::get_secret_origin,
+        config::environment_value,
+    );
+}
+
+pub(crate) fn pin_legacy_origins_with(
+    settings: &mut Settings,
+    secret_origin: impl Fn(&str) -> String,
+    env_value: impl Fn(&str) -> Option<String>,
+) {
+    if let Some(env_url) = env_value("ORIS_SUMMARY_BASE_URL").filter(|v| !v.trim().is_empty()) {
+        let old_origin = OpenAiSpeechSettings::origin_of_url(&settings.summary.base_url);
+        let env_origin = OpenAiSpeechSettings::origin_of_url(&env_url);
+        let key_origin = secret_origin("summary");
+        if old_origin != env_origin
+            && settings.summary.credential_origin.is_none()
+            && !matches!(key_origin.as_str(), "missing" | "process_env" | "env")
+        {
+            settings.summary.credential_origin = old_origin;
+        }
+    }
+}
+
 pub struct Core {
     pub db: Database,
     pub executor: tokio::runtime::Handle,
@@ -174,6 +202,7 @@ impl Core {
             feature = "isolated-release"
         ))]
         config::validate_environment()?;
+        pin_legacy_origins_before_env_override(&mut settings);
         config::apply_environment(&mut settings);
         config::validate(&settings)?;
         db.reconcile_settings_revision().await?;

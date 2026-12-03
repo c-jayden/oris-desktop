@@ -223,6 +223,92 @@ struct ActiveDuck {
 std::mutex duckMutex;
 std::atomic<unsigned int> nextDuckToken{1};
 std::vector<ActiveDuck> activeDucks;
+std::once_flag duckExitHookOnce;
+
+void collect_all_active_render_endpoints(IMMDeviceEnumerator *enumerator,
+                                         std::vector<ComPtr<IMMDevice>> &devices) {
+    ComPtr<IMMDeviceCollection> collection;
+    if (FAILED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE,
+                                              &collection)) ||
+        !collection) {
+        return;
+    }
+    UINT count = 0;
+    if (FAILED(collection->GetCount(&count)))
+        return;
+    for (UINT i = 0; i < count; ++i) {
+        ComPtr<IMMDevice> device;
+        if (SUCCEEDED(collection->Item(i, &device)) && device) {
+            devices.push_back(device);
+        }
+    }
+}
+
+void restore_ducked_sessions(const std::vector<DuckedSession> &toRestore) {
+    if (toRestore.empty())
+        return;
+    CoInitGuard com;
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    if (!create_enumerator(enumerator))
+        return;
+    // Enumerate ALL active render endpoints so switching default device mid-speech
+    // still restores sessions ducked on the previous output device.
+    std::vector<ComPtr<IMMDevice>> endpoints;
+    collect_all_active_render_endpoints(enumerator.Get(), endpoints);
+    for (auto &device : endpoints) {
+        ComPtr<IAudioSessionManager2> manager;
+        if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL,
+                                    nullptr,
+                                    reinterpret_cast<void **>(
+                                        manager.GetAddressOf()))) ||
+            !manager) {
+            continue;
+        }
+        ComPtr<IAudioSessionEnumerator> sessions;
+        if (FAILED(manager->GetSessionEnumerator(&sessions)) || !sessions)
+            continue;
+        int count = 0;
+        if (FAILED(sessions->GetCount(&count)))
+            continue;
+        for (int i = 0; i < count; ++i) {
+            ComPtr<IAudioSessionControl> control;
+            if (FAILED(sessions->GetSession(i, &control)) || !control)
+                continue;
+            ComPtr<IAudioSessionControl2> control2;
+            if (FAILED(control.As(&control2)) || !control2)
+                continue;
+            LPWSTR rawId = nullptr;
+            if (FAILED(control2->GetSessionInstanceIdentifier(&rawId)) || !rawId)
+                continue;
+            std::wstring sid(rawId);
+            CoTaskMemFree(rawId);
+
+            for (const auto &entry : toRestore) {
+                if (entry.sessionId == sid) {
+                    ComPtr<ISimpleAudioVolume> volume;
+                    if (SUCCEEDED(control.As(&volume)) && volume) {
+                        volume->SetMasterVolume(entry.originalVolume, nullptr);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+}
+
+void restore_all_ducks_internal() {
+    std::vector<DuckedSession> all;
+    {
+        std::lock_guard<std::mutex> lock(duckMutex);
+        for (auto &duck : activeDucks) {
+            for (auto &session : duck.sessions) {
+                all.push_back(std::move(session));
+            }
+        }
+        activeDucks.clear();
+    }
+    restore_ducked_sessions(all);
+}
 
 void collect_render_endpoints(IMMDeviceEnumerator *enumerator,
                               std::vector<ComPtr<IMMDevice>> &devices) {
@@ -520,6 +606,7 @@ extern "C" unsigned int oris_win_begin_media_duck() {
     if (token == 0) {
         token = nextDuckToken.fetch_add(1);
     }
+    std::call_once(duckExitHookOnce, [] { std::atexit(restore_all_ducks_internal); });
     std::lock_guard<std::mutex> lock(duckMutex);
     activeDucks.push_back(ActiveDuck{token, std::move(ducked)});
     return token;
@@ -540,53 +627,9 @@ extern "C" void oris_win_end_media_duck(unsigned int token) {
         toRestore = std::move(it->sessions);
         activeDucks.erase(it);
     }
-    if (toRestore.empty())
-        return;
+    restore_ducked_sessions(toRestore);
+}
 
-    CoInitGuard com;
-    ComPtr<IMMDeviceEnumerator> enumerator;
-    if (!create_enumerator(enumerator))
-        return;
-    std::vector<ComPtr<IMMDevice>> endpoints;
-    collect_render_endpoints(enumerator.Get(), endpoints);
-
-    for (auto &device : endpoints) {
-        ComPtr<IAudioSessionManager2> manager;
-        if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL,
-                                    nullptr,
-                                    reinterpret_cast<void **>(
-                                        manager.GetAddressOf()))) ||
-            !manager) {
-            continue;
-        }
-        ComPtr<IAudioSessionEnumerator> sessions;
-        if (FAILED(manager->GetSessionEnumerator(&sessions)) || !sessions)
-            continue;
-        int count = 0;
-        if (FAILED(sessions->GetCount(&count)))
-            continue;
-        for (int i = 0; i < count; ++i) {
-            ComPtr<IAudioSessionControl> control;
-            if (FAILED(sessions->GetSession(i, &control)) || !control)
-                continue;
-            ComPtr<IAudioSessionControl2> control2;
-            if (FAILED(control.As(&control2)) || !control2)
-                continue;
-            LPWSTR rawId = nullptr;
-            if (FAILED(control2->GetSessionInstanceIdentifier(&rawId)) || !rawId)
-                continue;
-            std::wstring sid(rawId);
-            CoTaskMemFree(rawId);
-
-            for (const auto &entry : toRestore) {
-                if (entry.sessionId == sid) {
-                    ComPtr<ISimpleAudioVolume> volume;
-                    if (SUCCEEDED(control.As(&volume)) && volume) {
-                        volume->SetMasterVolume(entry.originalVolume, nullptr);
-                    }
-                    break;
-                }
-            }
-        }
-    }
+extern "C" void oris_win_restore_all_media_ducks() {
+    restore_all_ducks_internal();
 }

@@ -174,12 +174,27 @@ jobs:
             .native-build/opencv-4.12.0-windows-x64-install
             .native-build/opencv-windows-x64.prefix
             src-tauri/resources/native-windows
-          key: windows-x64-opencv-4.12.0-v1
+          key: ${{ runner.os }}-x64-opencv-4.12.0-${{ hashFiles('scripts/windows/prepare-native.ps1') }}-v2
 
       - name: Prepare Windows OpenCV 4.12.0 (on cache miss)
         if: steps.opencv-win-cache.outputs.cache-hit != 'true'
         shell: pwsh
-        run: powershell -ExecutionPolicy Bypass -File scripts/windows/prepare-native.ps1 -Jobs 4
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          powershell -ExecutionPolicy Bypass -File scripts/windows/prepare-native.ps1 -Jobs 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify staged OpenCV and MSVC runtime DLLs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = "src-tauri\resources\native-windows"
+          foreach ($dll in @("opencv_core4120.dll", "opencv_imgproc4120.dll", "opencv_dnn4120.dll", "opencv_objdetect4120.dll", "vcruntime140.dll", "msvcp140.dll")) {
+            if (-not (Test-Path (Join-Path $dir $dll))) {
+              throw "Missing required native runtime DLL: $dll"
+            }
+          }
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -195,14 +210,39 @@ jobs:
           workspaces: src-tauri
           key: ci-windows
 
-      - name: Format, Clippy & unit tests (Windows)
+      - name: Rust Format (Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Rust Clippy (Windows)
         shell: pwsh
         env:
           RUSTC_WRAPPER: sccache
           SCCACHE_GHA_ENABLED: "true"
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $env:ORIS_OPENCV_PREFIX = "$PWD\.native-build\opencv-4.12.0-windows-x64-install"
-          cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features isolated-release -- -D warnings -A unknown-lints -A clippy::chunks_exact_to_as_chunks -A clippy::question_mark
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Rust Unit Tests (Windows)
+        shell: pwsh
+        env:
+          RUSTC_WRAPPER: sccache
+          SCCACHE_GHA_ENABLED: "true"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:ORIS_OPENCV_PREFIX = "$PWD\.native-build\opencv-4.12.0-windows-x64-install"
           cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --features isolated-release --lib
-          sccache --show-stats
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Show sccache stats (Windows)
+        if: always()
+        shell: pwsh
+        run: sccache --show-stats

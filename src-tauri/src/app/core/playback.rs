@@ -307,6 +307,7 @@ impl Core {
     pub async fn player_action(&self, action: &str) -> Result<(), String> {
         let mut rt = self.runtime.lock().await;
         let id = rt.playback.job_id.clone();
+        let caption_id = rt.caption_job_id.clone();
         match action {
             "pause" => {
                 rt.user_paused = true;
@@ -329,11 +330,11 @@ impl Core {
             _ => return Err("未知播放操作".into()),
         };
         drop(rt);
-        if let Some(id) = id {
+        if let Some(id) = &id {
             match action {
                 "pause" => {
                     self.db
-                        .edit_job(&id, |j| {
+                        .edit_job(id, |j| {
                             j.status = "paused".into();
                             j.wait_reason = Some("手动暂停".into());
                             Ok(())
@@ -348,7 +349,7 @@ impl Core {
                     }
                     .to_string();
                     self.db
-                        .edit_job(&id, move |j| {
+                        .edit_job(id, move |j| {
                             j.status = status;
                             j.wait_reason = None;
                             Ok(())
@@ -356,6 +357,28 @@ impl Core {
                         .await?;
                 }
                 _ => {}
+            }
+        }
+        // Global skip/stop must also finalize an active subtitle-only caption job
+        // so `deliver_subtitle_only` does not treat it as an interruption and re-queue it.
+        if matches!(action, "stop" | "skip") {
+            if let Some(cap_id) = caption_id.filter(|cid| id.as_deref() != Some(cid.as_str())) {
+                let status = if action == "skip" {
+                    "skipped"
+                } else {
+                    "interrupted"
+                }
+                .to_string();
+                let _ = self
+                    .db
+                    .edit_job(&cap_id, move |j| {
+                        if !j.terminal() && !j.handled && !j.deleted {
+                            j.status = status;
+                            j.wait_reason = None;
+                        }
+                        Ok(())
+                    })
+                    .await;
             }
         }
         self.changed();
@@ -383,7 +406,7 @@ impl Core {
             let history_locked = if crate::app::context::active_session_id().is_some() {
                 rt.history.is_locked()
             } else {
-                rt.presence.locked || !rt.history.is_unlocked_anywhere()
+                rt.presence.locked || !rt.history.is_unlocked_for_local_shortcut()
             };
             if history_locked {
                 return Err("请先解锁历史消息".into());

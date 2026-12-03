@@ -184,6 +184,9 @@ impl NativeHost {
             native::hide_caption();
             native::hide_code_alert();
             native::set_caption_action_callback(None);
+            unsafe {
+                super::windows::ffi::oris_win_restore_all_media_ducks();
+            }
             if super::windows_session::stop().is_err() {
                 log::error!("NATIVE_LOOP_STOP_FAILED; detail=redacted");
             }
@@ -225,18 +228,23 @@ extern "C" fn caption_action(raw_action: *const std::ffi::c_char, raw_id: *const
         return;
     }
     core.clone().spawn_background(async move {
-        let was_subtitle_only = {
+        let (active_caption, active_audio) = {
             let mut rt = core.runtime.lock().await;
             let active_caption = rt.caption_job_id.as_deref() == Some(id.as_str());
             let active_audio = rt.playback.job_id.as_deref() == Some(id.as_str());
             if active_caption {
                 rt.caption_job_id = None;
             }
-            active_caption && !active_audio
+            (active_caption, active_audio)
         };
+        let was_subtitle_only = active_caption && !active_audio;
         match action.as_str() {
             "skip" => {
-                let _ = core.player_action("skip").await;
+                // Scope skip strictly to the job named in the callback so a late caption
+                // button event can never skip or hide the next playing job.
+                if active_audio || active_caption {
+                    let _ = core.stop_if_active(&id).await;
+                }
                 let _ = core.job_action(id, "skip".into(), false).await;
             }
             "handled" => {
@@ -246,7 +254,9 @@ extern "C" fn caption_action(raw_action: *const std::ffi::c_char, raw_id: *const
                 let _ = core.job_action(id, "snooze".into(), false).await;
             }
             "close" => {
-                native::hide_caption();
+                if active_caption {
+                    native::hide_caption();
+                }
                 if was_subtitle_only {
                     let _ = core.db.complete_job(&id).await;
                     core.changed();
@@ -278,6 +288,9 @@ fn install_reopen_handler(host: &Arc<NativeHost>) {
             }
             native::hide_caption();
             native::hide_code_alert();
+            unsafe {
+                super::windows::ffi::oris_win_restore_all_media_ducks();
+            }
             host.action(tray::Action::Stop);
         }
     }));

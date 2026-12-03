@@ -411,13 +411,14 @@ impl Core {
             _ => None,
         }
     }
-    /// Must be called while holding `self.settings_control` so URL and secret origin updates stay atomic.
-    pub(crate) async fn bind_provider_credential_origin_locked(
+    /// Prepare updated persisted Settings (if origin needs to change) for atomic commit
+    /// alongside a credential write. Must be called while holding `self.settings_control`.
+    pub(crate) async fn prepare_provider_origin_update_locked(
         &self,
         slot: &str,
         clear: bool,
-    ) -> Result<(), String> {
-        let mut guard = self.settings.write().await;
+    ) -> Result<Option<(Settings, Option<String>)>, String> {
+        let guard = self.settings.read().await;
         #[cfg(all(
             any(target_os = "macos", target_os = "windows"),
             feature = "isolated-release"
@@ -441,7 +442,7 @@ impl Core {
                 "summary_fallback" => OpenAiSpeechSettings::origin_of_url(
                     &guard.summary.effective_fallback_base_url(),
                 ),
-                _ => return Ok(()),
+                _ => return Ok(None),
             }
         };
         let already_matches = match slot {
@@ -460,7 +461,7 @@ impl Core {
             _ => true,
         };
         if already_matches {
-            return Ok(());
+            return Ok(None);
         }
         match slot {
             "tts_openai" => persisted.speech.openai.credential_origin = next_origin.clone(),
@@ -468,20 +469,24 @@ impl Core {
             "summary_fallback" => {
                 persisted.summary.fallback_credential_origin = next_origin.clone()
             }
-            _ => return Ok(()),
+            _ => return Ok(None),
         }
-        self.db
-            .save_settings_intent(&persisted, None, false, false)
-            .await?;
+        Ok(Some((persisted, next_origin)))
+    }
+    pub(crate) async fn apply_provider_origin_in_memory_locked(
+        &self,
+        slot: &str,
+        next_origin: Option<String>,
+    ) {
+        let mut guard = self.settings.write().await;
         match slot {
             "tts_openai" => guard.speech.openai.credential_origin = next_origin,
             "summary" => guard.summary.credential_origin = next_origin,
             "summary_fallback" => guard.summary.fallback_credential_origin = next_origin,
-            _ => {}
+            _ => return,
         }
         drop(guard);
         self.changed();
-        Ok(())
     }
     pub async fn clear_override(&self, variable: &str) -> Result<(), String> {
         #[cfg(all(

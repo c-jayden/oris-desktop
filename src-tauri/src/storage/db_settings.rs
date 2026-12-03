@@ -1,7 +1,7 @@
 // Commit settings with revision checks and coordinate persisted values with file-backed configuration.
 use super::*;
 
-fn revision(conn: &Connection) -> Result<u64, String> {
+pub(super) fn revision(conn: &Connection) -> Result<u64, String> {
     let value: Option<String> = conn
         .query_row(
             "SELECT value FROM meta WHERE key='settings_revision'",
@@ -34,7 +34,7 @@ pub(super) fn fingerprint(
         &serde_json::json!([settings.api_value(), effective.api_value(), bindings]),
     ))
 }
-fn store_fingerprint(conn: &Connection, value: &str) -> Result<(), String> {
+pub(super) fn store_fingerprint(conn: &Connection, value: &str) -> Result<(), String> {
     conn.execute("INSERT INTO meta VALUES('settings_fingerprint',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[value]).map_err(error)?;
     Ok(())
 }

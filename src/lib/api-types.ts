@@ -534,19 +534,23 @@ export interface Snapshot {
     tts_openai?: boolean
     summary: boolean
     summary_fallback?: boolean
+    calendar_ics?: boolean
   }
   secret_revisions?: {
     minimax: number
     tts_openai?: number
     summary: number
     summary_fallback?: number
+    calendar_ics?: number
   }
   secret_origins?: {
     minimax: string
     tts_openai?: string
     summary: string
     summary_fallback?: string
+    calendar_ics?: string
   }
+  calendar_ics_host?: string | null
   tts_billing_blocked?: string | null
   usage_7d?: UsageSummary7d
   presence: Presence

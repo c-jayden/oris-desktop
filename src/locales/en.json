@@ -2239,5 +2239,12 @@
   "ICS 日历订阅链接（只读）": "ICS calendar subscription URL (read-only)",
   "日历订阅读取失败，请检查网络或确认链接为有效的 https:// / webcal:// 公开或私有 ICS 地址。": "Could not load the ICS calendar feed. Check your connection or verify the https:// or webcal:// URL.",
   "支持 Outlook / Google Calendar / 飞书 / 钉钉 / iCloud 导出的只读 .ics 订阅链接，留空可清除。": "Supports read-only .ics links from Outlook, Google Calendar, Feishu, DingTalk, or iCloud. Leave blank to clear.",
-  "保存日历订阅": "Save calendar subscription"
+  "保存日历订阅": "Save calendar subscription",
+  "已配置（{0}），输入新链接以替换": "Configured ({0}); enter a new link to replace",
+  "已配置订阅链接，输入新链接以替换": "Subscription configured; enter a new link to replace",
+  "此日历订阅链接由环境变量 ORIS_CALENDAR_ICS_URL 提供。": "This calendar subscription URL is provided by ORIS_CALENDAR_ICS_URL.",
+  "日历订阅读取失败，请检查网络或确认链接为有效的 https:// / webcal:// 直连 ICS 地址。": "Could not load the ICS calendar feed. Check your connection or verify the direct https:// or webcal:// ICS URL.",
+  "支持 Outlook / Google Calendar / 飞书 / 钉钉 / iCloud 导出的只读 .ics 订阅链接；完整地址存入本地凭据库，界面仅展示主机名。": "Supports read-only .ics links from Outlook, Google Calendar, Feishu, DingTalk, or iCloud. The full URL is stored in local credentials; only the host name is displayed.",
+  "日历订阅已清除": "Calendar subscription cleared",
+  "清除订阅": "Clear subscription"
 }

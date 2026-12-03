@@ -122,6 +122,8 @@ pub struct Settings {
     pub respect_system_focus: bool,
     pub require_headphones: bool,
     pub calendar_enabled: bool,
+    // Legacy plaintext field retained for migration read-only; active ICS URL lives in secret storage.
+    #[serde(default, skip_serializing)]
     pub calendar_ics_url: String,
     pub calendar_meeting_guard: bool,
     pub calendar_pre_meeting_minutes: u32,

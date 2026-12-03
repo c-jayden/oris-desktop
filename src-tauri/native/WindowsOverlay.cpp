@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -84,7 +85,7 @@ struct ButtonHit {
 std::mutex stateMutex;
 OverlayLabels sharedLabels;
 CaptionPayload pendingCaption;
-CodePayload pendingCode;
+std::deque<CodePayload> pendingCodes;
 std::atomic<CaptionActionCallback> captionCallback{nullptr};
 std::atomic<bool> smsCodesAllowed{true};
 
@@ -107,6 +108,7 @@ CodePayload activeCode;
 std::vector<ButtonHit> codeButtons;
 int codeHoverIndex = -1;
 bool codeCopied = false;
+DWORD codeClipboardSeq = 0;
 std::wstring codeStatusText;
 
 HFONT fontRegular = nullptr;
@@ -153,32 +155,105 @@ RECT active_monitor_work_area() {
     return fallback;
 }
 
-bool write_clipboard_text(const std::wstring &value) {
-    if (value.empty())
+HGLOBAL alloc_dword_global(DWORD value) {
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+    if (!mem)
+        return nullptr;
+    void *dst = GlobalLock(mem);
+    if (!dst) {
+        GlobalFree(mem);
+        return nullptr;
+    }
+    std::memcpy(dst, &value, sizeof(DWORD));
+    GlobalUnlock(mem);
+    return mem;
+}
+
+bool write_clipboard_text(HWND owner, const std::wstring &value) {
+    if (!owner || value.empty())
         return false;
-    if (!OpenClipboard(nullptr))
+    // Prepare global buffers before opening or emptying the clipboard so an
+    // allocation failure never wipes existing user clipboard contents.
+    SIZE_T bytes = (value.size() + 1) * sizeof(wchar_t);
+    HGLOBAL textMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!textMem)
         return false;
+    void *dst = GlobalLock(textMem);
+    if (!dst) {
+        GlobalFree(textMem);
+        return false;
+    }
+    std::memcpy(dst, value.c_str(), bytes);
+    GlobalUnlock(textMem);
+
+    HGLOBAL excludeMonitorMem = alloc_dword_global(1);
+    HGLOBAL noHistoryMem = alloc_dword_global(0);
+    HGLOBAL noCloudMem = alloc_dword_global(0);
+
+    if (!OpenClipboard(owner)) {
+        GlobalFree(textMem);
+        if (excludeMonitorMem)
+            GlobalFree(excludeMonitorMem);
+        if (noHistoryMem)
+            GlobalFree(noHistoryMem);
+        if (noCloudMem)
+            GlobalFree(noCloudMem);
+        return false;
+    }
+
     bool ok = false;
     if (EmptyClipboard()) {
-        SIZE_T bytes = (value.size() + 1) * sizeof(wchar_t);
-        HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-        if (mem) {
-            void *dst = GlobalLock(mem);
-            if (dst) {
-                std::memcpy(dst, value.c_str(), bytes);
-                GlobalUnlock(mem);
-                if (SetClipboardData(CF_UNICODETEXT, mem) != nullptr) {
-                    ok = true;
-                } else {
-                    GlobalFree(mem);
-                }
-            } else {
-                GlobalFree(mem);
+        if (SetClipboardData(CF_UNICODETEXT, textMem) != nullptr) {
+            ok = true;
+            textMem = nullptr;
+            // Exclude verification codes from Windows Clipboard History, Cloud Sync,
+            // and clipboard monitors per Microsoft Clipboard Formats guidance.
+            UINT cfExcludeMonitor = RegisterClipboardFormatW(
+                L"ExcludeClipboardContentFromMonitorProcessing");
+            UINT cfCanHistory =
+                RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+            UINT cfCanCloud =
+                RegisterClipboardFormatW(L"CanUploadToCloudClipboard");
+            if (cfExcludeMonitor && excludeMonitorMem &&
+                SetClipboardData(cfExcludeMonitor, excludeMonitorMem) != nullptr) {
+                excludeMonitorMem = nullptr;
+            }
+            if (cfCanHistory && noHistoryMem &&
+                SetClipboardData(cfCanHistory, noHistoryMem) != nullptr) {
+                noHistoryMem = nullptr;
+            }
+            if (cfCanCloud && noCloudMem &&
+                SetClipboardData(cfCanCloud, noCloudMem) != nullptr) {
+                noCloudMem = nullptr;
             }
         }
     }
+    if (textMem)
+        GlobalFree(textMem);
+    if (excludeMonitorMem)
+        GlobalFree(excludeMonitorMem);
+    if (noHistoryMem)
+        GlobalFree(noHistoryMem);
+    if (noCloudMem)
+        GlobalFree(noCloudMem);
     CloseClipboard();
+    if (ok) {
+        codeClipboardSeq = GetClipboardSequenceNumber();
+    }
     return ok;
+}
+
+void clear_own_clipboard(HWND owner) {
+    if (!owner || codeClipboardSeq == 0)
+        return;
+    if (GetClipboardSequenceNumber() == codeClipboardSeq &&
+        GetClipboardOwner() == owner) {
+        if (OpenClipboard(owner)) {
+            EmptyClipboard();
+            CloseClipboard();
+        }
+    }
+    codeClipboardSeq = 0;
 }
 
 void draw_round_rect(HDC hdc, const RECT &r, int radius, COLORREF fill,
@@ -477,12 +552,27 @@ LRESULT CALLBACK caption_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-void hide_code_alert_ui() {
+void wipe_pending_codes_locked() {
+    for (auto &item : pendingCodes) {
+        wipe_wstring(item.code);
+    }
+    pendingCodes.clear();
+}
+
+void hide_code_alert_ui(bool clearClipboard, bool clearQueue) {
     if (!codeHwnd)
         return;
     KillTimer(codeHwnd, kTimerCodeExpiry);
     KillTimer(codeHwnd, kTimerCodeGuard);
+    if (clearClipboard) {
+        clear_own_clipboard(codeHwnd);
+    }
+    if (clearQueue) {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        wipe_pending_codes_locked();
+    }
     wipe_wstring(activeCode.code);
+    activeCode.id.clear();
     codeStatusText.clear();
     codeCopied = false;
     codeHoverIndex = -1;
@@ -496,7 +586,7 @@ void perform_code_copy() {
         labels = sharedLabels;
     }
     if (oris_win_blocked()) {
-        hide_code_alert_ui();
+        hide_code_alert_ui(true, true);
         return;
     }
     if (activeCode.id.rfind("sms:", 0) == 0 && !smsCodesAllowed.load()) {
@@ -505,7 +595,7 @@ void perform_code_copy() {
         InvalidateRect(codeHwnd, nullptr, TRUE);
         return;
     }
-    codeCopied = write_clipboard_text(activeCode.code);
+    codeCopied = write_clipboard_text(codeHwnd, activeCode.code);
     codeStatusText = codeCopied ? labels.copiedStatus : labels.copyFailedStatus;
     InvalidateRect(codeHwnd, nullptr, TRUE);
 }
@@ -514,31 +604,40 @@ void present_code_alert_ui() {
     if (!codeHwnd)
         return;
     if (oris_win_blocked()) {
-        hide_code_alert_ui();
-        return;
-    }
-    OverlayLabels labels;
-    {
-        std::lock_guard<std::mutex> lock(stateMutex);
-        wipe_wstring(activeCode.code);
-        activeCode = pendingCode;
-        wipe_wstring(pendingCode.code);
-        labels = sharedLabels;
-    }
-    if (activeCode.code.empty()) {
-        hide_code_alert_ui();
-        return;
-    }
-    if (activeCode.id.rfind("sms:", 0) == 0 && !smsCodesAllowed.load()) {
-        hide_code_alert_ui();
+        hide_code_alert_ui(true, true);
         return;
     }
     long long now = epoch_now_ms();
-    long long remaining = activeCode.expiresAtMs - now;
-    if (remaining <= 0) {
-        hide_code_alert_ui();
+    // Preserve an already-visible unexpired code alert; queued alerts display as soon as it closes or expires.
+    if (!activeCode.code.empty() && activeCode.expiresAtMs > now &&
+        IsWindowVisible(codeHwnd)) {
         return;
     }
+    OverlayLabels labels;
+    CodePayload next{};
+    bool hasNext = false;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        labels = sharedLabels;
+        while (!pendingCodes.empty()) {
+            CodePayload candidate = std::move(pendingCodes.front());
+            pendingCodes.pop_front();
+            bool allowed = candidate.id.rfind("sms:", 0) != 0 || smsCodesAllowed.load();
+            if (!candidate.code.empty() && allowed && candidate.expiresAtMs > now) {
+                next = std::move(candidate);
+                hasNext = true;
+                break;
+            }
+            wipe_wstring(candidate.code);
+        }
+    }
+    if (!hasNext) {
+        hide_code_alert_ui(false, false);
+        return;
+    }
+    wipe_wstring(activeCode.code);
+    activeCode = std::move(next);
+    long long remaining = activeCode.expiresAtMs - now;
 
     RECT work = active_monitor_work_area();
     int width = std::min(384, std::max(260, static_cast<int>(work.right - work.left - 32)));
@@ -552,7 +651,7 @@ void present_code_alert_ui() {
     codeButtons.push_back(
         ButtonHit{RECT{24, 132, width - 24, 168}, "copy", labels.copyBtn, true});
 
-    codeCopied = write_clipboard_text(activeCode.code);
+    codeCopied = write_clipboard_text(codeHwnd, activeCode.code);
     codeStatusText = codeCopied ? labels.copiedStatus : labels.copyFailedStatus;
     codeHoverIndex = -1;
 
@@ -686,7 +785,8 @@ LRESULT CALLBACK code_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         for (const auto &btn : codeButtons) {
             if (PtInRect(&btn.rect, pt)) {
                 if (btn.action == "close") {
-                    hide_code_alert_ui();
+                    hide_code_alert_ui(false, false);
+                    present_code_alert_ui();
                 } else if (btn.action == "copy") {
                     perform_code_copy();
                 }
@@ -697,10 +797,14 @@ LRESULT CALLBACK code_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_TIMER:
         if (wp == kTimerCodeExpiry) {
-            hide_code_alert_ui();
+            hide_code_alert_ui(true, false);
+            present_code_alert_ui();
         } else if (wp == kTimerCodeGuard) {
-            if (oris_win_blocked() || epoch_now_ms() >= activeCode.expiresAtMs) {
-                hide_code_alert_ui();
+            if (oris_win_blocked()) {
+                hide_code_alert_ui(true, true);
+            } else if (epoch_now_ms() >= activeCode.expiresAtMs) {
+                hide_code_alert_ui(true, false);
+                present_code_alert_ui();
             }
         }
         return 0;
@@ -708,7 +812,7 @@ LRESULT CALLBACK code_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         present_code_alert_ui();
         return 0;
     case kMsgHideCodeAlert:
-        hide_code_alert_ui();
+        hide_code_alert_ui(true, true);
         return 0;
     case kMsgRefreshLabels:
         if (IsWindowVisible(hwnd)) {
@@ -738,17 +842,21 @@ void overlay_ui_thread() {
                            CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                            FIXED_PITCH | FF_MODERN, L"Consolas");
 
+    // Explicit wide-char cursor ID (IDC_ARROW == 32512) compiles cleanly even
+    // when UNICODE is not defined globally for third-party C++ headers.
+    LPCWSTR arrowCursor = MAKEINTRESOURCEW(32512);
+
     WNDCLASSW capCls{};
     capCls.lpfnWndProc = caption_wnd_proc;
     capCls.hInstance = instance;
-    capCls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    capCls.hCursor = LoadCursorW(nullptr, arrowCursor);
     capCls.lpszClassName = L"OrisWinCaptionHudV1";
     RegisterClassW(&capCls);
 
     WNDCLASSW codeCls{};
     codeCls.lpfnWndProc = code_wnd_proc;
     codeCls.hInstance = instance;
-    codeCls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    codeCls.hCursor = LoadCursorW(nullptr, arrowCursor);
     codeCls.lpszClassName = L"OrisWinCodeAlertV1";
     RegisterClassW(&codeCls);
 
@@ -830,14 +938,24 @@ extern "C" int oris_win_code_alert_present(const char *id, const char *source,
         return 0;
     {
         std::lock_guard<std::mutex> lock(stateMutex);
-        wipe_wstring(pendingCode.code);
-        pendingCode = CodePayload{
+        for (auto it = pendingCodes.begin(); it != pendingCodes.end(); ++it) {
+            if (it->id == id) {
+                wipe_wstring(it->code);
+                pendingCodes.erase(it);
+                break;
+            }
+        }
+        while (pendingCodes.size() >= 8) {
+            wipe_wstring(pendingCodes.front().code);
+            pendingCodes.pop_front();
+        }
+        pendingCodes.push_back(CodePayload{
             id,
             oris_utf16(source ? source : ""),
             oris_utf16(subject ? subject : ""),
             oris_utf16(code),
             expiresAtMs,
-        };
+        });
     }
     PostMessageW(codeHwnd, kMsgShowCodeAlert, 0, 0);
     return 1;

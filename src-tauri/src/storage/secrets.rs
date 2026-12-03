@@ -18,6 +18,7 @@ pub(crate) fn environment_name(name: &str) -> Option<String> {
         "tts_openai" => Some("ORIS_OPENAI_TTS_API_KEY".into()),
         "summary" => Some("ORIS_SUMMARY_API_KEY".into()),
         "summary_fallback" => Some("ORIS_SUMMARY_FALLBACK_API_KEY".into()),
+        "calendar_ics" => Some("ORIS_CALENDAR_ICS_URL".into()),
         name if name.starts_with("mail:") => {
             let id: String = name[5..]
                 .chars()

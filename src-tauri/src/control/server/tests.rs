@@ -352,7 +352,9 @@ async fn global_shortcut_replay_follows_gui_unlock_and_blocks_when_locked_or_scr
         expected_configuration: None,
     };
 
-    // Configure history password inside an active GUI session (automatically grants unlock to it).
+    // Configure history password inside session A (e.g. CLI) and also unlock session B (e.g. GUI).
+    let cli_session = session.clone();
+    let gui_session = Session::new(uuid::Uuid::new_v4(), Arc::new(AtomicBool::new(true)));
     context::CALL
         .scope(call, async {
             core.configure_history_password("correct-horse-battery".into())
@@ -360,12 +362,27 @@ async fn global_shortcut_replay_follows_gui_unlock_and_blocks_when_locked_or_scr
                 .unwrap();
         })
         .await;
+    context::CALL
+        .scope(
+            Call {
+                session: gui_session.clone(),
+                expected_settings_revision: None,
+                operation_id: None,
+                expected_configuration: None,
+            },
+            async {
+                core.unlock_history("correct-horse-battery".into())
+                    .await
+                    .unwrap();
+            },
+        )
+        .await;
 
     // Outside any session (global hotkey), screen unlocked + GUI unlocked -> passes history lock!
     {
         let mut rt = core.runtime.lock().await;
         rt.presence.locked = false;
-        assert!(rt.history.is_unlocked_anywhere());
+        assert!(rt.history.is_unlocked_for_local_shortcut());
     }
     let err = core.replay_last_spoken().await.unwrap_err();
     assert!(
@@ -378,13 +395,158 @@ async fn global_shortcut_replay_follows_gui_unlock_and_blocks_when_locked_or_scr
     let err = core.replay_last_spoken().await.unwrap_err();
     assert!(err.contains("解锁"), "err={err}");
 
-    // Locking history revokes all grants so global shortcut is blocked even when screen unlocked.
-    {
-        let mut rt = core.runtime.lock().await;
-        rt.presence.locked = false;
-        rt.history.lock();
-        assert!(!rt.history.is_unlocked_anywhere());
-    }
+    // Dual-client scenario: GUI clicks manual "Lock History" while CLI session is still unlocked.
+    // Global shortcut replay MUST be blocked immediately even though CLI keeps its own grant!
+    core.runtime.lock().await.presence.locked = false;
+    context::CALL
+        .scope(
+            Call {
+                session: gui_session,
+                expected_settings_revision: None,
+                operation_id: None,
+                expected_configuration: None,
+            },
+            async {
+                core.lock_history().await;
+            },
+        )
+        .await;
+    assert!(!core
+        .runtime
+        .lock()
+        .await
+        .history
+        .is_unlocked_for_local_shortcut());
     let err = core.replay_last_spoken().await.unwrap_err();
     assert!(err.contains("解锁"), "err={err}");
+    // Meanwhile CLI session still holds its own per-connection grant until revoked or locked.
+    context::CALL
+        .scope(
+            Call {
+                session: cli_session,
+                expected_settings_revision: None,
+                operation_id: None,
+                expected_configuration: None,
+            },
+            async {
+                assert!(core.require_history_unlocked().await.is_ok());
+            },
+        )
+        .await;
+}
+
+#[tokio::test]
+async fn calendar_ics_secret_is_write_only_and_never_leaks_full_url_into_snapshot() {
+    use super::*;
+    use crate::app::core::Core;
+
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::new_for_test(dir.path()).await;
+    let session = Session::new(uuid::Uuid::new_v4(), Arc::new(AtomicBool::new(true)));
+    let call = Call {
+        session,
+        expected_settings_revision: None,
+        operation_id: None,
+        expected_configuration: None,
+    };
+
+    context::CALL
+        .scope(call, async {
+            crate::app::actions::save_secret_for_origin(
+                crate::app::actions::App::new(&core),
+                "calendar_ics".into(),
+                "webcal://calendar.example.com/private/super-secret-token-xyz/basic.ics".into(),
+                None,
+            )
+            .await
+            .unwrap();
+            let snap = core.snapshot().await.unwrap();
+            assert_eq!(snap["secret_status"]["calendar_ics"], true);
+            assert!(snap["settings"].get("calendar_ics_url").is_none());
+            let encoded = snap.to_string();
+            assert!(
+                !encoded.contains("super-secret-token-xyz"),
+                "private ICS token leaked into snapshot"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn startup_env_override_pins_legacy_summary_origin_for_persisted_keys_only() {
+    use crate::domain::model::Settings;
+
+    let mut persisted_key_settings = Settings::default();
+    persisted_key_settings.summary.base_url = "https://old-provider.example/v1".into();
+    persisted_key_settings.summary.model = "gpt-4o-mini".into();
+    persisted_key_settings.summary.credential_origin = None;
+    crate::app::core::pin_legacy_origins_with(
+        &mut persisted_key_settings,
+        |_| "env_file".into(),
+        |key| {
+            (key == "ORIS_SUMMARY_BASE_URL").then(|| "https://new-env-provider.example/v1".into())
+        },
+    );
+    assert_eq!(
+        persisted_key_settings.summary.credential_origin.as_deref(),
+        Some("https://old-provider.example")
+    );
+    persisted_key_settings.summary.base_url = "https://new-env-provider.example/v1".into();
+    let err = crate::integrations::services::test_summary(&persisted_key_settings.summary, "zh")
+        .await
+        .unwrap_err();
+    assert!(err.contains("已更换"), "err={err}");
+
+    // When the key itself also comes from process_env, startup does NOT block the paired env URL.
+    let mut env_key_settings = Settings::default();
+    env_key_settings.summary.base_url = "https://old-provider.example/v1".into();
+    env_key_settings.summary.credential_origin = None;
+    crate::app::core::pin_legacy_origins_with(
+        &mut env_key_settings,
+        |_| "process_env".into(),
+        |key| {
+            (key == "ORIS_SUMMARY_BASE_URL").then(|| "https://new-env-provider.example/v1".into())
+        },
+    );
+    assert!(env_key_settings.summary.credential_origin.is_none());
+}
+
+#[tokio::test]
+async fn global_player_skip_finalizes_subtitle_only_caption_job_without_requeue() {
+    use crate::app::core::Core;
+    use crate::domain::model::Incoming;
+
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::new_for_test(dir.path()).await;
+    let source = core.db.source("local-ui").await.unwrap();
+    let job = core
+        .ingest(
+            source,
+            Incoming {
+                text: "Pure subtitle announcement".into(),
+                ..Default::default()
+            },
+            "speak",
+            None,
+        )
+        .await
+        .unwrap();
+    core.db
+        .edit_job(&job.id, |j| {
+            j.status = "playing".into();
+            j.delivery_mode = Some("subtitle_only".into());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    {
+        let mut rt = core.runtime.lock().await;
+        rt.caption_job_id = Some(job.id.clone());
+        rt.playback.job_id = None;
+    }
+
+    core.player_action("skip").await.unwrap();
+    let updated = core.db.job(&job.id).await.unwrap();
+    assert_eq!(updated.status, "skipped");
+    assert!(core.runtime.lock().await.caption_job_id.is_none());
 }

@@ -3,12 +3,19 @@ use super::*;
 use crate::platform::native::CalendarEvent;
 use chrono::{Local, TimeZone};
 
+#[derive(Default)]
+struct IcsRetainedState {
+    url_hash: String,
+    events: Vec<CalendarEvent>,
+}
+
 pub(super) async fn calendar_loop(core: Arc<Core>) {
+    let mut retained_ics = IcsRetainedState::default();
     loop {
         if core.is_stopping() {
             break;
         }
-        if let Err(error) = calendar_tick(&core).await {
+        if let Err(error) = calendar_tick(&core, &mut retained_ics).await {
             log::warn!(
                 "CALENDAR_TICK_FAILED category={}",
                 crate::app::diagnostics::category(&error)
@@ -154,7 +161,28 @@ pub(crate) fn build_pre_meeting_alert_text(language: &str, title: &str, start_ms
     }
 }
 
-async fn calendar_tick(core: &Arc<Core>) -> Result<(), String> {
+fn merge_unique_events(target: &mut Vec<CalendarEvent>, incoming: Vec<CalendarEvent>) {
+    for ev in incoming {
+        let duplicate = target.iter().any(|existing| {
+            existing.title == ev.title
+                && existing.start_ms == ev.start_ms
+                && existing.end_ms == ev.end_ms
+        });
+        if !duplicate {
+            target.push(ev);
+        }
+    }
+    target.sort_by_key(|e| (e.all_day, e.start_ms));
+}
+
+pub(crate) fn active_retained_events(events: &[CalendarEvent], now: i64) -> Vec<CalendarEvent> {
+    events.iter().filter(|e| e.end_ms > now).cloned().collect()
+}
+
+async fn calendar_tick(
+    core: &Arc<Core>,
+    retained_ics: &mut IcsRetainedState,
+) -> Result<(), String> {
     let settings = core.settings.read().await.clone();
     let mut events = Vec::new();
     let mut calendar_available = false;
@@ -173,35 +201,47 @@ async fn calendar_tick(core: &Arc<Core>) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?;
 
-        let ics_configured = !settings.calendar_ics_url.trim().is_empty();
+        let ics_url = crate::storage::secrets::get_secret("calendar_ics")
+            .ok()
+            .flatten()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| settings.calendar_ics_url.clone());
+        let ics_configured = !ics_url.trim().is_empty();
+        let ics_hash = if ics_configured {
+            crate::storage::db::token_hash(ics_url.trim())
+        } else {
+            String::new()
+        };
+        if retained_ics.url_hash != ics_hash {
+            retained_ics.url_hash = ics_hash;
+            retained_ics.events.clear();
+        }
+        let now = now_ms();
         let ics_result = if ics_configured {
-            Some(
-                crate::integrations::calendar_ics::fetch_today_events(&settings.calendar_ics_url)
-                    .await,
-            )
+            Some(crate::integrations::calendar_ics::fetch_today_events(&ics_url).await)
         } else {
             None
         };
 
         let mut ics_ok = false;
+        let mut ics_retained_active = false;
         if let Some(result) = ics_result {
             match result {
                 Ok(ics_events) => {
                     ics_ok = true;
-                    for ev in ics_events {
-                        let duplicate = fetched.iter().any(|existing| {
-                            existing.title == ev.title
-                                && existing.start_ms == ev.start_ms
-                                && existing.end_ms == ev.end_ms
-                        });
-                        if !duplicate {
-                            fetched.push(ev);
-                        }
-                    }
-                    fetched.sort_by_key(|e| (e.all_day, e.start_ms));
+                    retained_ics.events = ics_events.clone();
+                    merge_unique_events(&mut fetched, ics_events);
                 }
                 Err(err) => {
                     log::warn!("CALENDAR_ICS_FETCH_FAILED reason={err}");
+                    // Retain previously fetched events until their real end_ms expires so a
+                    // transient network drop never clears an ongoing meeting guard.
+                    let still_valid = active_retained_events(&retained_ics.events, now);
+                    retained_ics.events = still_valid.clone();
+                    if !still_valid.is_empty() {
+                        ics_retained_active = true;
+                        merge_unique_events(&mut fetched, still_valid);
+                    }
                 }
             }
         }
@@ -216,7 +256,6 @@ async fn calendar_tick(core: &Arc<Core>) -> Result<(), String> {
             native_status
         };
 
-        let now = now_ms();
         let (busy, next) = evaluate_calendar_state(&fetched, now);
         {
             let mut rt = core.runtime.lock().await;
@@ -234,7 +273,7 @@ async fn calendar_tick(core: &Arc<Core>) -> Result<(), String> {
                 changed = true;
             }
         }
-        if status == "authorized" {
+        if status == "authorized" || ics_retained_active {
             calendar_available = true;
             for upcoming in
                 due_pre_meeting_events(&fetched, now, settings.calendar_pre_meeting_minutes)
@@ -387,6 +426,16 @@ mod tests {
         let active = vec![event("now", "1:1 Sync", now - 60_000, now + 600_000, false)];
         let (busy, _) = evaluate_calendar_state(&active, now);
         assert!(busy);
+
+        // Offline retention keeps active/future events and drops already-finished ones.
+        let mixed = vec![
+            event("past", "Ended", now - 1_800_000, now - 60_000, false),
+            event("now", "1:1 Sync", now - 60_000, now + 600_000, false),
+        ];
+        let retained = active_retained_events(&mixed, now);
+        assert_eq!(retained.len(), 1);
+        assert_eq!(retained[0].id, "now");
+        assert!(evaluate_calendar_state(&retained, now).0);
     }
 
     #[test]

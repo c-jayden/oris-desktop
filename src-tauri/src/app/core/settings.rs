@@ -230,6 +230,16 @@ impl Core {
         } else if top_voice_patched || top_speed_patched || top_pitch_patched {
             persisted.speech.sync_from_active(&active_lang);
         }
+        if persisted.calendar_ics_url != old.calendar_ics_url {
+            persisted.calendar_ics_url =
+                crate::integrations::calendar_ics::normalize_ics_url(&persisted.calendar_ics_url)?;
+            crate::integrations::calendar_ics::clear_cache();
+        }
+        let calendar_changed = persisted.calendar_enabled != old.calendar_enabled
+            || persisted.calendar_ics_url != old.calendar_ics_url
+            || persisted.calendar_meeting_guard != old.calendar_meeting_guard
+            || persisted.calendar_pre_meeting_minutes != old.calendar_pre_meeting_minutes
+            || persisted.morning_briefing_enabled != old.morning_briefing_enabled;
         let mut new = persisted.clone();
         #[cfg(all(
             any(target_os = "macos", target_os = "windows"),
@@ -299,6 +309,9 @@ impl Core {
         }
         if old.output_language != new.output_language {
             native::set_ui_language(&new.output_language);
+        }
+        if calendar_changed {
+            self.refresh_changed.notify_waiters();
         }
         drop(guard);
         {

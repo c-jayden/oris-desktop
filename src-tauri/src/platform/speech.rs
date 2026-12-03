@@ -278,18 +278,36 @@ extern "C" {
     fn oris_end_media_duck(device: u32);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 struct MediaDuck(u32);
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+impl MediaDuck {
+    fn begin() -> Option<Self> {
+        #[cfg(target_os = "macos")]
+        let token = unsafe { oris_begin_media_duck() };
+        #[cfg(target_os = "windows")]
+        let token = unsafe { crate::platform::windows::ffi::oris_win_begin_media_duck() };
+        (token != 0).then_some(Self(token))
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 impl Drop for MediaDuck {
     fn drop(&mut self) {
-        unsafe { oris_end_media_duck(self.0) };
+        #[cfg(target_os = "macos")]
+        unsafe {
+            oris_end_media_duck(self.0)
+        };
+        #[cfg(target_os = "windows")]
+        unsafe {
+            crate::platform::windows::ffi::oris_win_end_media_duck(self.0)
+        };
     }
 }
 
 struct ActivePlayback {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     duck: Option<MediaDuck>,
     // Sink must be dropped before the stream.
     sink: Sink,
@@ -334,7 +352,7 @@ fn start_playback(
     sink.set_volume(volume);
     sink.append(decoder);
     Ok(ActivePlayback {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         duck: None,
         sink,
         _stream: stream,
@@ -381,7 +399,7 @@ fn audio_worker(
     let mut playback: Option<ActivePlayback> = None;
     loop {
         // Release attenuation promptly even when the scheduler is busy.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         let command = if let Some(active) = playback.as_mut().filter(|p| p.duck.is_some()) {
             if active.sink.empty() {
                 drop(active.duck.take());
@@ -395,7 +413,7 @@ fn audio_worker(
             let Ok(command) = receiver.recv() else { break };
             command
         };
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         let Ok(command) = receiver.recv() else {
             break;
         };
@@ -444,7 +462,7 @@ fn audio_worker(
             Command::Pause(reply) => {
                 if let Some(active) = &mut playback {
                     active.sink.pause();
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", target_os = "windows"))]
                     drop(active.duck.take());
                 }
                 let _ = reply.send(Ok(()));
@@ -462,12 +480,9 @@ fn audio_worker(
                                 muted.load(Ordering::SeqCst),
                             ) =>
                     {
-                        #[cfg(target_os = "macos")]
+                        #[cfg(any(target_os = "macos", target_os = "windows"))]
                         if _duck_other_audio && active.duck.is_none() && !active.sink.empty() {
-                            let device = unsafe { oris_begin_media_duck() };
-                            if device != 0 {
-                                active.duck = Some(MediaDuck(device));
-                            }
+                            active.duck = MediaDuck::begin();
                         }
                         active.sink.play();
                         Ok(())

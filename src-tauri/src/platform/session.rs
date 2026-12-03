@@ -181,13 +181,16 @@ impl NativeHost {
         }
         #[cfg(windows)]
         {
+            native::hide_caption();
+            native::hide_code_alert();
+            native::set_caption_action_callback(None);
             if super::windows_session::stop().is_err() {
                 log::error!("NATIVE_LOOP_STOP_FAILED; detail=redacted");
             }
         }
     }
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 static SESSION_HOST: OnceLock<Weak<NativeHost>> = OnceLock::new();
 #[cfg(target_os = "macos")]
 extern "C" fn application_action(action: i32) {
@@ -199,7 +202,7 @@ extern "C" fn application_action(action: i32) {
         });
     }
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 extern "C" fn caption_action(raw_action: *const std::ffi::c_char, raw_id: *const std::ffi::c_char) {
     if raw_action.is_null() || raw_id.is_null() {
         return;
@@ -265,12 +268,16 @@ fn install_reopen_handler(host: &Arc<NativeHost>) {
 
 #[cfg(windows)]
 fn install_reopen_handler(host: &Arc<NativeHost>) {
+    let _ = SESSION_HOST.set(Arc::downgrade(host));
+    native::set_caption_action_callback(Some(caption_action));
     let weak = Arc::downgrade(host);
     let result = super::windows_session::set_end_action(Arc::new(move || {
         if let Some(host) = weak.upgrade() {
             if let Some(core) = host.core() {
                 core.player.stop_now();
             }
+            native::hide_caption();
+            native::hide_code_alert();
             host.action(tray::Action::Stop);
         }
     }));

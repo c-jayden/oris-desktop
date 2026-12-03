@@ -69,6 +69,7 @@ export const defaultSettings: Settings = {
   respect_system_focus: false,
   require_headphones: false,
   calendar_enabled: false,
+  calendar_ics_url: "",
   calendar_meeting_guard: true,
   calendar_pre_meeting_minutes: 5,
   morning_briefing_enabled: false,

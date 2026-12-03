@@ -53,6 +53,9 @@ pub fn text(language: &str, key: &str, args: &[&str]) -> String {
 }
 pub fn native_catalog(language: &str) -> serde_json::Value {
     let keys = [
+        "跳过",
+        "已处理",
+        "延后 10 分钟",
         "复制",
         "重试复制",
         "关闭",

@@ -14,7 +14,10 @@ pub(super) async fn calendar_loop(core: Arc<Core>) {
                 crate::app::diagnostics::category(&error)
             );
         }
-        tokio::time::sleep(Duration::from_secs(30)).await;
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(30)) => {},
+            _ = core.refresh_changed.notified() => {},
+        }
     }
 }
 
@@ -158,7 +161,7 @@ async fn calendar_tick(core: &Arc<Core>) -> Result<(), String> {
     let mut changed = false;
 
     if settings.calendar_enabled {
-        let (status, fetched) = tokio::task::spawn_blocking(|| {
+        let (native_status, mut fetched) = tokio::task::spawn_blocking(|| {
             let permission = native::calendar_permission();
             let list = if permission == "authorized" {
                 native::calendar_today_events()
@@ -169,6 +172,50 @@ async fn calendar_tick(core: &Arc<Core>) -> Result<(), String> {
         })
         .await
         .map_err(|e| e.to_string())?;
+
+        let ics_configured = !settings.calendar_ics_url.trim().is_empty();
+        let ics_result = if ics_configured {
+            Some(
+                crate::integrations::calendar_ics::fetch_today_events(&settings.calendar_ics_url)
+                    .await,
+            )
+        } else {
+            None
+        };
+
+        let mut ics_ok = false;
+        if let Some(result) = ics_result {
+            match result {
+                Ok(ics_events) => {
+                    ics_ok = true;
+                    for ev in ics_events {
+                        let duplicate = fetched.iter().any(|existing| {
+                            existing.title == ev.title
+                                && existing.start_ms == ev.start_ms
+                                && existing.end_ms == ev.end_ms
+                        });
+                        if !duplicate {
+                            fetched.push(ev);
+                        }
+                    }
+                    fetched.sort_by_key(|e| (e.all_day, e.start_ms));
+                }
+                Err(err) => {
+                    log::warn!("CALENDAR_ICS_FETCH_FAILED reason={err}");
+                }
+            }
+        }
+
+        let status = if native_status == "authorized" || ics_ok {
+            "authorized".to_owned()
+        } else if ics_configured {
+            "error".to_owned()
+        } else if native_status == "unsupported" {
+            "not_configured".to_owned()
+        } else {
+            native_status
+        };
+
         let now = now_ms();
         let (busy, next) = evaluate_calendar_state(&fetched, now);
         {

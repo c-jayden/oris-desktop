@@ -111,3 +111,66 @@ jobs:
           name: oris-macos-${{ runner.arch }}-${{ github.ref_name }}
           path: ${{ runner.temp }}/ORIS-macos-*.app.tar.gz
           retention-days: 14
+
+  package-windows:
+    name: Build Windows Release Artifacts
+    needs: verify-frontend
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Configure MSVC x64 Developer Shell
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Cache Windows OpenCV 4.12.0 native runtime
+        id: opencv-win-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .native-build/opencv-4.12.0-windows-x64-install
+            .native-build/opencv-windows-x64.prefix
+            src-tauri/resources/native-windows
+          key: windows-x64-opencv-4.12.0-v1
+
+      - name: Prepare Windows OpenCV 4.12.0 (on cache miss)
+        if: steps.opencv-win-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File scripts/windows/prepare-native.ps1 -Jobs 4
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: release-windows
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build and assemble Windows x64 ORIS bundle
+        shell: pwsh
+        env:
+          RUSTC_WRAPPER: sccache
+          SCCACHE_GHA_ENABLED: "true"
+        run: |
+          $env:ORIS_OPENCV_PREFIX = "$PWD\.native-build\opencv-4.12.0-windows-x64-install"
+          $buildId = if ("${{ inputs.build_id }}") { "${{ inputs.build_id }}" } else { "${{ github.ref_name }}" }
+          $outDir = Join-Path $env:RUNNER_TEMP "release\ORIS-windows"
+          if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
+          python scripts/windows/build-service-dev.py --output $outDir
+          $zipPath = Join-Path $env:RUNNER_TEMP "ORIS-windows-x86_64-$buildId.zip"
+          Compress-Archive -Path "$outDir\*" -DestinationPath $zipPath -Force
+          sccache --show-stats
+
+      - name: Upload Windows x64 ORIS archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: oris-windows-x64-${{ github.ref_name }}
+          path: ${{ runner.temp }}/ORIS-windows-*.zip
+          retention-days: 14

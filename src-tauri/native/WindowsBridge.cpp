@@ -1,16 +1,24 @@
 // Windows session signals and per-user DPAPI. No keystroke contents are
 // collected.
 #include "WindowsSupport.h"
+#include <shellapi.h>
 #include <wtsapi32.h>
 #include <wincrypt.h>
 #include <shobjidl.h>
 #include <tlhelp32.h>
 #include <wrl/client.h>
 #include <atomic>
+#include <cstdint>
 #include <mutex>
 #include <thread>
 
 extern "C" void oris_win_camera_cancel();
+extern "C" void oris_win_caption_hide();
+extern "C" void oris_win_code_alert_hide();
+extern "C" int oris_win_output_muted();
+extern "C" int oris_win_output_device_builtin_state(const char *rawName);
+extern "C" int oris_win_microphone_busy();
+bool oris_win_consent_store_in_use(const wchar_t *capability, bool excludeSelf);
 
 namespace {
 using Callback = void (*)();
@@ -36,8 +44,48 @@ bool desktop_locked() {
 }
 void block() {
     oris_win_camera_cancel();
+    oris_win_caption_hide();
+    oris_win_code_alert_hide();
     if (auto callback = blockCallback.load())
         callback();
+}
+
+// Best-effort read-only check of Windows Focus Assist / Quiet Hours and full-screen DND.
+bool windows_focus_active() {
+    QUERY_USER_NOTIFICATION_STATE state = QUNS_ACCEPTS_NOTIFICATIONS;
+    if (SUCCEEDED(SHQueryUserNotificationState(&state))) {
+        if (state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN ||
+            state == QUNS_PRESENTATION_MODE || state == QUNS_QUIET_TIME) {
+            return true;
+        }
+    }
+    // Windows 10/11 WNF Focus Assist state (0 = Off, 1 = Priority Only, 2 = Alarms Only).
+    struct WnfStateName {
+        ULONG data[2];
+    };
+    using NtQueryWnfStateDataFn = LONG(NTAPI *)(
+        const WnfStateName *stateName, void *typeId, const void *explicitScope,
+        ULONG *changeStamp, void *buffer, ULONG *bufferSize);
+    static NtQueryWnfStateDataFn queryWnf = []() -> NtQueryWnfStateDataFn {
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        if (!ntdll)
+            return nullptr;
+        return reinterpret_cast<NtQueryWnfStateDataFn>(
+            GetProcAddress(ntdll, "NtQueryWnfStateData"));
+    }();
+    if (queryWnf) {
+        // WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED = 0x0D83063EA3BF1C75
+        const WnfStateName wnfName{{0xA3BF1C75UL, 0x0D83063EUL}};
+        ULONG changeStamp = 0;
+        std::uint32_t profile = 0;
+        ULONG size = sizeof(profile);
+        if (queryWnf(&wnfName, nullptr, nullptr, &changeStamp, &profile, &size) >=
+                0 &&
+            size >= sizeof(profile) && profile > 0) {
+            return true;
+        }
+    }
+    return false;
 }
 LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam,
                              LPARAM lparam) {
@@ -53,6 +101,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam,
             break;
         case WTS_SESSION_UNLOCK:
             sessionLocked = false;
+            if (auto callback = activityCallback.load())
+                callback();
             break;
         case WTS_CONSOLE_DISCONNECT:
         case WTS_REMOTE_DISCONNECT:
@@ -72,8 +122,11 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam,
             suspended = true;
             block();
         } else if (wparam == PBT_APMRESUMEAUTOMATIC ||
-                   wparam == PBT_APMRESUMESUSPEND)
+                   wparam == PBT_APMRESUMESUSPEND) {
             suspended = false;
+            if (auto callback = activityCallback.load())
+                callback();
+        }
         return TRUE;
     case WM_DESTROY:
         WTSUnRegisterSessionNotification(window);
@@ -132,19 +185,37 @@ extern "C" char *oris_win_snapshot() {
     bool available = GetLastInputInfo(&input) != FALSE;
     DWORD idle = available ? GetTickCount() - input.dwTime : 0;
     bool locked = !available || oris_win_blocked();
+    bool outputMuted = oris_win_output_muted() == 1;
+    bool outputBuiltin = oris_win_output_device_builtin_state("default") == 1;
+    int micState = oris_win_microphone_busy();
+    bool micBusy = micState == 1;
+    const char *micStatus = micState >= 0 ? "available" : "unsupported";
+    const char *micDetail =
+        micState == 1
+            ? "Another application is actively using the microphone"
+            : (micState == 0 ? "No active microphone capture detected"
+                             : "WASAPI microphone check unavailable");
+    bool cameraBusy = oris_win_consent_store_in_use(L"webcam", true);
+    bool focusActive = windows_focus_active();
     return oris_copy_json(
         std::string("{\"locked\":") + (locked ? "true" : "false") +
         ",\"idle_seconds\":" +
         std::to_string(static_cast<double>(idle) / 1000.0) +
+        ",\"output_muted\":" + (outputMuted ? "true" : "false") +
+        ",\"output_builtin_speaker\":" + (outputBuiltin ? "true" : "false") +
+        ",\"focus_active\":" + (focusActive ? "true" : "false") +
+        ",\"focus_status\":\"available\"" +
+        ",\"camera_busy\":" + (cameraBusy ? "true" : "false") +
+        ",\"camera_busy_status\":\"available\"" +
         ",\"input_source_pid\":-1,\"input_is_synthetic\":false,\"input_origin_"
         "known\":false," +
         "\"accessibility\":true,\"input_monitoring\":true,\"input_tap_"
         "active\":" +
         (available ? "true" : "false") +
         ",\"session_observer_active\":" + (observerReady ? "true" : "false") +
-        ",\"microphone_busy\":false,\"microphone_status\":\"unsupported\"," +
-        "\"microphone_detail\":\"Meeting detection is not available on "
-        "Windows\"}");
+        ",\"microphone_busy\":" + (micBusy ? "true" : "false") +
+        ",\"microphone_status\":\"" + micStatus +
+        "\",\"microphone_detail\":" + oris_json_string(micDetail) + "}");
 }
 
 // The caller owns the copied output and must release it with oris_win_free.

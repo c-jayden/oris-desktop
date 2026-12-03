@@ -206,6 +206,7 @@ pub fn validate(s: &Settings) -> Result<(), String> {
     if !crate::integrations::services::is_supported_speech_provider(&s.speech.provider) {
         return Err("不支持的语音服务商".into());
     }
+    crate::integrations::calendar_ics::normalize_ics_url(&s.calendar_ics_url)?;
     if !matches!(
         s.caption_mode.as_str(),
         "always" | "when_muted_or_unavailable" | "billing_fallback_only" | "off"

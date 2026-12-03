@@ -21,7 +21,7 @@ installation and verification details. The isolated Mac build ignores
 `ORIS_ENV_FILE` and reads `~/.oris/.env`; the legacy/default build keeps the
 environment lookup described below.
 
-**Platform status:** macOS is the primary verified target with automated Rust unit tests (440+ tests), strict Clippy checks, and frontend Vitest/lint/typecheck gates (`pnpm check`). Windows native adapters (input/session sensing, DPAPI credentials, Media Foundation camera, notifications) are implemented in source and await on-device packaging and acceptance testing.
+**Platform status:** ORIS officially targets **macOS** and **Windows 10/11 (x64)**. Linux desktop packaging is not officially supported (though the Rust core and pluggable provider/calendar architecture remain portable for community adapters). macOS and Windows share full feature parity across floating non-activating captions, verification-code popups, WASAPI/CoreAudio sensing (mute, built-in speaker vs. headphones, microphone meeting detection, media ducking), camera-in-use & system Focus/DND guards, read-only ICS calendar subscriptions, DPAPI/local credentials, Media Foundation/AVFoundation camera presence, and native notifications.
 
 ## Speaking behavior
 

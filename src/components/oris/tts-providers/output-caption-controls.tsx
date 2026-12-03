@@ -45,7 +45,7 @@ export function OutputCaptionControls({
         options={outputOptions}
         onChange={onOutputChange}
       />
-      {platform === "macos" && (
+      {(platform === "macos" || platform === "windows") && (
         <Preference
           label={t("播报时降低其他媒体音量")}
           description={t(
@@ -59,7 +59,7 @@ export function OutputCaptionControls({
       <Preference
         label={t("仅在接入耳机或外接音频时自动播报")}
         description={
-          platform === "macos"
+          platform === "macos" || platform === "windows"
             ? t(
                 "切回本机外放扬声器或指定耳机断开时自动暂缓并积累消息，连回后汇总播报。"
               )

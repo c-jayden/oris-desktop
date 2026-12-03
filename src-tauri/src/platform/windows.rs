@@ -15,6 +15,44 @@ pub(crate) mod ffi {
         pub fn oris_win_set_block_callback(callback: extern "C" fn());
         pub fn oris_win_set_activity_callback(callback: extern "C" fn());
         pub fn oris_win_choose_script(title: *const u16) -> *mut c_char;
+        pub fn oris_win_output_device_builtin_state(name: *const c_char) -> i32;
+        pub fn oris_win_begin_media_duck() -> u32;
+        pub fn oris_win_end_media_duck(token: u32);
+        pub fn oris_win_caption_present(
+            id: *const c_char,
+            source: *const c_char,
+            text: *const c_char,
+            subtitle_only: i32,
+            notice: *const c_char,
+            is_reminder: i32,
+            duration_ms: u64,
+        ) -> i32;
+        pub fn oris_win_caption_hide();
+        pub fn oris_win_caption_set_action_callback(
+            callback: Option<extern "C" fn(*const c_char, *const c_char)>,
+        );
+        pub fn oris_win_code_alert_present(
+            id: *const c_char,
+            source: *const c_char,
+            subject: *const c_char,
+            code: *const c_char,
+            expires_at_ms: i64,
+        ) -> i32;
+        pub fn oris_win_code_alert_hide();
+        pub fn oris_win_code_alert_set_sms_allowed(allowed: i32);
+        pub fn oris_win_overlay_set_labels(
+            skip: *const c_char,
+            handled: *const c_char,
+            snooze: *const c_char,
+            close_tip: *const c_char,
+            copy_btn: *const c_char,
+            copied_status: *const c_char,
+            copy_failed_status: *const c_char,
+            code_from_prefix: *const c_char,
+            code_from_suffix: *const c_char,
+            default_source: *const c_char,
+            default_purpose: *const c_char,
+        );
         pub fn oris_face_embedding(
             bytes: *const u8,
             width: i32,
@@ -60,9 +98,12 @@ pub fn snapshot() -> Value {
         })
     });
     value["camera_permission"] = json!(super::windows_camera::permission_status());
-    // Device-open failures do not prove another app is still using the camera.
-    value["camera_busy"] = json!(false);
-    value["camera_busy_status"] = json!("unsupported");
+    if value.get("camera_busy").is_none() {
+        value["camera_busy"] = json!(false);
+    }
+    if value.get("camera_busy_status").is_none() {
+        value["camera_busy_status"] = json!("unsupported");
+    }
     value["camera_preview_active"] = json!(super::windows_camera::preview_active());
     value
 }

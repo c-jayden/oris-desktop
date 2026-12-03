@@ -357,3 +357,31 @@ it("supports temporary mute presets and camera meeting protection in quiet rules
     expect(api.settings).toHaveBeenCalledWith({ pause_during_camera: false })
   )
 })
+
+it("exposes Focus Assist, ICS calendar subscription, and media ducking on Windows", async () => {
+  snapshot.capabilities = { platform: "windows" }
+  snapshot.settings = { ...snapshot.settings, calendar_enabled: true }
+  render(
+    <WorkspaceProvider>
+      <SettingsPage initialSection="quiet" />
+    </WorkspaceProvider>
+  )
+  expect(
+    await screen.findByRole("switch", { name: "跟随系统专注模式" })
+  ).toBeVisible()
+  const icsInput = screen.getByLabelText("ICS 日历订阅链接（只读）")
+  fireEvent.change(icsInput, {
+    target: { value: "  webcal://calendar.example.com/feed.ics  " },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "保存日历订阅" }))
+  await waitFor(() =>
+    expect(api.settings).toHaveBeenCalledWith({
+      calendar_ics_url: "webcal://calendar.example.com/feed.ics",
+    })
+  )
+
+  fireEvent.click(screen.getByRole("button", { name: "声音与字幕" }))
+  expect(
+    await screen.findByRole("switch", { name: "播报时降低其他媒体音量" })
+  ).toBeVisible()
+})

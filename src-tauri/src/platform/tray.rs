@@ -190,6 +190,14 @@ pub fn initialize(
                     ..
                 }
             )
+            || cfg!(target_os = "windows")
+                && matches!(
+                    event,
+                    TrayIconEvent::DoubleClick {
+                        button: MouseButton::Left,
+                        ..
+                    }
+                )
         {
             callback(Action::Open);
         }

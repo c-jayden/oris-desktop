@@ -172,9 +172,11 @@ fn build_windows() {
         .include(tauri_dir.join("native"));
     for file in [
         "FaceBridge.cpp",
+        "WindowsAudio.cpp",
         "WindowsBridge.cpp",
         "WindowsCamera.cpp",
         "WindowsNotifications.cpp",
+        "WindowsOverlay.cpp",
     ] {
         println!("cargo:rerun-if-changed=../../native/{file}");
         bridge.file(tauri_dir.join("native").join(file));
@@ -196,6 +198,10 @@ fn build_windows() {
     }
     for library in [
         "user32",
+        "gdi32",
+        "dwmapi",
+        "advapi32",
+        "propsys",
         "wtsapi32",
         "crypt32",
         "ole32",

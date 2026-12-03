@@ -356,6 +356,8 @@ pub fn open_settings(pane: &str) -> Result<(), String> {
                 "ms-settings:privacy-notifications"
             }
             "microphone" => "ms-settings:privacy-microphone",
+            "focus" => "ms-settings:quiethours",
+            "calendar" => "ms-settings:privacy-calendar",
             "accessibility" | "input_monitoring" => "ms-settings:easeofaccess",
             _ => return Err("Unknown Windows settings pane".into()),
         };
@@ -495,7 +497,7 @@ pub fn request_notification_permission() -> Result<(), String> {
     Err("Notification listening is unsupported on this platform".into())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn show_code_alert(
     id: &str,
     source: &str,
@@ -503,15 +505,39 @@ pub fn show_code_alert(
     code: &str,
     expires_at: i64,
 ) -> Result<(), String> {
-    unsafe extern "C" {
-        fn oris_code_alert_present(payload: *const std::ffi::c_char) -> i32;
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn oris_code_alert_present(payload: *const std::ffi::c_char) -> i32;
+        }
+        let payload = serde_json::json!({"id":id,"source":source,"subject":subject,"code":code,"expires_at":expires_at}).to_string();
+        let payload = std::ffi::CString::new(payload).map_err(|_| "验证码提醒格式无效")?;
+        if unsafe { oris_code_alert_present(payload.as_ptr()) } == 1 {
+            Ok(())
+        } else {
+            Err("验证码提醒未展示".into())
+        }
     }
-    let payload=serde_json::json!({"id":id,"source":source,"subject":subject,"code":code,"expires_at":expires_at}).to_string();
-    let payload = std::ffi::CString::new(payload).map_err(|_| "验证码提醒格式无效")?;
-    if unsafe { oris_code_alert_present(payload.as_ptr()) } == 1 {
-        Ok(())
-    } else {
-        Err("验证码提醒未展示".into())
+    #[cfg(target_os = "windows")]
+    {
+        let id = std::ffi::CString::new(id).map_err(|_| "验证码提醒格式无效")?;
+        let source = std::ffi::CString::new(source).map_err(|_| "验证码提醒格式无效")?;
+        let subject = std::ffi::CString::new(subject).map_err(|_| "验证码提醒格式无效")?;
+        let code = std::ffi::CString::new(code).map_err(|_| "验证码提醒格式无效")?;
+        if unsafe {
+            super::windows::ffi::oris_win_code_alert_present(
+                id.as_ptr(),
+                source.as_ptr(),
+                subject.as_ptr(),
+                code.as_ptr(),
+                expires_at,
+            )
+        } == 1
+        {
+            Ok(())
+        } else {
+            Err("验证码提醒未展示".into())
+        }
     }
 }
 
@@ -524,7 +550,11 @@ pub fn set_sms_codes_allowed(allowed: bool) {
         }
         oris_code_alert_set_sms_allowed(i32::from(allowed));
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    unsafe {
+        super::windows::ffi::oris_win_code_alert_set_sms_allowed(i32::from(allowed));
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = allowed;
 }
 
@@ -542,12 +572,48 @@ pub fn set_ui_language(language: &str) {
             oris_ui_set_language(payload.as_ptr());
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        use crate::domain::ui_language::text;
+        let to_c = |s: String| std::ffi::CString::new(s).unwrap_or_default();
+        let skip = to_c(text(language, "跳过", &[]));
+        let handled = to_c(text(language, "已处理", &[]));
+        let snooze = to_c(text(language, "延后 10 分钟", &[]));
+        let close_tip = to_c(text(language, "关闭", &[]));
+        let copy_btn = to_c(text(language, "复制", &[]));
+        let copied = to_c(text(language, "已复制到剪贴板", &[]));
+        let failed = to_c(text(language, "复制失败，请重试", &[]));
+        let (prefix, suffix) = if language == "en" {
+            ("From ", " · Verification code")
+        } else {
+            ("来自 ", " · 验证码")
+        };
+        let prefix = to_c(prefix.into());
+        let suffix = to_c(suffix.into());
+        let default_source = to_c(text(language, "邮件", &[]));
+        let default_purpose = to_c(text(language, "身份验证", &[]));
+        unsafe {
+            super::windows::ffi::oris_win_overlay_set_labels(
+                skip.as_ptr(),
+                handled.as_ptr(),
+                snooze.as_ptr(),
+                close_tip.as_ptr(),
+                copy_btn.as_ptr(),
+                copied.as_ptr(),
+                failed.as_ptr(),
+                prefix.as_ptr(),
+                suffix.as_ptr(),
+                default_source.as_ptr(),
+                default_purpose.as_ptr(),
+            );
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = language;
 }
 
 pub fn captions_supported() -> bool {
-    cfg!(target_os = "macos")
+    cfg!(any(target_os = "macos", target_os = "windows"))
 }
 
 /// Detect whether the selected output device (`"default"` or an explicit device name)
@@ -568,7 +634,18 @@ pub fn output_device_builtin_state(device_name: &str) -> Option<bool> {
             _ => None,
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let Ok(cstr) = std::ffi::CString::new(device_name) else {
+            return None;
+        };
+        match unsafe { super::windows::ffi::oris_win_output_device_builtin_state(cstr.as_ptr()) } {
+            1 => Some(true),
+            0 => Some(false),
+            _ => None,
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = device_name;
         None
@@ -604,7 +681,32 @@ pub fn show_caption(
         }
         false
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let Ok(id) = std::ffi::CString::new(id) else {
+            return false;
+        };
+        let Ok(source) = std::ffi::CString::new(source) else {
+            return false;
+        };
+        let Ok(text) = std::ffi::CString::new(text) else {
+            return false;
+        };
+        let notice_c = notice.and_then(|v| std::ffi::CString::new(v).ok());
+        let notice_ptr = notice_c.as_ref().map_or(std::ptr::null(), |v| v.as_ptr());
+        unsafe {
+            super::windows::ffi::oris_win_caption_present(
+                id.as_ptr(),
+                source.as_ptr(),
+                text.as_ptr(),
+                i32::from(subtitle_only),
+                notice_ptr,
+                i32::from(is_reminder),
+                duration_ms,
+            ) == 1
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (
             id,
@@ -627,19 +729,37 @@ pub fn hide_caption() {
         }
         oris_caption_hide();
     }
+    #[cfg(target_os = "windows")]
+    unsafe {
+        super::windows::ffi::oris_win_caption_hide();
+    }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_os = "windows")]
+pub fn hide_code_alert() {
+    unsafe {
+        super::windows::ffi::oris_win_code_alert_hide();
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn set_caption_action_callback(
     callback: Option<extern "C" fn(*const std::ffi::c_char, *const std::ffi::c_char)>,
 ) {
-    unsafe extern "C" {
-        fn oris_caption_set_action_callback(
-            callback: Option<extern "C" fn(*const std::ffi::c_char, *const std::ffi::c_char)>,
-        );
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn oris_caption_set_action_callback(
+                callback: Option<extern "C" fn(*const std::ffi::c_char, *const std::ffi::c_char)>,
+            );
+        }
+        unsafe {
+            oris_caption_set_action_callback(callback);
+        }
     }
+    #[cfg(target_os = "windows")]
     unsafe {
-        oris_caption_set_action_callback(callback);
+        super::windows::ffi::oris_win_caption_set_action_callback(callback);
     }
 }
 

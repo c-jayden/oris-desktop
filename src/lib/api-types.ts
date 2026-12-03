@@ -200,6 +200,7 @@ export interface Settings {
   respect_system_focus?: boolean
   require_headphones?: boolean
   calendar_enabled?: boolean
+  calendar_ics_url?: string
   calendar_meeting_guard?: boolean
   calendar_pre_meeting_minutes?: number
   morning_briefing_enabled?: boolean

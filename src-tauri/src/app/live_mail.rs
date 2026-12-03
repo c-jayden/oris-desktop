@@ -9,7 +9,7 @@ use crate::{
 };
 use std::sync::Arc;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) fn dispatch_code_alert(
     core: &Arc<Core>,
     tag: &'static str,
@@ -190,7 +190,7 @@ pub async fn classify(
                 )
                 .await?;
             if let Some(code) = code {
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
                 {
                     dispatch_code_alert(
                         core,
@@ -202,7 +202,7 @@ pub async fn classify(
                         code.expires_at,
                     );
                 }
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(not(any(target_os = "macos", target_os = "windows")))]
                 {
                     let _ = code;
                     return Ok(notice(message, "收到验证码邮件，请在邮箱中查看。"));

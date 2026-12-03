@@ -11,7 +11,7 @@ pub use provider::{SpeechError, SpeechErrorKind, TtsProvider};
 #[allow(unused_imports)]
 pub use registry::{global_registry, TtsRegistry};
 
-use crate::domain::model::{Settings, SpeechSettings};
+use crate::domain::model::Settings;
 
 #[derive(Clone)]
 pub struct SpeechRequestAuth {
@@ -46,7 +46,7 @@ where
 }
 
 /// Capture an indivisible same-version `(settings, secret, account_fingerprint)` snapshot after
-/// verifying provider endpoint + bound credential origin.
+/// verifying provider registration, endpoint, and bound credential origin.
 pub fn build_speech_request_auth<F>(
     settings: &Settings,
     read_secret: F,
@@ -54,38 +54,54 @@ pub fn build_speech_request_auth<F>(
 where
     F: FnOnce(&str) -> Result<Option<String>, String>,
 {
-    let (endpoint_str, secret_slot, missing_msg) = if settings.speech.provider == "openai" {
-        let (url, slot) = openai::resolve_openai_target(settings)?;
+    build_speech_request_auth_for_registry(global_registry(), settings, read_secret)
+}
+
+pub fn build_speech_request_auth_for_registry<F>(
+    registry: &TtsRegistry,
+    settings: &Settings,
+    read_secret: F,
+) -> Result<SpeechRequestAuth, SpeechError>
+where
+    F: FnOnce(&str) -> Result<Option<String>, String>,
+{
+    if !registry.is_supported(&settings.speech.provider) {
+        return Err(SpeechError::config(format!(
+            "Unsupported speech provider: {}",
+            settings.speech.provider
+        )));
+    }
+    let (endpoint_key, secret) = if settings.speech.provider == "openai" {
+        let (_, slot) = openai::resolve_openai_target(settings)?;
         let msg = if settings.speech.openai.reuse_summary_credentials {
             "AI 摘要 API Key 尚未配置，无法复用给 OpenAI TTS"
         } else {
             "OpenAI TTS API Key 尚未配置"
         };
-        (url.to_string(), slot, msg)
-    } else if settings.speech.provider == "minimax" {
-        (
-            settings.speech.base_url.trim().to_owned(),
-            settings.speech.credential(),
-            "MiniMax API key is not configured",
-        )
-    } else {
-        return Err(SpeechError::config(format!(
-            "Unsupported speech provider: {}",
-            settings.speech.provider
-        )));
-    };
-    let secret = read_secret(secret_slot)
-        .map_err(SpeechError::config)?
-        .filter(|v| !v.trim().is_empty())
-        .ok_or_else(|| SpeechError::config(missing_msg))?;
-    let endpoint_key = if settings.speech.provider == "openai" {
-        if settings.speech.openai.reuse_summary_credentials {
-            settings.summary.base_url.trim()
+        let secret = read_secret(slot)
+            .map_err(SpeechError::config)?
+            .filter(|v| !v.trim().is_empty())
+            .ok_or_else(|| SpeechError::config(msg))?;
+        let ep = if settings.speech.openai.reuse_summary_credentials {
+            settings.summary.base_url.trim().to_owned()
         } else {
-            settings.speech.openai.base_url.trim()
-        }
+            settings.speech.openai.base_url.trim().to_owned()
+        };
+        (ep, secret)
+    } else if settings.speech.provider == "minimax" {
+        let secret = read_secret(settings.speech.credential())
+            .map_err(SpeechError::config)?
+            .filter(|v| !v.trim().is_empty())
+            .ok_or_else(|| SpeechError::config("MiniMax API key is not configured"))?;
+        (settings.speech.base_url.trim().to_owned(), secret)
     } else {
-        endpoint_str.as_str()
+        // Custom registered TtsProvider: freeze any optional credential managed under its slot
+        // and delegate actual synthesis/auth handling to the registered provider implementation.
+        let secret = read_secret(settings.speech.active_credential())
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        (settings.speech.base_url.trim().to_owned(), secret)
     };
     let account_fingerprint = crate::storage::db::token_hash(&format!(
         "{}:{}:{}",
@@ -105,24 +121,33 @@ pub async fn synthesize_with_auth(
     language: &str,
     text: &str,
 ) -> Result<Vec<u8>, SpeechError> {
-    match auth.settings.speech.provider.as_str() {
-        "openai" => {
-            openai::synthesize_openai_with_secret(&auth.settings, &auth.secret, language, text)
-                .await
-        }
-        "minimax" => {
-            minimax::synthesize_minimax_with_secret(
-                &auth.settings.speech,
-                &auth.secret,
-                language,
-                text,
-            )
-            .await
-        }
-        other => Err(SpeechError::config(format!(
-            "Unsupported speech provider: {other}"
-        ))),
-    }
+    global_registry()
+        .synthesize_with_auth(auth, language, text)
+        .await
+}
+
+pub async fn test_minimax_with_auth(
+    auth: &SpeechRequestAuth,
+    language: &str,
+) -> Result<String, String> {
+    let provider = global_registry()
+        .resolve("minimax")
+        .ok_or_else(|| "MiniMax TTS provider is not registered".to_string())?;
+    provider
+        .test_connection_with_secret(&auth.settings, &auth.secret, language)
+        .await
+}
+
+pub async fn test_openai_tts_with_auth(
+    auth: &SpeechRequestAuth,
+    language: &str,
+) -> Result<String, String> {
+    let provider = global_registry()
+        .resolve("openai")
+        .ok_or_else(|| "OpenAI TTS provider is not registered".to_string())?;
+    provider
+        .test_connection_with_secret(&auth.settings, &auth.secret, language)
+        .await
 }
 
 pub fn is_supported_provider(id: &str) -> bool {
@@ -138,26 +163,11 @@ pub async fn synthesize_for_settings(
     global_registry().synthesize(settings, language, text).await
 }
 
-pub async fn test_minimax(config: &SpeechSettings, language: &str) -> Result<String, String> {
-    let bytes = minimax::synthesize_minimax(config, language, "ORIS connection test.")
-        .await
-        .map_err(|error| error.message)?;
-    Ok(format!(
-        "MiniMax returned valid MP3 audio ({} bytes)",
-        bytes.len()
-    ))
-}
-
-pub async fn test_openai_tts(settings: &Settings, language: &str) -> Result<String, String> {
-    let provider = global_registry()
-        .resolve("openai")
-        .ok_or_else(|| "OpenAI TTS provider is not registered".to_string())?;
-    provider.test_connection(settings, language).await
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{minimax::*, openai::*, provider::*, registry::*};
+    use super::{
+        build_speech_request_auth_for_registry, minimax::*, openai::*, provider::*, registry::*,
+    };
     use crate::domain::model::Settings;
     use serde_json::json;
 
@@ -280,5 +290,29 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.kind, SpeechErrorKind::Configuration);
         assert!(err.message.contains("服务地址已更换"));
+    }
+
+    #[tokio::test]
+    async fn custom_tts_provider_works_through_production_auth_snapshot_and_dispatch() {
+        let mut registry = TtsRegistry::with_builtin_providers();
+        registry.register(Box::new(CustomMockTts));
+
+        let mut settings = Settings::default();
+        settings.speech.provider = "custom_mock".into();
+        let auth = build_speech_request_auth_for_registry(&registry, &settings, |_| Ok(None))
+            .expect("registered custom TTS provider must build SpeechRequestAuth");
+        let audio = registry
+            .synthesize_with_auth(&auth, "en", "hello")
+            .await
+            .expect("registered custom TTS provider must synthesize via synthesize_with_auth");
+        assert_eq!(audio, b"en:hello");
+
+        let mut unknown = Settings::default();
+        unknown.speech.provider = "not_registered".into();
+        let err = match build_speech_request_auth_for_registry(&registry, &unknown, |_| Ok(None)) {
+            Ok(_) => panic!("unregistered provider must fail cleanly"),
+            Err(err) => err,
+        };
+        assert_eq!(err.kind, SpeechErrorKind::Configuration);
     }
 }

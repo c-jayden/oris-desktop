@@ -127,9 +127,7 @@ pub(super) fn spawn_next_part_prefetch(
             drop(guard);
             return;
         };
-        if speech_auth.settings.output_language != settings.output_language
-            || speech_auth.account_fingerprint != expected_account_fp
-        {
+        if !super::speech_cache_scope_matches(&settings, &expected_account_fp, &speech_auth) {
             drop(guard);
             return;
         }

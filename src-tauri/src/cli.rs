@@ -464,6 +464,7 @@ pub fn run(arguments: Vec<String>) -> Result<(), String> {
                     if words[1] == "restart" {
                         crate::control::lifecycle::stop(&data).await?;
                     }
+                    start_options.forward_process_overrides = true;
                     crate::control::lifecycle::start(&data, start_options).await
                 }
             })?;

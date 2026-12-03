@@ -25,6 +25,18 @@ impl TtsProvider for OpenAiCompatibleProvider {
     ) -> SpeechFuture<'a> {
         Box::pin(async move { synthesize_openai(settings, language, text).await })
     }
+
+    fn synthesize_with_secret<'a>(
+        &'a self,
+        settings: &'a Settings,
+        secret: &'a str,
+        language: &'a str,
+        text: &'a str,
+    ) -> SpeechFuture<'a> {
+        Box::pin(
+            async move { synthesize_openai_with_secret(settings, secret, language, text).await },
+        )
+    }
 }
 
 pub(crate) fn openai_speech_endpoint(base: &str) -> Result<Url, String> {

@@ -17,8 +17,8 @@ use speech::speech_payload;
 pub use speech::synthesize_for_settings;
 pub use speech::{
     build_speech_request_auth, is_supported_provider as is_supported_speech_provider,
-    speech_account_fingerprint_with, synthesize_with_auth, test_minimax, test_openai_tts,
-    SpeechError, SpeechRequestAuth,
+    speech_account_fingerprint_with, synthesize_with_auth, test_minimax_with_auth,
+    test_openai_tts_with_auth, SpeechError, SpeechRequestAuth,
 };
 
 #[cfg(test)]
@@ -198,6 +198,7 @@ fn summary_inputs(events: &[EventRecord]) -> Vec<Value> {
 }
 
 // Send message text as data and request a small structured summary.
+#[cfg(test)]
 async fn request_summary(
     config: &SummarySettings,
     language: &str,
@@ -282,6 +283,28 @@ fn parse_summary(
     })
 }
 
+pub async fn test_summary_with_auth(
+    auth: &SummaryRequestAuth,
+    language: &str,
+) -> Result<String, String> {
+    let inputs = vec![json!({
+        "id": "oris-connection-test", "source": "ORIS local test",
+        "title": "Connection test", "body": "This is a test record. No user data is included."
+    })];
+    let allowed_ids: HashSet<String> = ["oris-connection-test".to_string()].into_iter().collect();
+    let mut instructions = crate::domain::spoken::policy([""], true);
+    instructions.push_str(crate::domain::spoken::language_policy(language));
+    instructions.push_str(crate::domain::spoken::style_policy(&auth.summary.style));
+    let content = content_json_with_auth(auth, instructions, json!({"events": inputs}))
+        .await
+        .map_err(|failure| failure.message)?;
+    let result = parse_summary(content, &allowed_ids, true)?;
+    crate::domain::spoken::validate_length(&result.text, language, 1)?;
+    log::info!("SUMMARY_TEST_OK valid_summary_with_source_id");
+    Ok("Summary provider returned a valid summary with its source ID".into())
+}
+
+#[cfg(test)]
 pub async fn test_summary(config: &SummarySettings, language: &str) -> Result<String, String> {
     request_summary(
         config,
@@ -346,10 +369,13 @@ where
     Some((fallback, fb_secret))
 }
 
-pub async fn test_summary_fallback(
+pub fn build_summary_fallback_test_auth<F>(
     config: &SummarySettings,
-    language: &str,
-) -> Result<String, String> {
+    read_secret: F,
+) -> Result<(SummarySettings, String), String>
+where
+    F: FnOnce(&str) -> Result<Option<String>, String>,
+{
     let Some((base_url, model, slot)) = config.fallback_target() else {
         return Err("请先开启回退模型并填写模型标识".into());
     };
@@ -362,8 +388,8 @@ pub async fn test_summary_fallback(
         config.bound_origin_for_slot(slot).map(str::to_owned)
     };
     check_summary_origin(bound.as_deref(), &base_url, "回退模型").map_err(|e| e.message)?;
-    let secret = get_secret(slot)
-        .map_err(|e| e.to_string())?
+    let secret = read_secret(slot)?
+        .filter(|v| !v.trim().is_empty())
         .ok_or_else(|| {
             if config.fallback_reuse_key {
                 "主 AI 摘要 API Key 尚未配置，无法复用给回退模型".to_string()
@@ -375,6 +401,14 @@ pub async fn test_summary_fallback(
     temp.base_url = base_url;
     temp.model = model;
     temp.fallback_enabled = false;
+    Ok((temp, secret))
+}
+
+pub async fn test_summary_fallback_with_auth(
+    temp: &SummarySettings,
+    secret: &str,
+    language: &str,
+) -> Result<String, String> {
     let prompt = format!(
         "{}{}{}",
         crate::domain::spoken::policy(["webhook"], true),
@@ -385,13 +419,22 @@ pub async fn test_summary_fallback(
         "id": "oris-connection-test", "source": "ORIS local test",
         "title": "Connection test", "body": "This is a test record. No user data is included."
     }]});
-    let content = content_json_attempt(&temp, &secret, prompt, &input, 512, "summary_fallback")
+    let content = content_json_attempt(temp, secret, prompt, &input, 512, "summary_fallback")
         .await
         .map_err(|failure| failure.message)?;
     let mut allowed = HashSet::new();
     allowed.insert("oris-connection-test".to_string());
     parse_summary(content, &allowed, true)?;
     Ok("Fallback summary provider returned a valid summary with its source ID".into())
+}
+
+#[cfg(test)]
+pub async fn test_summary_fallback(
+    config: &SummarySettings,
+    language: &str,
+) -> Result<String, String> {
+    let (temp, secret) = build_summary_fallback_test_auth(config, get_secret)?;
+    test_summary_fallback_with_auth(&temp, &secret, language).await
 }
 
 fn content_payload(

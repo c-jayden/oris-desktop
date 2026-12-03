@@ -582,6 +582,17 @@ impl Core {
         }
         Ok(auth)
     }
+    pub(crate) async fn snapshot_summary_fallback_test_auth(
+        &self,
+    ) -> Result<(SummarySettings, String, String), String> {
+        let _control = self.settings_control.lock().await;
+        let settings = self.settings.read().await.clone();
+        let (temp, secret) =
+            services::build_summary_fallback_test_auth(&settings.summary, |slot| {
+                self.read_managed_secret(slot)
+            })?;
+        Ok((temp, secret, settings.output_language))
+    }
     /// Compute a synchronized TTS account fingerprint under `settings_control`.
     pub(crate) async fn speech_account_fingerprint(&self) -> String {
         let _control = self.settings_control.lock().await;

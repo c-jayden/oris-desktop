@@ -148,6 +148,46 @@ pub async fn run(core: Arc<Core>) {
         tokio::select! {_=core.refresh_changed.notified()=>{},_=tokio::time::sleep(Duration::from_secs(3))=>{}}
     }
 }
+pub(crate) async fn map_sms_analyze_outcome(
+    core: &Core,
+    batch_auth_fp: &str,
+    outcome: Result<
+        Result<Option<crate::domain::mail_review::Analysis>, services::MailAnalysisError>,
+        tokio::time::error::Elapsed,
+    >,
+) -> Result<Option<crate::domain::mail_review::Analysis>, PrepareFailure> {
+    match outcome {
+        Ok(Ok(analysis)) => Ok(analysis),
+        Ok(Err(error)) => {
+            // If the user switched AI provider/key while this request was in flight, treat
+            // the stale provider's failure as retryable instead of permanently dropping the SMS.
+            if core.summary_auth_fingerprint().await != batch_auth_fp {
+                return Err(PrepareFailure::RetryLater);
+            }
+            Err(PrepareFailure::Failed(if error.content {
+                "短信分类结果格式或原文依据无效".to_string()
+            } else {
+                match error.failure.kind {
+                    crate::domain::summary_retry::FailureKind::Authentication => {
+                        "短信分类服务认证失败"
+                    }
+                    crate::domain::summary_retry::FailureKind::RateLimited => {
+                        "短信分类服务额度不足或请求过频"
+                    }
+                    _ => "短信分类服务暂不可用，请检查配置与连接",
+                }
+                .to_string()
+            }))
+        }
+        Err(_) => {
+            if core.summary_auth_fingerprint().await != batch_auth_fp {
+                return Err(PrepareFailure::RetryLater);
+            }
+            Err(PrepareFailure::Failed("短信分类超时".to_string()))
+        }
+    }
+}
+
 async fn tick(core: &Arc<Core>, source: &Source) -> Result<(), String> {
     let Some(path) = sms::database_path() else {
         status(core, Some(source), sms::access_status()).await;
@@ -207,28 +247,12 @@ async fn tick(core: &Arc<Core>, source: &Source) -> Result<(), String> {
                 .snapshot_summary_auth(Some(&batch_auth_fp))
                 .await
                 .map_err(|_| PrepareFailure::RetryLater)?;
-            tokio::time::timeout(
+            let outcome = tokio::time::timeout(
                 Duration::from_secs(20),
                 services::analyze_sms_with_auth(&auth, &auth.output_language, &message, &topics),
             )
-            .await
-            .map_err(|_| PrepareFailure::Failed("短信分类超时".to_string()))?
-            .map_err(|error| {
-                PrepareFailure::Failed(if error.content {
-                    "短信分类结果格式或原文依据无效".to_string()
-                } else {
-                    match error.failure.kind {
-                        crate::domain::summary_retry::FailureKind::Authentication => {
-                            "短信分类服务认证失败"
-                        }
-                        crate::domain::summary_retry::FailureKind::RateLimited => {
-                            "短信分类服务额度不足或请求过频"
-                        }
-                        _ => "短信分类服务暂不可用，请检查配置与连接",
-                    }
-                    .to_string()
-                })
-            })
+            .await;
+            map_sms_analyze_outcome(core, &batch_auth_fp, outcome).await
         })
         .await?
         {

@@ -17,6 +17,7 @@ pub struct StartOptions {
     pub gui_app: Option<PathBuf>,
     pub no_workers: bool,
     pub platform_ui: bool,
+    pub forward_process_overrides: bool,
 }
 
 #[cfg(any(unix, all(windows, feature = "isolated-release")))]
@@ -157,6 +158,9 @@ pub async fn start(directory: &Path, options: StartOptions) -> Result<Value, Str
         .open(directory.join("logs/service-process.log"))
         .map_err(|_| "Cannot open private Service process log")?;
     let mut command = spec.command()?;
+    if options.forward_process_overrides {
+        launch::forward_supported_process_overrides(&mut command);
+    }
     #[cfg(all(target_os = "macos", feature = "isolated-release"))]
     let no_workers = options.no_workers || bound.as_ref().is_some_and(|binding| !binding.workers);
     #[cfg(not(all(target_os = "macos", feature = "isolated-release")))]

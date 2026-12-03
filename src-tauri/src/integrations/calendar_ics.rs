@@ -547,13 +547,12 @@ fn filter_bysetpos<T: Copy>(items: &[T], bysetpos: Option<&[i32]>) -> Vec<T> {
     picked.into_iter().map(|i| items[i]).collect()
 }
 
-fn monthly_period_dates(
+fn monthly_candidate_dates(
     year: i32,
     month: u32,
     origin_day: u32,
     bydays: Option<&[ByDayRule]>,
     bymonthdays: Option<&[i32]>,
-    bysetpos: Option<&[i32]>,
 ) -> Vec<NaiveDate> {
     let dim = days_in_month(year, month);
     let mut matched = Vec::new();
@@ -564,6 +563,18 @@ fn monthly_period_dates(
             }
         }
     }
+    matched
+}
+
+fn monthly_period_dates(
+    year: i32,
+    month: u32,
+    origin_day: u32,
+    bydays: Option<&[ByDayRule]>,
+    bymonthdays: Option<&[i32]>,
+    bysetpos: Option<&[i32]>,
+) -> Vec<NaiveDate> {
+    let matched = monthly_candidate_dates(year, month, origin_day, bydays, bymonthdays);
     filter_bysetpos(&matched, bysetpos)
 }
 
@@ -637,29 +648,49 @@ fn expand_rrule_on_date(
     let until = parts
         .get("UNTIL")
         .and_then(|raw| parse_ics_time("", raw, local_offset));
-    let within_until = |dt: DateTime<Utc>| match until {
+    let within_until = |date: NaiveDate, dt: DateTime<Utc>| match until {
         None => true,
         Some(ParsedTime::Instant { utc: until_utc, .. }) => dt <= until_utc,
-        Some(ParsedTime::AllDay(until_date)) => candidate <= until_date,
+        Some(ParsedTime::AllDay(until_date)) => date <= until_date,
     };
+    let interval = parts
+        .get("INTERVAL")
+        .and_then(|s| s.parse::<i64>().ok())
+        .filter(|v| *v >= 1)
+        .unwrap_or(1);
+    let count_limit = parts.get("COUNT").and_then(|s| s.parse::<i64>().ok());
+    if count_limit.is_some_and(|c| c <= 0) {
+        return Vec::new();
+    }
+    let byday_rules: Option<Vec<ByDayRule>> = parts
+        .get("BYDAY")
+        .map(|raw| raw.split(',').filter_map(parse_byday_rule).collect());
+    let bymonthdays: Option<Vec<i32>> = parts.get("BYMONTHDAY").map(|raw| {
+        raw.split(',')
+            .filter_map(|s| s.trim().parse::<i32>().ok())
+            .filter(|&d| d != 0 && (-31..=31).contains(&d))
+            .collect()
+    });
+    let bysetpos: Option<Vec<i32>> = parts.get("BYSETPOS").map(|raw| {
+        raw.split(',')
+            .filter_map(|s| s.trim().parse::<i32>().ok())
+            .filter(|&p| p != 0 && (-366..=366).contains(&p))
+            .collect()
+    });
+    let wkst = parts
+        .get("WKST")
+        .and_then(|s| parse_weekday_only(s))
+        .unwrap_or(Weekday::Mon);
+    let has_time_parts = parts.contains_key("BYHOUR")
+        || parts.contains_key("BYMINUTE")
+        || parts.contains_key("BYSECOND");
+    let has_bysetpos = bysetpos.as_ref().is_some_and(|p| !p.is_empty());
 
     if freq == "DAILY" {
-        let interval = parts
-            .get("INTERVAL")
-            .and_then(|s| s.parse::<i64>().ok())
-            .filter(|v| *v >= 1)
-            .unwrap_or(1);
         let days_diff = (candidate - origin_date).num_days();
         if days_diff % interval != 0 {
             return Vec::new();
         }
-        let count_limit = parts.get("COUNT").and_then(|s| s.parse::<i64>().ok());
-        if count_limit.is_some_and(|c| c <= 0) {
-            return Vec::new();
-        }
-        let byday_rules: Option<Vec<ByDayRule>> = parts
-            .get("BYDAY")
-            .map(|raw| raw.split(',').filter_map(parse_byday_rule).collect());
         let allowed_days: Vec<Weekday> = byday_rules
             .as_ref()
             .map(|rules| rules.iter().map(|r| r.weekday).collect())
@@ -667,16 +698,10 @@ fn expand_rrule_on_date(
         if !allowed_days.is_empty() && !allowed_days.contains(&candidate.weekday()) {
             return Vec::new();
         }
-        let bysetpos: Option<Vec<i32>> = parts.get("BYSETPOS").map(|raw| {
-            raw.split(',')
-                .filter_map(|s| s.trim().parse::<i32>().ok())
-                .filter(|&p| p != 0 && (-366..=366).contains(&p))
-                .collect()
-        });
         let day_times = expand_day_times(start_time, candidate, &parts, local_offset);
         let picked: Vec<DateTime<Utc>> = filter_bysetpos(&day_times, bysetpos.as_deref())
             .into_iter()
-            .filter(|&dt| dt >= start_utc && within_until(dt))
+            .filter(|&dt| dt >= start_utc && within_until(candidate, dt))
             .collect();
         if picked.is_empty() {
             return Vec::new();
@@ -729,13 +754,213 @@ fn expand_rrule_on_date(
         return picked.into_iter().take(remaining).collect();
     }
 
-    if !rrule_matches_date(rrule, start_time, candidate, local_offset) {
-        return Vec::new();
+    if freq == "WEEKLY" {
+        let origin_week = week_start_date(origin_date, wkst);
+        let candidate_week = week_start_date(candidate, wkst);
+        let weeks_diff = (candidate_week - origin_week).num_days() / 7;
+        if weeks_diff < 0 || weeks_diff % interval != 0 {
+            return Vec::new();
+        }
+        let mut allowed: Vec<Weekday> = byday_rules
+            .as_ref()
+            .filter(|v| !v.is_empty())
+            .map(|rules| {
+                let mut days: Vec<Weekday> = rules.iter().map(|r| r.weekday).collect();
+                days.sort_by_key(|&d| wkst_offset(d, wkst));
+                days.dedup();
+                days
+            })
+            .unwrap_or_else(|| vec![origin_date.weekday()]);
+        if allowed.is_empty() {
+            allowed.push(origin_date.weekday());
+        }
+        let expand_week = |week_start: NaiveDate, is_origin_week: bool| {
+            let mut raw: Vec<(NaiveDate, DateTime<Utc>)> = Vec::new();
+            for &wd in &allowed {
+                let Some(d) =
+                    week_start.checked_add_signed(ChronoDuration::days(wkst_offset(wd, wkst)))
+                else {
+                    continue;
+                };
+                for dt in expand_day_times(start_time, d, &parts, local_offset) {
+                    raw.push((d, dt));
+                    if raw.len() >= 4096 {
+                        break;
+                    }
+                }
+                if raw.len() >= 4096 {
+                    break;
+                }
+            }
+            raw.sort_by_key(|&(d, dt)| (dt, d));
+            raw.dedup();
+            let mut picked: Vec<(NaiveDate, DateTime<Utc>)> =
+                filter_bysetpos(&raw, bysetpos.as_deref())
+                    .into_iter()
+                    .filter(|&(_, dt)| dt >= start_utc)
+                    .collect();
+            if is_origin_week
+                && !has_time_parts
+                && !has_bysetpos
+                && !picked.iter().any(|&(_, dt)| dt == start_utc)
+            {
+                picked.push((origin_date, start_utc));
+                picked.sort_by_key(|&(d, dt)| (dt, d));
+            }
+            picked
+        };
+        let period_index = weeks_diff / interval;
+        let cand_instances = expand_week(candidate_week, period_index == 0);
+        if !cand_instances.iter().any(|&(d, _)| d == candidate) {
+            return Vec::new();
+        }
+        let Some(count) = count_limit else {
+            return cand_instances
+                .into_iter()
+                .filter(|&(d, dt)| d == candidate && within_until(d, dt))
+                .map(|(_, dt)| dt)
+                .collect();
+        };
+        let prior_before_week = if period_index == 0 {
+            0i64
+        } else if period_index <= 1040 {
+            let mut seen = 0i64;
+            for step in 0..period_index {
+                let Some(offset_weeks) = step.checked_mul(interval) else {
+                    return Vec::new();
+                };
+                let Some(w_start) =
+                    origin_week.checked_add_signed(ChronoDuration::weeks(offset_weeks))
+                else {
+                    return Vec::new();
+                };
+                seen = seen.saturating_add(expand_week(w_start, step == 0).len() as i64);
+                if seen >= count {
+                    return Vec::new();
+                }
+            }
+            seen
+        } else {
+            let week0_count = expand_week(origin_week, true).len() as i64;
+            let per_week = cand_instances.len() as i64;
+            week0_count.saturating_add((period_index - 1).saturating_mul(per_week))
+        };
+        if prior_before_week >= count {
+            return Vec::new();
+        }
+        let mut seen = prior_before_week;
+        let mut out = Vec::new();
+        for (d, dt) in cand_instances {
+            seen += 1;
+            if seen > count {
+                break;
+            }
+            if d == candidate && within_until(d, dt) {
+                out.push(dt);
+            }
+        }
+        return out;
     }
-    expand_day_times(start_time, candidate, &parts, local_offset)
-        .into_iter()
-        .filter(|&dt| dt >= start_utc && within_until(dt))
-        .collect()
+
+    if freq == "MONTHLY" {
+        let months_diff = (candidate.year() - origin_date.year()) as i64 * 12
+            + (candidate.month() as i64 - origin_date.month() as i64);
+        if months_diff < 0 || months_diff % interval != 0 {
+            return Vec::new();
+        }
+        let expand_month = |year: i32, month: u32, is_origin_month: bool| {
+            let dates = monthly_candidate_dates(
+                year,
+                month,
+                origin_date.day(),
+                byday_rules.as_deref(),
+                bymonthdays.as_deref(),
+            );
+            let mut raw: Vec<(NaiveDate, DateTime<Utc>)> = Vec::new();
+            for d in dates {
+                for dt in expand_day_times(start_time, d, &parts, local_offset) {
+                    raw.push((d, dt));
+                    if raw.len() >= 4096 {
+                        break;
+                    }
+                }
+                if raw.len() >= 4096 {
+                    break;
+                }
+            }
+            raw.sort_by_key(|&(d, dt)| (dt, d));
+            raw.dedup();
+            let mut picked: Vec<(NaiveDate, DateTime<Utc>)> =
+                filter_bysetpos(&raw, bysetpos.as_deref())
+                    .into_iter()
+                    .filter(|&(_, dt)| dt >= start_utc)
+                    .collect();
+            if is_origin_month
+                && !has_time_parts
+                && !has_bysetpos
+                && !picked.iter().any(|&(_, dt)| dt == start_utc)
+            {
+                picked.push((origin_date, start_utc));
+                picked.sort_by_key(|&(d, dt)| (dt, d));
+            }
+            picked
+        };
+        let period_index = months_diff / interval;
+        let cand_instances = expand_month(candidate.year(), candidate.month(), period_index == 0);
+        if !cand_instances.iter().any(|&(d, _)| d == candidate) {
+            return Vec::new();
+        }
+        let Some(count) = count_limit else {
+            return cand_instances
+                .into_iter()
+                .filter(|&(d, dt)| d == candidate && within_until(d, dt))
+                .map(|(_, dt)| dt)
+                .collect();
+        };
+        let prior_before_month = if period_index == 0 {
+            0i64
+        } else if period_index <= 1200 {
+            let origin_total_m = origin_date.year() as i64 * 12 + (origin_date.month() as i64 - 1);
+            let mut seen = 0i64;
+            for step in 0..period_index {
+                let Some(offset_months) = step.checked_mul(interval) else {
+                    return Vec::new();
+                };
+                let Some(total_m) = origin_total_m.checked_add(offset_months) else {
+                    return Vec::new();
+                };
+                let year = total_m.div_euclid(12) as i32;
+                let month = (total_m.rem_euclid(12) + 1) as u32;
+                seen = seen.saturating_add(expand_month(year, month, step == 0).len() as i64);
+                if seen >= count {
+                    return Vec::new();
+                }
+            }
+            seen
+        } else {
+            let month0_count =
+                expand_month(origin_date.year(), origin_date.month(), true).len() as i64;
+            let per_month = cand_instances.len() as i64;
+            month0_count.saturating_add((period_index - 1).saturating_mul(per_month))
+        };
+        if prior_before_month >= count {
+            return Vec::new();
+        }
+        let mut seen = prior_before_month;
+        let mut out = Vec::new();
+        for (d, dt) in cand_instances {
+            seen += 1;
+            if seen > count {
+                break;
+            }
+            if d == candidate && within_until(d, dt) {
+                out.push(dt);
+            }
+        }
+        return out;
+    }
+
+    Vec::new()
 }
 
 fn rrule_matches_date(
@@ -1600,5 +1825,115 @@ mod tests {
                 .to_string();
             assert_eq!(hhmm, "17:00", "uid={uid} picked wrong slot");
         }
+    }
+
+    #[test]
+    fn weekly_and_monthly_rrule_expand_byhour_before_bysetpos_and_count() {
+        let ics = concat!(
+            "BEGIN:VCALENDAR\r\n",
+            "VERSION:2.0\r\n",
+            // 1. Weekly Monday 09:00 and 17:00, BYSETPOS=-1 -> ONLY 17:00 (on week 0 and later weeks)
+            "BEGIN:VEVENT\r\n",
+            "UID:weekly-multi-hour-pos-last\r\n",
+            "SUMMARY:Weekly Late Slot\r\n",
+            "DTSTART;TZID=Asia/Shanghai:20260406T090000\r\n",
+            "DURATION:PT30M\r\n",
+            "RRULE:FREQ=WEEKLY;BYDAY=MO;BYHOUR=9,17;BYSETPOS=-1\r\n",
+            "END:VEVENT\r\n",
+            // 2. Monthly 1st Monday 09:00 and 17:00, BYSETPOS=-1 -> ONLY 17:00
+            "BEGIN:VEVENT\r\n",
+            "UID:monthly-1mo-multi-hour-pos-last\r\n",
+            "SUMMARY:Monthly First Monday Late Slot\r\n",
+            "DTSTART;TZID=Asia/Shanghai:20260105T090000\r\n",
+            "DURATION:PT30M\r\n",
+            "RRULE:FREQ=MONTHLY;BYDAY=1MO;BYHOUR=9,17;BYSETPOS=-1\r\n",
+            "END:VEVENT\r\n",
+            // 3. Monthly all weekdays 09:00 and 17:00, BYSETPOS=-1 -> ONLY last weekday 17:00
+            "BEGIN:VEVENT\r\n",
+            "UID:monthly-weekdays-multi-hour-pos-last\r\n",
+            "SUMMARY:Month End Late Slot\r\n",
+            "DTSTART;TZID=Asia/Shanghai:20260101T090000\r\n",
+            "DURATION:PT30M\r\n",
+            "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=9,17;BYSETPOS=-1\r\n",
+            "END:VEVENT\r\n",
+            // 4. Weekly MO,WE BYHOUR=9,17 COUNT=3 -> Mon 09:00 (#1), Mon 17:00 (#2), Wed 09:00 (#3) ONLY
+            "BEGIN:VEVENT\r\n",
+            "UID:weekly-multi-hour-count3\r\n",
+            "SUMMARY:Three Multi-Hour Slots\r\n",
+            "DTSTART;TZID=Asia/Shanghai:20260601T090000\r\n",
+            "DURATION:PT30M\r\n",
+            "RRULE:FREQ=WEEKLY;BYDAY=MO,WE;BYHOUR=9,17;COUNT=3\r\n",
+            "END:VEVENT\r\n",
+            "END:VCALENDAR\r\n",
+        );
+
+        let shanghai = FixedOffset::east_opt(8 * 3600).unwrap();
+        let hours_for = |date: NaiveDate, uid: &str| -> Vec<String> {
+            parse_ics_today(ics, date, shanghai, 0)
+                .into_iter()
+                .filter(|e| e.id == uid)
+                .map(|e| {
+                    shanghai
+                        .timestamp_millis_opt(e.start_ms)
+                        .single()
+                        .unwrap()
+                        .format("%H:%M")
+                        .to_string()
+                })
+                .collect()
+        };
+
+        assert_eq!(
+            hours_for(
+                NaiveDate::from_ymd_opt(2026, 4, 6).unwrap(),
+                "weekly-multi-hour-pos-last"
+            ),
+            vec!["17:00"]
+        );
+        assert_eq!(
+            hours_for(
+                NaiveDate::from_ymd_opt(2026, 4, 13).unwrap(),
+                "weekly-multi-hour-pos-last"
+            ),
+            vec!["17:00"]
+        );
+        assert_eq!(
+            hours_for(
+                NaiveDate::from_ymd_opt(2026, 2, 2).unwrap(),
+                "monthly-1mo-multi-hour-pos-last"
+            ),
+            vec!["17:00"]
+        );
+        assert!(hours_for(
+            NaiveDate::from_ymd_opt(2026, 5, 28).unwrap(),
+            "monthly-weekdays-multi-hour-pos-last"
+        )
+        .is_empty());
+        assert_eq!(
+            hours_for(
+                NaiveDate::from_ymd_opt(2026, 5, 29).unwrap(),
+                "monthly-weekdays-multi-hour-pos-last"
+            ),
+            vec!["17:00"]
+        );
+        assert_eq!(
+            hours_for(
+                NaiveDate::from_ymd_opt(2026, 6, 1).unwrap(),
+                "weekly-multi-hour-count3"
+            ),
+            vec!["09:00", "17:00"]
+        );
+        assert_eq!(
+            hours_for(
+                NaiveDate::from_ymd_opt(2026, 6, 3).unwrap(),
+                "weekly-multi-hour-count3"
+            ),
+            vec!["09:00"]
+        );
+        assert!(hours_for(
+            NaiveDate::from_ymd_opt(2026, 6, 8).unwrap(),
+            "weekly-multi-hour-count3"
+        )
+        .is_empty());
     }
 }

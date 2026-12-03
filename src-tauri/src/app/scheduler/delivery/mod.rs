@@ -17,6 +17,17 @@ pub(super) fn speech_account_fingerprint(settings: &Settings) -> String {
     services::speech_account_fingerprint_with(settings, crate::storage::secrets::get_secret)
 }
 
+pub(crate) fn speech_cache_scope_matches(
+    expected_settings: &Settings,
+    expected_account_fp: &str,
+    live: &services::SpeechRequestAuth,
+) -> bool {
+    live.account_fingerprint == expected_account_fp
+        && live.settings.output_language == expected_settings.output_language
+        && serde_json::to_string(&live.settings.speech).ok()
+            == serde_json::to_string(&expected_settings.speech).ok()
+}
+
 fn source_allows_speech(source: &Source, kind: &str) -> bool {
     source.enabled
         && (!matches!(kind, "event" | "webhook_batch")
@@ -477,8 +488,12 @@ async fn delivery_tick(core: &Arc<Core>) -> Result<bool, String> {
                     return Ok(true);
                 }
             };
-            if speech_auth.settings.output_language != settings.output_language {
-                core.requeue_active("播报语言已更新，等待重新准备").await?;
+            if !speech_cache_scope_matches(&settings, &current_account_fp, &speech_auth) {
+                // Language, speech settings, or TTS account/gateway rotated while waiting on
+                // prefetch: requeue so the next tick regenerates `speech_key` and `part.key`
+                // instead of writing new audio under the previous configuration's cache key.
+                core.requeue_active("语音设置或凭据已更新，等待重新准备")
+                    .await?;
                 return Ok(true);
             }
             let attempted_account_fp = speech_auth.account_fingerprint.clone();

@@ -1145,3 +1145,179 @@ fn subtitle_teardown_never_clears_another_jobs_manual_grant() {
     crate::app::scheduler::release_subtitle_runtime(&mut rt, "subtitle-a", false);
     assert!(rt.manual_grant.is_none());
 }
+
+#[tokio::test]
+async fn test_connection_uses_synchronized_auth_snapshot_for_tts_and_fallback() {
+    use crate::app::core::Core;
+
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::new_for_test(dir.path()).await;
+    core.db
+        .write_provider_with_settings("summary", Some("summary-key-a".into()), None, None, None)
+        .await
+        .unwrap();
+    core.db
+        .write_provider_with_settings(
+            "summary_fallback",
+            Some("fallback-key-a".into()),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    {
+        let mut s = core.settings.write().await;
+        s.speech.provider = "openai".into();
+        s.speech.openai.reuse_summary_credentials = true;
+        s.summary.base_url = "https://gateway-b.example/v1".into();
+        s.summary.credential_origin = Some("https://gateway-a.example".into());
+        s.summary.fallback_enabled = true;
+        s.summary.fallback_reuse_key = false;
+        s.summary.fallback_base_url = "https://fallback-b.example/v1".into();
+        s.summary.fallback_model = "fallback-model".into();
+        s.summary.fallback_credential_origin = Some("https://fallback-a.example".into());
+    }
+
+    let tts_err = core
+        .test_connection("tts_openai", None)
+        .await
+        .expect_err("tts_openai test_connection must refuse cross-origin reused summary key");
+    assert!(tts_err.contains("已更换"), "tts_err={tts_err}");
+
+    let fb_err = core
+        .test_connection("summary_fallback", None)
+        .await
+        .expect_err("summary_fallback test_connection must refuse cross-origin fallback key");
+    assert!(fb_err.contains("已更换"), "fb_err={fb_err}");
+}
+
+#[tokio::test]
+async fn sms_inflight_failure_after_provider_switch_stays_retryable_instead_of_dropping() {
+    use crate::app::live_sms::{map_sms_analyze_outcome, prepare_with_retry, Prepared};
+    use crate::domain::mail_policy::Purpose;
+    use crate::domain::mail_review::Analysis;
+    use crate::domain::summary_retry::{FailureKind, SummaryFailure};
+    use crate::integrations::services::MailAnalysisError;
+    use crate::platform::sms::Message;
+
+    let dir = tempfile::tempdir().unwrap();
+    let core = crate::app::core::Core::new_for_test(dir.path()).await;
+    core.db
+        .write_provider_with_settings("summary", Some("key-a".into()), None, None, None)
+        .await
+        .unwrap();
+    let batch_auth_fp = core.summary_auth_fingerprint().await;
+
+    let source = crate::domain::model::Source {
+        id: "sms-source-inflight".into(),
+        name: "SMS".into(),
+        kind: "sms".into(),
+        enabled: true,
+        summary_enabled: true,
+        sensitivity: "normal".into(),
+        token_hint: None,
+        created_at: 1,
+        config: serde_json::json!({}),
+        revision: 0,
+    };
+    let message = Message {
+        guid: "sms-guid-inflight-rotate".into(),
+        sender: "Bank".into(),
+        service: "SMS".into(),
+        received_at: crate::domain::model::now_ms(),
+        body: "【银行】您的账单已出，请查收。".into(),
+    };
+
+    // Simulate an in-flight failure from provider A AFTER the user rotated to provider B key:
+    // `map_sms_analyze_outcome` must classify it as `RetryLater` so the SMS is NOT dropped!
+    let first = prepare_with_retry(&core.db, &source, &message, || async {
+        core.db
+            .write_provider_with_settings("summary", Some("key-b".into()), None, None, None)
+            .await
+            .unwrap();
+        let stale_err = MailAnalysisError {
+            message: "old provider 401".into(),
+            failure: SummaryFailure::new(FailureKind::Authentication, "old provider 401"),
+            content: false,
+        };
+        map_sms_analyze_outcome(&core, &batch_auth_fp, Ok(Err(stale_err))).await
+    })
+    .await
+    .unwrap();
+    assert!(matches!(first, Prepared::RetryLater));
+
+    // Next poll cycle MUST re-claim and classify the SMS (not treat it as Duplicate).
+    let second = prepare_with_retry(&core.db, &source, &message, || async {
+        Ok(Some(Analysis {
+            category: "important".into(),
+            summary: "银行账单已出，请查收。".into(),
+            reason: "银行账单通知".into(),
+            evidence: "账单已出".into(),
+            deadline: None,
+            basis: "body".into(),
+            output_language: "zh".into(),
+            fallback_reason: None,
+            purpose: Some(Purpose {
+                kind: "service_notice".into(),
+                substantive_notice: true,
+                evidence: "账单已出".into(),
+            }),
+            verification: None,
+            presentation: None,
+        }))
+    })
+    .await
+    .unwrap();
+    assert!(
+        matches!(second, Prepared::Classified(_)),
+        "SMS whose in-flight request failed during provider rotation must stay retryable"
+    );
+}
+
+#[tokio::test]
+async fn delivery_speech_cache_scope_rejects_mid_prefetch_account_or_voice_rotation() {
+    use crate::app::core::Core;
+
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::new_for_test(dir.path()).await;
+    core.db
+        .write_provider_with_settings("summary", Some("key-a".into()), None, None, None)
+        .await
+        .unwrap();
+    {
+        let mut s = core.settings.write().await;
+        s.speech.provider = "openai".into();
+        s.speech.openai.reuse_summary_credentials = true;
+        s.summary.base_url = "https://gateway-a.example/v1".into();
+        s.summary.credential_origin = Some("https://gateway-a.example".into());
+    }
+    let initial_settings = core.settings.read().await.clone();
+    let auth_a = core.snapshot_speech_auth().await.unwrap();
+    assert!(crate::app::scheduler::speech_cache_scope_matches(
+        &initial_settings,
+        &auth_a.account_fingerprint,
+        &auth_a,
+    ));
+
+    // 1. Account/gateway rotation invalidates cache scope so foreground retry requeues for a fresh key.
+    core.db
+        .write_provider_with_settings("summary", Some("key-b".into()), None, None, None)
+        .await
+        .unwrap();
+    let auth_b = core.snapshot_speech_auth().await.unwrap();
+    assert!(!crate::app::scheduler::speech_cache_scope_matches(
+        &initial_settings,
+        &auth_a.account_fingerprint,
+        &auth_b,
+    ));
+
+    // 2. Voice setting change under the same account also invalidates cache scope.
+    let mut auth_voice_changed = auth_a.clone();
+    auth_voice_changed.settings.speech.openai.instructions = "Speak faster.".into();
+    assert!(!crate::app::scheduler::speech_cache_scope_matches(
+        &initial_settings,
+        &auth_a.account_fingerprint,
+        &auth_voice_changed,
+    ));
+}

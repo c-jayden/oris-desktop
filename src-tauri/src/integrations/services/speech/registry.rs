@@ -1,7 +1,10 @@
 //! Registry of pluggable TTS providers (Registry pattern).
-#[cfg(test)]
-use super::provider::SpeechError;
-use super::{minimax::MiniMaxProvider, openai::OpenAiCompatibleProvider, provider::TtsProvider};
+use super::{
+    minimax::MiniMaxProvider,
+    openai::OpenAiCompatibleProvider,
+    provider::{SpeechError, TtsProvider},
+    SpeechRequestAuth,
+};
 #[cfg(test)]
 use crate::domain::model::Settings;
 use std::sync::OnceLock;
@@ -42,6 +45,25 @@ impl TtsRegistry {
 
     pub fn is_supported(&self, id: &str) -> bool {
         self.resolve(id).is_some()
+    }
+
+    pub async fn synthesize_with_auth(
+        &self,
+        auth: &SpeechRequestAuth,
+        language: &str,
+        text: &str,
+    ) -> Result<Vec<u8>, SpeechError> {
+        let provider = self
+            .resolve(&auth.settings.speech.provider)
+            .ok_or_else(|| {
+                SpeechError::config(format!(
+                    "Unsupported TTS provider: {}",
+                    auth.settings.speech.provider
+                ))
+            })?;
+        provider
+            .synthesize_with_secret(&auth.settings, &auth.secret, language, text)
+            .await
     }
 
     #[cfg(test)]

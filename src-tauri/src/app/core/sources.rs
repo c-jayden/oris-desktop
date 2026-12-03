@@ -457,34 +457,45 @@ impl Core {
                 .ok_or("Invalid preview ID")?;
             return self.voice_preview(id, site).await;
         }
-        let settings = self.settings.read().await.clone();
         match kind {
             "minimax_cn" | "minimax_global" | "minimax_original" => {
-                let mut candidate = settings.clone();
-                candidate.speech = settings
-                    .speech
-                    .for_site(kind.trim_start_matches("minimax_"))?;
-                let signature = voice_test_signature(&candidate);
+                let site = kind.trim_start_matches("minimax_").to_owned();
+                let auth = self
+                    .snapshot_speech_auth_with_transform(|s| {
+                        s.speech = s.speech.for_site(&site)?;
+                        s.speech.provider = "minimax".into();
+                        Ok(())
+                    })
+                    .await
+                    .map_err(|error| error.message)?;
+                let signature = voice_test_signature_with_secret(&auth.settings, &auth.secret);
                 let result =
-                    services::test_minimax(&candidate.speech, &candidate.output_language).await?;
+                    services::test_minimax_with_auth(&auth, &auth.settings.output_language).await?;
                 self.db
                     .set_meta(
-                        &format!("voice_site_test:{}", candidate.speech.credential()),
+                        &format!("voice_site_test:{}", auth.settings.speech.credential()),
                         &signature,
                     )
                     .await?;
                 Ok(result)
             }
             "minimax" => {
-                let signature = voice_test_signature(&settings);
+                let auth = self
+                    .snapshot_speech_auth_with_transform(|s| {
+                        s.speech.provider = "minimax".into();
+                        Ok(())
+                    })
+                    .await
+                    .map_err(|error| error.message)?;
+                let signature = voice_test_signature_with_secret(&auth.settings, &auth.secret);
                 let result =
-                    services::test_minimax(&settings.speech, &settings.output_language).await;
+                    services::test_minimax_with_auth(&auth, &auth.settings.output_language).await;
                 if result.is_ok() {
                     self.runtime.lock().await.tts_billing_blocked = None;
                 }
                 self.db
                     .set_meta(
-                        &format!("voice_site_test:{}", settings.speech.credential()),
+                        &format!("voice_site_test:{}", auth.settings.speech.credential()),
                         if result.is_ok() { &signature } else { "" },
                     )
                     .await?;
@@ -492,16 +503,32 @@ impl Core {
                 result
             }
             "tts_openai" => {
-                let result = services::test_openai_tts(&settings, &settings.output_language).await;
+                let auth = self
+                    .snapshot_speech_auth_with_transform(|s| {
+                        s.speech.provider = "openai".into();
+                        Ok(())
+                    })
+                    .await
+                    .map_err(|error| error.message)?;
+                let result =
+                    services::test_openai_tts_with_auth(&auth, &auth.settings.output_language)
+                        .await;
                 if result.is_ok() {
                     self.runtime.lock().await.tts_billing_blocked = None;
                 }
                 self.changed();
                 result
             }
-            "summary" => services::test_summary(&settings.summary, &settings.output_language).await,
+            "summary" => {
+                let auth = self
+                    .snapshot_summary_auth(None)
+                    .await
+                    .map_err(|error| error.message)?;
+                services::test_summary_with_auth(&auth, &auth.output_language).await
+            }
             "summary_fallback" => {
-                services::test_summary_fallback(&settings.summary, &settings.output_language).await
+                let (temp, secret, lang) = self.snapshot_summary_fallback_test_auth().await?;
+                services::test_summary_fallback_with_auth(&temp, &secret, &lang).await
             }
             "mail" => {
                 let s = self.db.source(&source_id.ok_or("缺少邮箱来源")?).await?;
@@ -522,11 +549,7 @@ impl Core {
     }
 }
 // Store hashes only. A changed credential or connection setting needs a new test.
-pub(super) fn voice_test_signature(settings: &Settings) -> String {
-    let secret = secrets::get_secret(settings.speech.active_credential())
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+pub(super) fn voice_test_signature_with_secret(settings: &Settings, secret: &str) -> String {
     let mut speech = settings.speech.clone();
     speech.original_endpoint = None;
     token_hash(&format!(
@@ -534,6 +557,13 @@ pub(super) fn voice_test_signature(settings: &Settings) -> String {
         serde_json::to_string(&speech).unwrap_or_default(),
         secret
     ))
+}
+pub(super) fn voice_test_signature(settings: &Settings) -> String {
+    let secret = secrets::get_secret(settings.speech.active_credential())
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    voice_test_signature_with_secret(settings, &secret)
 }
 pub(super) fn mail_test_signature(source: &Source) -> String {
     let config: MailConfig = serde_json::from_value(source.config.clone()).unwrap_or_default();

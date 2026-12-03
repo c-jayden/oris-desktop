@@ -29,6 +29,18 @@ impl TtsProvider for MiniMaxProvider {
     ) -> SpeechFuture<'a> {
         Box::pin(async move { synthesize_minimax(&settings.speech, language, text).await })
     }
+
+    fn synthesize_with_secret<'a>(
+        &'a self,
+        settings: &'a Settings,
+        secret: &'a str,
+        language: &'a str,
+        text: &'a str,
+    ) -> SpeechFuture<'a> {
+        Box::pin(async move {
+            synthesize_minimax_with_secret(&settings.speech, secret, language, text).await
+        })
+    }
 }
 
 pub(crate) async fn synthesize_minimax(

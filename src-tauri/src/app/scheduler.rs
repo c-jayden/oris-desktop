@@ -13,7 +13,9 @@ use delivery::delivery_loop;
 #[cfg(test)]
 use delivery::speech_with_welcome;
 #[cfg(test)]
-pub(crate) use delivery::{mark_subtitle_interrupted, release_subtitle_runtime};
+pub(crate) use delivery::{
+    mark_subtitle_interrupted, release_subtitle_runtime, speech_cache_scope_matches,
+};
 use mail_worker::mail_manager;
 use notification_worker::notification_loop;
 use presence::presence_loop;

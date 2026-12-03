@@ -68,7 +68,42 @@ pub trait TtsProvider: Send + Sync {
         text: &'a str,
     ) -> SpeechFuture<'a>;
 
+    /// Synthesize using a pre-validated, frozen `(settings, secret)` credential snapshot.
+    /// Built-in providers override this to avoid re-reading global secrets; custom third-party
+    /// providers automatically work through the default fallback to `synthesize`.
+    fn synthesize_with_secret<'a>(
+        &'a self,
+        settings: &'a Settings,
+        secret: &'a str,
+        language: &'a str,
+        text: &'a str,
+    ) -> SpeechFuture<'a> {
+        let _ = secret;
+        self.synthesize(settings, language, text)
+    }
+
+    /// Verify connectivity & audio validity with a pre-validated credential snapshot.
+    fn test_connection_with_secret<'a>(
+        &'a self,
+        settings: &'a Settings,
+        secret: &'a str,
+        language: &'a str,
+    ) -> TestFuture<'a> {
+        let name = self.display_name();
+        Box::pin(async move {
+            let bytes = self
+                .synthesize_with_secret(settings, secret, language, "ORIS connection test.")
+                .await
+                .map_err(|error| error.message)?;
+            Ok(format!(
+                "{name} returned valid MP3 audio ({} bytes)",
+                bytes.len()
+            ))
+        })
+    }
+
     /// Verify connectivity & audio validity with a short probe utterance.
+    #[cfg(test)]
     fn test_connection<'a>(&'a self, settings: &'a Settings, language: &'a str) -> TestFuture<'a> {
         let name = self.display_name();
         Box::pin(async move {

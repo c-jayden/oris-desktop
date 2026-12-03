@@ -1,0 +1,15 @@
+# Native macOS (Swift/OpenCV) and Windows (C++/OpenCV) bridge crate.
+# Isolated from `oris-desktop` so Rust business-logic edits, desktop feature toggles,
+# and ORIS_BUILD_ID changes never recompile Swift, C++, or OpenCV.
+[package]
+name = "oris-native-sys"
+version = "0.1.0"
+edition = "2021"
+links = "oris_native"
+
+[features]
+default = []
+isolated-release = []
+
+[build-dependencies]
+cc = "1"

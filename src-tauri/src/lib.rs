@@ -23,5 +23,6 @@ mod mcp;
 
 /// Build tooling can identify each executable without initializing user storage.
 pub fn runtime_identity(role: &str) -> serde_json::Value {
+    oris_native_sys::link_anchor();
     serde_json::json!({"product":"ORIS","role":role,"contract":1,"installation_contract":u8::from(cfg!(all(target_os="macos",feature="isolated-release"))),"package_version":env!("CARGO_PKG_VERSION"),"build_id":option_env!("ORIS_BUILD_ID").unwrap_or("development"),"standalone":cfg!(feature="isolated-release"),"desktop":cfg!(feature="desktop")})
 }

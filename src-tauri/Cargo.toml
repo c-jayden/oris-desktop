@@ -1,4 +1,8 @@
 # Rust dependencies and app build options. Runtime user settings live outside this file.
+[workspace]
+members = [".", "crates/oris-native-sys"]
+resolver = "2"
+
 [package]
 name = "oris-desktop"
 version = "0.1.0"
@@ -14,18 +18,18 @@ rust-version = "1.95"
 
 [lib]
 name = "oris_desktop_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2.6.3", features = [] }
-cc = "1"
 
 [features]
 default = ["desktop"]
 desktop = ["dep:tauri", "dep:tauri-plugin-log"]
-isolated-release = ["dep:toml"]
+isolated-release = ["dep:toml", "oris-native-sys/isolated-release"]
 
 [dependencies]
+oris-native-sys = { path = "crates/oris-native-sys" }
 serde_json = "1.0"
 toml = { version = "1.1.6", optional = true }
 serde = { version = "1.0", features = ["derive"] }
@@ -121,3 +125,23 @@ path = "src/bin/oris.rs"
 # Preserve the IMAP 2.x API while fixing deprecated expression-macro semicolons.
 [patch.crates-io]
 imap-proto = { path = "patches/imap-proto" }
+
+[profile.dev]
+# Line tables keep full backtraces while drastically cutting DWARF I/O and link time.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+# Third-party crates do not need full debug symbols during daily iteration.
+debug = 0
+
+[profile.test]
+debug = "line-tables-only"
+
+[profile.test.package."*"]
+debug = 0
+
+[profile.release]
+# Thin LTO + parallel codegen units cut release compile time 2-4x with <2% binary size impact.
+lto = "thin"
+codegen-units = 16
+strip = "symbols"

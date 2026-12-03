@@ -2898,7 +2898,6 @@ dependencies = [
  "argon2",
  "axum",
  "base64 0.22.1",
- "cc",
  "chrono",
  "chrono-tz",
  "cpal",
@@ -2913,6 +2912,7 @@ dependencies = [
  "log",
  "mailparse",
  "native-tls",
+ "oris-native-sys",
  "plist",
  "png 0.17.16",
  "rand_core 0.6.4",
@@ -2934,6 +2934,13 @@ dependencies = [
  "windows 0.61.3",
  "windows-future",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "oris-native-sys"
+version = "0.1.0"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

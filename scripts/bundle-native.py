@@ -103,10 +103,82 @@ def license_files(prefix: Path) -> list[Path]:
     return files
 
 
+def compute_cache_key(
+    libdir: Path,
+    architecture: str,
+    min_os: str,
+    seeds: list[Path],
+) -> str | None:
+    model_records = []
+    for filename, expected in sorted(MODELS.items()):
+        model = ROOT / "src-tauri/resources/models" / filename
+        if not model.is_file():
+            return None
+        st = model.stat()
+        model_records.append([filename, expected, st.st_size, st.st_mtime_ns])
+    seed_records = []
+    for seed in seeds:
+        if not seed.exists():
+            return None
+        resolved = seed.resolve()
+        if not resolved.is_file():
+            return None
+        st = resolved.stat()
+        seed_records.append([seed.name, str(resolved), st.st_size, st.st_mtime_ns])
+    payload = {
+        "version": 1,
+        "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "libdir": str(libdir.resolve()),
+        "architecture": architecture,
+        "min_os": min_os,
+        "signing_identity": os.environ.get("APPLE_SIGNING_IDENTITY", "-"),
+        "models": model_records,
+        "seeds": seed_records,
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def is_bundle_cached(output: Path, cache_key: str, seeds: list[Path]) -> bool:
+    manifest_path = output / "manifest.json"
+    if not manifest_path.is_file() or not (output / "licenses").is_dir():
+        return False
+    try:
+        existing = json.loads(manifest_path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return False
+    if existing.get("cache_key") != cache_key:
+        return False
+    libraries = existing.get("libraries")
+    if not isinstance(libraries, list) or not libraries:
+        return False
+    for entry in libraries:
+        name = entry.get("name") if isinstance(entry, dict) else None
+        if not name or not (output / name).is_file():
+            return False
+    for seed in seeds:
+        if not (output / seed.name).exists():
+            return False
+    return True
+
+
 # Validate model files and follow every required non-system library before copying anything.
 def bundle(
-    libdir: Path, output: Path, architecture: str, min_os: str, check_only: bool = False
+    libdir: Path,
+    output: Path,
+    architecture: str,
+    min_os: str,
+    check_only: bool = False,
+    force: bool = False,
 ) -> None:
+    seeds = [
+        libdir / f"libopencv_{name}.dylib"
+        for name in ("core", "imgproc", "dnn", "objdetect")
+    ]
+    cache_key = compute_cache_key(libdir, architecture, min_os, seeds)
+    if not force and cache_key and is_bundle_cached(output, cache_key, seeds):
+        return
     for filename, expected in MODELS.items():
         model = ROOT / "src-tauri/resources/models" / filename
         if (
@@ -114,10 +186,6 @@ def bundle(
             or hashlib.sha256(model.read_bytes()).hexdigest() != expected
         ):
             raise RuntimeError(f"Missing or modified official model: {model}")
-    seeds = [
-        libdir / f"libopencv_{name}.dylib"
-        for name in ("core", "imgproc", "dnn", "objdetect")
-    ]
     pending = [path.resolve(strict=True) for path in seeds]
     graph: dict[Path, list[tuple[str, Path]]] = {}
     names: dict[Path, str] = {}
@@ -170,6 +238,7 @@ def bundle(
     with tempfile.TemporaryDirectory(prefix="oris-native-") as temporary:
         stage = Path(temporary)
         manifest = {
+            "cache_key": cache_key,
             "architecture": architecture,
             "minimum_macos": ".".join(map(str, maximum_minimum)),
             "libraries": [],
@@ -275,7 +344,17 @@ if __name__ == "__main__":
         action="store_true",
         help="Inspect dependency closure without copying, patching, or signing libraries",
     )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Rebuild and re-sign native bundle even when cached manifest matches",
+    )
     args = parser.parse_args()
     bundle(
-        args.libdir, args.output, args.architecture, args.minimum_macos, args.check_only
+        args.libdir,
+        args.output,
+        args.architecture,
+        args.minimum_macos,
+        args.check_only,
+        args.force,
     )

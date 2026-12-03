@@ -1,0 +1,23 @@
+# Workspace Cargo configuration tuned for fast local iteration without requiring
+# external tools. Optional machine-local accelerators (sccache, wild/mold,
+# lld-link, nightly Cranelift) can be enabled in `~/.cargo/config.toml` or env:
+#
+#   # 1) Shared compilation cache across branches, worktrees & CI (brew install sccache):
+#   export RUSTC_WRAPPER=sccache
+#
+#   # 2) Faster Linux linker (install wild or mold) in ~/.cargo/config.toml:
+#   # [target.x86_64-unknown-linux-gnu]
+#   # rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+#
+#   # 3) Faster Windows MSVC linker (install llvm / lld-link):
+#   # [target.x86_64-pc-windows-msvc]
+#   # linker = "lld-link.exe"
+#
+#   # 4) Nightly Cranelift backend (local dev only; never use for release):
+#   # cargo +nightly check-core -Zcodegen-backend=cranelift
+
+[alias]
+check-core = "check --no-default-features --features isolated-release --lib"
+test-core = "test --no-default-features --features isolated-release --lib"
+clippy-core = "clippy --no-default-features --features isolated-release --lib --bins --tests -- -D warnings -A unknown-lints -A clippy::chunks_exact_to_as_chunks -A clippy::question_mark"
+timings = "check --no-default-features --features isolated-release --lib --timings"

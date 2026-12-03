@@ -27,7 +27,7 @@ function fixture(t, failure = "") {
     'export function signingIdentity() { return "fixture-signing-identity" }\n'
   )
   const record = `const fs=require('node:fs'), path=require('node:path');
-const log=(step)=>fs.appendFileSync(process.env.TEST_RELEASE_LOG,JSON.stringify({step,jobs:process.env.CARGO_BUILD_JOBS,incremental:process.env.CARGO_INCREMENTAL,target:process.env.CARGO_TARGET_DIR,unapprovedAppleOptions:Object.keys(process.env).some(name=>name.startsWith('APPLE_')&&name!=='APPLE_SIGNING_IDENTITY')})+'\\n');`
+const log=(step)=>fs.appendFileSync(process.env.TEST_RELEASE_LOG,JSON.stringify({step,jobs:process.env.CARGO_BUILD_JOBS,incremental:process.env.CARGO_INCREMENTAL,codegenUnits:process.env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS,target:process.env.CARGO_TARGET_DIR,unapprovedAppleOptions:Object.keys(process.env).some(name=>name.startsWith('APPLE_')&&name!=='APPLE_SIGNING_IDENTITY')})+'\\n');`
   fs.writeFileSync(
     path.join(scripts, "tauri.mjs"),
     `import { createRequire } from 'node:module'; const require=createRequire(import.meta.url); ${record}
@@ -50,7 +50,7 @@ log('tauri');fs.mkdirSync(path.join(process.env.CARGO_TARGET_DIR,'release/bundle
     `const args=process.argv.slice(2);
 if(args[0].endsWith('build_policy.py')){
  log('policy');if(process.env.TEST_RELEASE_FAILURE==='disk'){console.error('Build refused: fixture low disk');process.exit(1)}
- console.log(JSON.stringify({CARGO_BUILD_JOBS:'1',CARGO_INCREMENTAL:'0',CARGO_PROFILE_DEV_DEBUG:'0',CARGO_PROFILE_TEST_DEBUG:'0',RUST_TEST_THREADS:'1',CARGO_TARGET_DIR:path.join(process.env.TEST_RELEASE_ROOT,'src-tauri/target')}));
+ console.log(JSON.stringify({CARGO_BUILD_JOBS:'4',CARGO_INCREMENTAL:'1',CARGO_PROFILE_DEV_DEBUG:'line-tables-only',CARGO_PROFILE_TEST_DEBUG:'line-tables-only',RUST_TEST_THREADS:'4',CARGO_TARGET_DIR:path.join(process.env.TEST_RELEASE_ROOT,'src-tauri/target')}));
 }else{
  log('assemble');const value=flag=>args[args.indexOf(flag)+1];
  for(const flag of ['--service','--cli','--client-app'])if(!fs.existsSync(value(flag)))throw Error('Missing built role');
@@ -118,8 +118,9 @@ test(
       ]
     )
     for (const call of f.calls.filter((call) => call.step !== "policy")) {
-      assert.equal(call.jobs, "1")
+      assert.equal(call.jobs, "4")
       assert.equal(call.incremental, "0")
+      assert.equal(call.codegenUnits, "16")
       assert.equal(call.target, path.join(f.root, "src-tauri/target"))
       assert.equal(call.unapprovedAppleOptions, false)
     }

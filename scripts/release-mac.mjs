@@ -23,18 +23,24 @@ function buildPolicy() {
     throw new Error(
       policy.stderr?.trim() || "Could not verify build resource policy."
     )
-  return JSON.parse(policy.stdout)
+  const parsed = JSON.parse(policy.stdout)
+  // Release builds use thin LTO and do not benefit from incremental cache on disk.
+  parsed.CARGO_INCREMENTAL = "0"
+  return parsed
 }
 const buildEnvironment = buildPolicy()
 const parent = path.join(root, ".release-builds")
 fs.mkdirSync(parent, { recursive: true })
 const cache = path.join(root, "src-tauri/target")
+const boundedJobs = Number(buildEnvironment.CARGO_BUILD_JOBS)
 if (
   buildEnvironment.CARGO_TARGET_DIR !== cache ||
-  buildEnvironment.CARGO_BUILD_JOBS !== "1"
+  !Number.isInteger(boundedJobs) ||
+  boundedJobs < 1 ||
+  boundedJobs > 8
 )
   throw new Error(
-    "Release builds require the shared single-worker Cargo policy."
+    "Release builds require the shared bounded Cargo policy (1..=8 jobs)."
   )
 // Serialize release builds because their source snapshots share one Cargo output directory.
 const lock = path.join(parent, ".release-build.lock")
@@ -125,7 +131,7 @@ try {
     ORIS_BUILD_ID: path.basename(output),
     CARGO_TARGET_DIR: cache,
     CARGO_PROFILE_RELEASE_LTO: "thin",
-    CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1",
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16",
     CARGO_PROFILE_RELEASE_STRIP: "symbols",
     CARGO_PROFILE_RELEASE_DEBUG: "0",
   }
@@ -184,7 +190,7 @@ try {
         "--bin",
         "oris",
         "-j",
-        "1",
+        String(env.CARGO_BUILD_JOBS),
       ],
       {
         cwd: source,

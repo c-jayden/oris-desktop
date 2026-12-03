@@ -17,8 +17,63 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
+  CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
 
 jobs:
+  # Cheap path gate (1x Linux minutes) so frontend-only or docs-only commits
+  # skip expensive 10x macOS runners automatically.
+  changes:
+    name: Detect Changed Areas
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      macos: ${{ steps.filter.outputs.macos }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Classify changed paths
+        id: filter
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            FILES="$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" || true)"
+          else
+            BEFORE="${{ github.event.before }}"
+            if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+              FILES="src-tauri/Cargo.toml"
+            else
+              FILES="$(git diff --name-only "$BEFORE" "${{ github.sha }}" || true)"
+            fi
+          fi
+
+          if [ -z "$FILES" ]; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if printf '%s\n' "$FILES" | grep -Eq '^(src-tauri/|scripts/|\.github/workflows/ci\.yml$)'; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+          elif printf '%s\n' "$FILES" | grep -Eq '^package\.json$'; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "macos=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+            echo "macos=false" >> "$GITHUB_OUTPUT"
+          fi
+
   frontend:
     name: Frontend & Tooling
     runs-on: ubuntu-latest
@@ -51,52 +106,76 @@ jobs:
           pnpm test
           pnpm build
 
+  # Headless Rust verification runs on cheap 1x Linux runners (no WebKitGTK needed
+  # because `--no-default-features` excludes the Tauri desktop shell).
   rust-core:
     name: Rust Core (Linux)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Linux audio & Tauri dependencies
+      - name: Install minimal headless audio & TLS libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
+          sudo apt-get install -y --no-install-recommends \
             build-essential \
-            libxdo-dev \
-            libssl-dev \
             libasound2-dev \
-            pkg-config \
-            libayatana-appindicator3-dev \
-            librsvg2-dev
+            libssl-dev \
+            pkg-config
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
+
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
 
-      - name: Format, check & test
+      - name: Format, Clippy & headless unit tests
+        env:
+          RUSTC_WRAPPER: sccache
+          SCCACHE_GHA_ENABLED: "true"
         run: |
-          cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-          cargo check --manifest-path src-tauri/Cargo.toml --no-default-features --features isolated-release --lib
+          cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+          cargo clippy --manifest-path src-tauri/Cargo.toml --no-default-features --features isolated-release --lib --bins --tests -- -D warnings -A unknown-lints -A clippy::chunks_exact_to_as_chunks -A clippy::question_mark
           cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --features isolated-release --lib
+          sccache --show-stats
 
+  # macOS native verification (10x minutes) runs only when Rust/native/build files
+  # change, reuses cached Homebrew bottles + sccache, and uses ONE unified feature
+  # set (`--features isolated-release`) so dependencies never compile twice.
   rust-macos:
     name: Rust Native (macOS)
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
     runs-on: macos-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Cache Homebrew bottles
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/Homebrew
+          key: ${{ runner.os }}-${{ runner.arch }}-homebrew-opencv4-v1
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-homebrew-opencv4-
+
       - name: Install OpenCV 4
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
         run: brew install opencv@4
 
       - name: Setup Rust
@@ -104,13 +183,21 @@ jobs:
         with:
           components: clippy
 
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
 
-      - name: Test & Clippy (macOS)
+      - name: Test, Clippy & release script checks (macOS)
+        env:
+          RUSTC_WRAPPER: sccache
+          SCCACHE_GHA_ENABLED: "true"
         run: |
           export ORIS_OPENCV_PREFIX="$(brew --prefix opencv@4)"
-          cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --features isolated-release --lib
+          cargo test --manifest-path src-tauri/Cargo.toml --features isolated-release --lib
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features isolated-release -- -D warnings -A unknown-lints -A clippy::chunks_exact_to_as_chunks -A clippy::question_mark
+          node --test scripts/release-mac.check.mjs
+          sccache --show-stats

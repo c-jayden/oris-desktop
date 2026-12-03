@@ -709,15 +709,14 @@ Implementation references: Microsoft's [message-loop contract](https://learn.mic
 and [file sharing/access contract](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew).
 
 
-## Disk budget after the SSD exhaustion incident
+## Disk budget and compile-time optimization
 
-Do not run direct unrestricted Cargo builds for this task. Use
-`python3 scripts/cargo-low-disk.py build|check|test ...`. The wrapper and Windows
-check/build helpers now enforce one Cargo target directory at `src-tauri/target`,
-one build job/test thread, `CARGO_INCREMENTAL=0`, and zero dev/test debug symbols.
-They refuse to begin below 12 GiB free. This is a preflight budget, not a promise
-that an arbitrary compiler can never exceed it; observe disk use between phases.
-No build/test/download was started while applying this policy.
+Use `python3 scripts/cargo-low-disk.py build|check|test ...` (or the Cargo aliases in `src-tauri/.cargo/config.toml`: `cargo check-core`, `cargo test-core`, `cargo clippy-core`, `pnpm build:timings`). The shared policy in `scripts/build_policy.py` enforces one Cargo target directory at `src-tauri/target` and refuses to begin below 12 GiB free:
+
+- **Healthy disk (>= 20 GiB free)**: bounded parallel compilation (`2..=6` jobs based on CPU count, overridable via `ORIS_BUILD_JOBS`), `CARGO_INCREMENTAL=1` for dev/test (release builds always force `CARGO_INCREMENTAL=0`), `line-tables-only` debug symbols for workspace crates, `debug=0` for third-party crates, and automatic `RUSTC_WRAPPER=sccache` when `sccache` is on `PATH` (opt-out via `ORIS_DISABLE_SCCACHE=1`).
+- **Low disk (< 20 GiB free or `ORIS_LOW_DISK=1`)**: automatically falls back to conservative concurrency (`1..=2` jobs), `CARGO_INCREMENTAL=0`, and `debug=0`.
+- **Workspace isolation**: Swift/C++/OpenCV native compilation lives in `src-tauri/crates/oris-native-sys` (using `-Onone`/`-O0` in debug and `-O`/`-O2` in release) and `scripts/bundle-native.py` caches its manifest fingerprint, so Rust business-logic edits, `desktop` feature toggles, and `ORIS_BUILD_ID` changes never recompile Swift or re-sign OpenCV dylibs.
+- **CI cost control**: `.github/workflows/ci.yml` gates the 10x-cost `macos-latest` runner behind changed-path detection, caches Homebrew bottles + `sccache`, and avoids compiling duplicate feature graphs; full release packaging runs only on `v*` tags via `.github/workflows/release.yml`.
 
 Windows checkers no longer leave a target tree in each temporary harness. They
 remove the harness on exit, including failure, while saving a bounded `.log` next

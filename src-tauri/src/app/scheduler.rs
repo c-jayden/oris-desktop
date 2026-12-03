@@ -11,6 +11,8 @@ mod summary;
 mod translation;
 use delivery::delivery_loop;
 #[cfg(test)]
+pub(crate) use delivery::mark_subtitle_interrupted;
+#[cfg(test)]
 use delivery::speech_with_welcome;
 use mail_worker::mail_manager;
 use notification_worker::notification_loop;

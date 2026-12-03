@@ -217,8 +217,12 @@ export function SummarySettings() {
                   expected,
                   settings.base_url.trim()
                 )
-                if (result && secretRevision.current === expected)
+                if (result && secretRevision.current === expected) {
                   secretRevision.current = result.revision
+                }
+                if (result?.settings_revision !== undefined) {
+                  setDraftRevision(result.settings_revision)
+                }
               }
               if (!settings.fallback_reuse_key && fallbackSecret.trim()) {
                 const expected = fallbackSecretRevision.current
@@ -228,8 +232,12 @@ export function SummarySettings() {
                   expected,
                   effectiveFallbackUrl
                 )
-                if (result && fallbackSecretRevision.current === expected)
+                if (result && fallbackSecretRevision.current === expected) {
                   fallbackSecretRevision.current = result.revision
+                }
+                if (result?.settings_revision !== undefined) {
+                  setDraftRevision(result.settings_revision)
+                }
               }
             },
             t("摘要设置已保存")

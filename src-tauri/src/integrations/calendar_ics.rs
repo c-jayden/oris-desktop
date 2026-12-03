@@ -131,6 +131,7 @@ pub async fn fetch_today_events(raw_url: &str) -> Result<Vec<CalendarEvent>, Str
                 buf.extend_from_slice(&chunk);
             }
             let text = String::from_utf8_lossy(&buf).into_owned();
+            validate_ics_document(&text)?;
             if let Ok(mut guard) = cache().lock() {
                 *guard = Some(CachedIcs {
                     key,
@@ -149,6 +150,37 @@ pub async fn fetch_today_events(raw_url: &str) -> Result<Vec<CalendarEvent>, Str
         *now_local.offset(),
         now_local.timestamp_millis(),
     ))
+}
+
+/// Validate that the downloaded body is a well-formed RFC 5545 `VCALENDAR` container so
+/// HTTP 200 HTML login/error pages can never masquerade as a valid empty calendar and clear
+/// retained active meeting protection. Legitimate empty calendars (`BEGIN:VCALENDAR`..`END:VCALENDAR`
+/// with zero `VEVENT`s) remain accepted.
+pub fn validate_ics_document(ics: &str) -> Result<(), String> {
+    let cleaned = ics.strip_prefix('\u{feff}').unwrap_or(ics);
+    let mut saw_begin = false;
+    let mut saw_end = false;
+    for raw in cleaned.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !saw_begin {
+            if line.eq_ignore_ascii_case("BEGIN:VCALENDAR") {
+                saw_begin = true;
+            } else {
+                return Err("日历订阅返回的不是有效的 ICS（VCALENDAR）内容".into());
+            }
+        } else if line.eq_ignore_ascii_case("END:VCALENDAR") {
+            saw_end = true;
+            break;
+        }
+    }
+    if saw_begin && saw_end {
+        Ok(())
+    } else {
+        Err("日历订阅返回了不完整的 ICS（VCALENDAR）内容".into())
+    }
 }
 
 fn unfold_lines(ics: &str) -> Vec<String> {
@@ -228,13 +260,12 @@ enum ParsedTime {
 }
 
 impl ParsedTime {
-    fn origin_date(&self, local_offset: FixedOffset) -> NaiveDate {
+    fn origin_date(&self) -> NaiveDate {
         match *self {
             ParsedTime::AllDay(d) => d,
-            ParsedTime::Instant { utc, origin, naive } => match origin {
-                TimeOrigin::Iana(_) | TimeOrigin::Floating => naive.date(),
-                TimeOrigin::Utc => utc.with_timezone(&local_offset).date_naive(),
-            },
+            // Keep UTC events in their UTC calendar date so `BYDAY` / `COUNT` and `project_date`
+            // operate in the exact same time origin before local-day overlap filtering.
+            ParsedTime::Instant { naive, .. } => naive.date(),
         }
     }
 
@@ -365,11 +396,14 @@ fn parse_ics_duration(raw: &str) -> Option<ChronoDuration> {
     Some(ChronoDuration::seconds(total))
 }
 
-fn parse_weekday(code: &str) -> Option<Weekday> {
-    let trimmed = code.trim().to_ascii_uppercase();
-    // Strip optional numeric prefix like "1MO" or "-1FR" for basic weekday matching.
-    let suffix = trimmed.trim_start_matches(|c: char| c == '+' || c == '-' || c.is_ascii_digit());
-    match suffix {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ByDayRule {
+    ordinal: Option<i32>,
+    weekday: Weekday,
+}
+
+fn parse_weekday_only(code: &str) -> Option<Weekday> {
+    match code.trim().to_ascii_uppercase().as_str() {
         "MO" => Some(Weekday::Mon),
         "TU" => Some(Weekday::Tue),
         "WE" => Some(Weekday::Wed),
@@ -381,19 +415,106 @@ fn parse_weekday(code: &str) -> Option<Weekday> {
     }
 }
 
+fn parse_byday_rule(code: &str) -> Option<ByDayRule> {
+    let trimmed = code.trim().to_ascii_uppercase();
+    if trimmed.len() < 2 {
+        return None;
+    }
+    let split = trimmed.len() - 2;
+    let weekday = parse_weekday_only(&trimmed[split..])?;
+    let prefix = &trimmed[..split];
+    let ordinal = if prefix.is_empty() {
+        None
+    } else {
+        let ord = prefix.parse::<i32>().ok()?;
+        if ord == 0 || !(-53..=53).contains(&ord) {
+            return None;
+        }
+        Some(ord)
+    };
+    Some(ByDayRule { ordinal, weekday })
+}
+
+fn wkst_offset(day: Weekday, wkst: Weekday) -> i64 {
+    (day.num_days_from_monday() as i64 - wkst.num_days_from_monday() as i64).rem_euclid(7)
+}
+
 fn week_start_date(date: NaiveDate, wkst: Weekday) -> NaiveDate {
-    let offset = (date.weekday().num_days_from_monday() as i64
-        - wkst.num_days_from_monday() as i64)
-        .rem_euclid(7);
-    date - ChronoDuration::days(offset)
+    date - ChronoDuration::days(wkst_offset(date.weekday(), wkst))
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    let (ny, nm) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    NaiveDate::from_ymd_opt(ny, nm, 1)
+        .and_then(|d| d.pred_opt())
+        .map(|d| d.day())
+        .unwrap_or(30)
+}
+
+fn matches_monthly_byday(date: NaiveDate, rule: ByDayRule) -> bool {
+    if date.weekday() != rule.weekday {
+        return false;
+    }
+    match rule.ordinal {
+        None => true,
+        Some(ord) if ord > 0 => ((date.day() - 1) / 7) as i32 + 1 == ord,
+        Some(ord) => {
+            let dim = days_in_month(date.year(), date.month());
+            let from_end = ((dim - date.day()) / 7) as i32 + 1;
+            -from_end == ord
+        }
+    }
+}
+
+fn matches_monthly_day(
+    date: NaiveDate,
+    origin_day: u32,
+    bydays: Option<&[ByDayRule]>,
+    bymonthdays: Option<&[i32]>,
+) -> bool {
+    let has_bydays = bydays.is_some_and(|v| !v.is_empty());
+    let has_bymonthdays = bymonthdays.is_some_and(|v| !v.is_empty());
+    if has_bydays {
+        let day_ok = bydays
+            .unwrap_or_default()
+            .iter()
+            .any(|rule| matches_monthly_byday(date, *rule));
+        if !day_ok {
+            return false;
+        }
+    }
+    if has_bymonthdays {
+        let dim = days_in_month(date.year(), date.month()) as i32;
+        let md_ok = bymonthdays.unwrap_or_default().iter().any(|&md| {
+            if md > 0 {
+                date.day() as i32 == md
+            } else if md < 0 {
+                dim + 1 + md == date.day() as i32
+            } else {
+                false
+            }
+        });
+        if !md_ok {
+            return false;
+        }
+    }
+    if !has_bydays && !has_bymonthdays {
+        return date.day() == origin_day;
+    }
+    true
 }
 
 fn rrule_matches_date(
     rrule: &str,
-    origin_date: NaiveDate,
+    start_time: ParsedTime,
     candidate: NaiveDate,
     local_offset: FixedOffset,
 ) -> bool {
+    let origin_date = start_time.origin_date();
     if candidate < origin_date {
         return false;
     }
@@ -414,24 +535,42 @@ fn rrule_matches_date(
 
     if let Some(until_raw) = parts.get("UNTIL") {
         if let Some(until) = parse_ics_time("", until_raw, local_offset) {
-            let until_date = match until {
-                ParsedTime::AllDay(d) => d,
-                ParsedTime::Instant { utc, .. } => utc.with_timezone(&local_offset).date_naive(),
-            };
-            if candidate > until_date {
-                return false;
+            match (start_time, until) {
+                (ParsedTime::Instant { .. }, ParsedTime::Instant { utc: until_utc, .. }) => {
+                    if let Some(projected) = start_time.project_date(candidate, local_offset) {
+                        if projected > until_utc {
+                            return false;
+                        }
+                    } else if candidate > until.origin_date() {
+                        return false;
+                    }
+                }
+                _ => {
+                    if candidate > until.origin_date() {
+                        return false;
+                    }
+                }
             }
         }
     }
 
     let days_diff = (candidate - origin_date).num_days();
     let count_limit = parts.get("COUNT").and_then(|s| s.parse::<i64>().ok());
-    let bydays: Option<Vec<Weekday>> = parts
+    if count_limit.is_some_and(|c| c <= 0) {
+        return false;
+    }
+    let byday_rules: Option<Vec<ByDayRule>> = parts
         .get("BYDAY")
-        .map(|raw| raw.split(',').filter_map(parse_weekday).collect());
+        .map(|raw| raw.split(',').filter_map(parse_byday_rule).collect());
+    let bymonthdays: Option<Vec<i32>> = parts.get("BYMONTHDAY").map(|raw| {
+        raw.split(',')
+            .filter_map(|s| s.trim().parse::<i32>().ok())
+            .filter(|&d| d != 0 && (-31..=31).contains(&d))
+            .collect()
+    });
     let wkst = parts
         .get("WKST")
-        .and_then(|s| parse_weekday(s))
+        .and_then(|s| parse_weekday_only(s))
         .unwrap_or(Weekday::Mon);
 
     match freq.as_str() {
@@ -439,28 +578,28 @@ fn rrule_matches_date(
             if days_diff % interval != 0 {
                 return false;
             }
-            if let Some(ref allowed) = bydays {
-                if !allowed.is_empty() && !allowed.contains(&candidate.weekday()) {
-                    return false;
-                }
+            let allowed_days: Vec<Weekday> = byday_rules
+                .as_ref()
+                .map(|rules| rules.iter().map(|r| r.weekday).collect())
+                .unwrap_or_default();
+            if !allowed_days.is_empty() && !allowed_days.contains(&candidate.weekday()) {
+                return false;
             }
             if let Some(count) = count_limit {
-                if let Some(ref allowed) = bydays {
-                    if !allowed.is_empty() && days_diff <= 3660 {
-                        let mut seen = 0i64;
-                        let mut step = 0i64;
-                        while step <= days_diff {
-                            let d = origin_date + ChronoDuration::days(step);
-                            if allowed.contains(&d.weekday()) {
-                                seen += 1;
-                                if seen > count {
-                                    return false;
-                                }
+                if !allowed_days.is_empty() && days_diff <= 3660 {
+                    let mut seen = 0i64;
+                    let mut step = 0i64;
+                    while step <= days_diff {
+                        let d = origin_date + ChronoDuration::days(step);
+                        if allowed_days.contains(&d.weekday()) {
+                            seen += 1;
+                            if seen > count {
+                                return false;
                             }
-                            step += interval;
                         }
-                        return seen <= count;
+                        step += interval;
                     }
+                    return seen <= count;
                 }
                 if days_diff / interval >= count {
                     return false;
@@ -475,21 +614,57 @@ fn rrule_matches_date(
             if weeks_diff < 0 || weeks_diff % interval != 0 {
                 return false;
             }
-            let day_matched = match bydays {
-                Some(ref allowed) if !allowed.is_empty() => allowed.contains(&candidate.weekday()),
-                _ => candidate.weekday() == origin_date.weekday(),
-            };
-            if !day_matched {
+            let mut allowed: Vec<Weekday> = byday_rules
+                .as_ref()
+                .filter(|v| !v.is_empty())
+                .map(|rules| {
+                    let mut days: Vec<Weekday> = rules.iter().map(|r| r.weekday).collect();
+                    days.sort_by_key(|&d| wkst_offset(d, wkst));
+                    days.dedup();
+                    days
+                })
+                .unwrap_or_else(|| vec![origin_date.weekday()]);
+            if allowed.is_empty() {
+                allowed.push(origin_date.weekday());
+            }
+            let is_origin = candidate == origin_date;
+            if !is_origin && !allowed.contains(&candidate.weekday()) {
                 return false;
             }
             if let Some(count) = count_limit {
-                let per_week = bydays
-                    .as_ref()
-                    .filter(|v| !v.is_empty())
-                    .map(|v| v.len() as i64)
-                    .unwrap_or(1);
-                let approx_index = (weeks_diff / interval).saturating_mul(per_week);
-                if approx_index >= count {
+                let k = weeks_diff / interval;
+                let origin_off = wkst_offset(origin_date.weekday(), wkst);
+                let cand_off = wkst_offset(candidate.weekday(), wkst);
+                let origin_extra = if allowed.contains(&origin_date.weekday()) {
+                    0i64
+                } else {
+                    1i64
+                };
+                let occurrence_num = if k == 0 {
+                    let matched_in_w0 = allowed
+                        .iter()
+                        .filter(|&&d| {
+                            let off = wkst_offset(d, wkst);
+                            off >= origin_off && off <= cand_off
+                        })
+                        .count() as i64;
+                    matched_in_w0.saturating_add(origin_extra)
+                } else {
+                    let week0_total = (allowed
+                        .iter()
+                        .filter(|&&d| wkst_offset(d, wkst) >= origin_off)
+                        .count() as i64)
+                        .saturating_add(origin_extra);
+                    let middle_weeks = (k - 1).saturating_mul(allowed.len() as i64);
+                    let cand_week_pos = allowed
+                        .iter()
+                        .filter(|&&d| wkst_offset(d, wkst) <= cand_off)
+                        .count() as i64;
+                    week0_total
+                        .saturating_add(middle_weeks)
+                        .saturating_add(cand_week_pos)
+                };
+                if occurrence_num > count {
                     return false;
                 }
             }
@@ -498,13 +673,55 @@ fn rrule_matches_date(
         "MONTHLY" => {
             let months_diff = (candidate.year() - origin_date.year()) as i64 * 12
                 + (candidate.month() as i64 - origin_date.month() as i64);
-            if months_diff < 0
-                || months_diff % interval != 0
-                || candidate.day() != origin_date.day()
+            if months_diff < 0 || months_diff % interval != 0 {
+                return false;
+            }
+            let is_origin = candidate == origin_date;
+            if !is_origin
+                && !matches_monthly_day(
+                    candidate,
+                    origin_date.day(),
+                    byday_rules.as_deref(),
+                    bymonthdays.as_deref(),
+                )
             {
                 return false;
             }
             if let Some(count) = count_limit {
+                if months_diff <= 12_000 {
+                    let mut seen = 0i64;
+                    let mut m = 0i64;
+                    while m <= months_diff {
+                        let total_m =
+                            (origin_date.year() as i64 * 12 + (origin_date.month() as i64 - 1)) + m;
+                        let year = total_m.div_euclid(12) as i32;
+                        let month = (total_m.rem_euclid(12) + 1) as u32;
+                        let dim = days_in_month(year, month);
+                        for day in 1..=dim {
+                            let Some(d) = NaiveDate::from_ymd_opt(year, month, day) else {
+                                continue;
+                            };
+                            if d < origin_date || d > candidate {
+                                continue;
+                            }
+                            if d == origin_date
+                                || matches_monthly_day(
+                                    d,
+                                    origin_date.day(),
+                                    byday_rules.as_deref(),
+                                    bymonthdays.as_deref(),
+                                )
+                            {
+                                seen += 1;
+                                if seen > count {
+                                    return false;
+                                }
+                            }
+                        }
+                        m += interval;
+                    }
+                    return seen <= count;
+                }
                 if months_diff / interval >= count {
                     return false;
                 }
@@ -597,7 +814,7 @@ pub fn parse_ics_today(
             "EXDATE" => {
                 for item in val.split(',') {
                     if let Some(parsed) = parse_ics_time(params, item, local_offset) {
-                        ev.exdates.push(parsed.origin_date(local_offset));
+                        ev.exdates.push(parsed.origin_date());
                     }
                 }
             }
@@ -606,15 +823,16 @@ pub fn parse_ics_today(
     }
 
     // Pass 1: record all RECURRENCE-ID overrides (including CANCELLED overrides) per UID
-    // so the master RRULE skips any rescheduled or individually cancelled instance.
-    let mut overrides_by_uid: HashMap<String, HashSet<NaiveDate>> = HashMap::new();
+    // by both origin calendar date and exact UTC instant so cross-timezone overrides never
+    // leak duplicate instances or suppress unrelated instances on the same local date.
+    let mut overrides_by_uid: HashMap<String, (HashSet<NaiveDate>, HashSet<i64>)> = HashMap::new();
     for ev in &raw_events {
         if !ev.uid.is_empty() {
             if let Some(rec) = ev.recurrence_id {
-                let entry = overrides_by_uid.entry(ev.uid.clone()).or_default();
-                entry.insert(rec.origin_date(local_offset));
+                let (dates, instants) = overrides_by_uid.entry(ev.uid.clone()).or_default();
+                dates.insert(rec.origin_date());
                 if let ParsedTime::Instant { utc, .. } = rec {
-                    entry.insert(utc.with_timezone(&local_offset).date_naive());
+                    instants.insert(utc.timestamp_millis());
                 }
             }
         }
@@ -656,12 +874,13 @@ pub fn parse_ics_today(
                     _ => start_date.succ_opt().unwrap_or(start_date),
                 };
                 let suppressed = ev.exdates.contains(&today)
-                    || uid_overrides.is_some_and(|set| set.contains(&today));
+                    || uid_overrides.is_some_and(|(dates, _)| dates.contains(&today));
                 let spans_today = today >= start_date && today < end_date;
                 let recurs_today = !spans_today
-                    && ev.rrule.as_deref().is_some_and(|rule| {
-                        rrule_matches_date(rule, start_date, today, local_offset)
-                    });
+                    && ev
+                        .rrule
+                        .as_deref()
+                        .is_some_and(|rule| rrule_matches_date(rule, start, today, local_offset));
                 if !suppressed && (spans_today || recurs_today) {
                     let id = if ev.uid.is_empty() {
                         format!("ics:{day_start}:{title}")
@@ -693,32 +912,35 @@ pub fn parse_ics_today(
                     }
                     _ => ev.duration.unwrap_or_else(|| ChronoDuration::minutes(30)),
                 };
-                let origin_date = start.origin_date(local_offset);
+                let origin_date = start.origin_date();
                 let mut instances: Vec<(DateTime<Utc>, DateTime<Utc>)> = Vec::new();
 
                 if let Some(rule) = ev.rrule.as_deref() {
                     for cand in &candidate_dates {
-                        if !rrule_matches_date(rule, origin_date, *cand, local_offset) {
+                        if !rrule_matches_date(rule, start, *cand, local_offset) {
                             continue;
                         }
                         if ev.exdates.contains(cand)
-                            || uid_overrides.is_some_and(|set| set.contains(cand))
+                            || uid_overrides.is_some_and(|(dates, _)| dates.contains(cand))
                         {
                             continue;
                         }
                         let Some(projected_start) = start.project_date(*cand, local_offset) else {
                             continue;
                         };
-                        let projected_local_date =
-                            projected_start.with_timezone(&local_offset).date_naive();
-                        if uid_overrides.is_some_and(|set| set.contains(&projected_local_date)) {
+                        if uid_overrides.is_some_and(|(_, instants)| {
+                            instants.contains(&projected_start.timestamp_millis())
+                        }) {
                             continue;
                         }
                         instances.push((projected_start, projected_start + event_dur));
                     }
                 } else {
                     let suppressed = ev.exdates.contains(&origin_date)
-                        || uid_overrides.is_some_and(|set| set.contains(&origin_date));
+                        || uid_overrides.is_some_and(|(dates, instants)| {
+                            dates.contains(&origin_date)
+                                || instants.contains(&start_utc.timestamp_millis())
+                        });
                     if !suppressed {
                         instances.push((start_utc, start_utc + event_dur));
                     }
@@ -941,6 +1163,87 @@ mod tests {
         assert!(
             !sat_events.iter().any(|e| e.id == "weekdays-1"),
             "weekday event appeared on Saturday: {sat_events:?}"
+        );
+    }
+
+    #[test]
+    fn validate_ics_document_rejects_html_login_pages_and_accepts_empty_vcalendar() {
+        assert!(
+            validate_ics_document("<!DOCTYPE html><html><body>Please sign in</body></html>")
+                .is_err()
+        );
+        assert!(validate_ics_document("{\"error\":\"unauthorized\"}").is_err());
+        assert!(validate_ics_document("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n").is_err());
+        assert!(validate_ics_document(
+            "\u{feff}BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Oris//Empty//EN\r\nEND:VCALENDAR\r\n"
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn rrule_handles_utc_day_shift_monthly_ordinal_byday_and_exact_weekly_count() {
+        let ics = concat!(
+            "BEGIN:VCALENDAR\r\n",
+            "VERSION:2.0\r\n",
+            // 1. Weekly Monday 23:30Z -> Tuesday 07:30 Asia/Shanghai (+08:00)
+            "BEGIN:VEVENT\r\n",
+            "UID:utc-mon-late\r\n",
+            "SUMMARY:UTC Monday Late Sync\r\n",
+            "DTSTART:20260601T233000Z\r\n",
+            "DURATION:PT1H\r\n",
+            "RRULE:FREQ=WEEKLY;BYDAY=MO\r\n",
+            "END:VEVENT\r\n",
+            // 2. First Monday of every month (Jan 5 -> Feb 2 -> Mar 2 -> Apr 6)
+            "BEGIN:VEVENT\r\n",
+            "UID:first-monday\r\n",
+            "SUMMARY:Monthly First Monday\r\n",
+            "DTSTART;TZID=Asia/Shanghai:20260105T100000\r\n",
+            "DURATION:PT30M\r\n",
+            "RRULE:FREQ=MONTHLY;BYDAY=1MO\r\n",
+            "END:VEVENT\r\n",
+            // 3. Weekly MO,WE with COUNT=3: Jun 1 (Mon #1), Jun 3 (Wed #2), Jun 8 (Mon #3); Jun 10 (Wed) MUST NOT fire
+            "BEGIN:VEVENT\r\n",
+            "UID:count-three\r\n",
+            "SUMMARY:Three Sessions Only\r\n",
+            "DTSTART;TZID=Asia/Shanghai:20260601T140000\r\n",
+            "DURATION:PT30M\r\n",
+            "RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=3\r\n",
+            "END:VEVENT\r\n",
+            "END:VCALENDAR\r\n",
+        );
+
+        let shanghai = FixedOffset::east_opt(8 * 3600).unwrap();
+
+        // Tuesday 2026-06-09 in Shanghai must include UTC Monday 2026-06-08T23:30Z (07:30..08:30 local)
+        let tue = NaiveDate::from_ymd_opt(2026, 6, 9).unwrap();
+        let now_tue = shanghai
+            .from_local_datetime(&tue.and_hms_opt(7, 45, 0).unwrap())
+            .unwrap()
+            .timestamp_millis();
+        let tue_events = parse_ics_today(ics, tue, shanghai, now_tue);
+        let utc_ev = tue_events
+            .iter()
+            .find(|e| e.id == "utc-mon-late")
+            .expect("UTC Monday 23:30Z must appear on Shanghai Tuesday");
+        assert!(utc_ev.in_progress);
+
+        // Monthly 1MO: must appear on 2026-02-02 (1st Monday), NOT on 2026-02-05 (fixed day 5)
+        let feb2 = NaiveDate::from_ymd_opt(2026, 2, 2).unwrap();
+        let feb5 = NaiveDate::from_ymd_opt(2026, 2, 5).unwrap();
+        let feb2_events = parse_ics_today(ics, feb2, shanghai, 0);
+        let feb5_events = parse_ics_today(ics, feb5, shanghai, 0);
+        assert!(feb2_events.iter().any(|e| e.id == "first-monday"));
+        assert!(!feb5_events.iter().any(|e| e.id == "first-monday"));
+
+        // WEEKLY BYDAY=MO,WE COUNT=3: Mon Jun 8 (#3) appears, Wed Jun 10 (#4) MUST NOT appear!
+        let jun8 = NaiveDate::from_ymd_opt(2026, 6, 8).unwrap();
+        let jun10 = NaiveDate::from_ymd_opt(2026, 6, 10).unwrap();
+        let jun8_events = parse_ics_today(ics, jun8, shanghai, 0);
+        let jun10_events = parse_ics_today(ics, jun10, shanghai, 0);
+        assert!(jun8_events.iter().any(|e| e.id == "count-three"));
+        assert!(
+            !jun10_events.iter().any(|e| e.id == "count-three"),
+            "4th occurrence leaked past COUNT=3: {jun10_events:?}"
         );
     }
 }

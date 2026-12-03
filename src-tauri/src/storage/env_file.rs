@@ -118,6 +118,7 @@ pub struct Staged<'a> {
     _guard: std::sync::MutexGuard<'a, ()>,
     undo: Option<Undo>,
     value: Option<String>,
+    companion: Option<(String, Option<String>)>,
 }
 impl Staged<'_> {
     pub fn publish(mut self) {
@@ -133,6 +134,16 @@ impl Staged<'_> {
             }
             None => {
                 active.remove(&undo.name);
+            }
+        }
+        if let Some((comp_name, comp_value)) = self.companion.take() {
+            match comp_value {
+                Some(value) => {
+                    active.insert(comp_name, value);
+                }
+                None => {
+                    active.remove(&comp_name);
+                }
             }
         }
     }
@@ -438,6 +449,9 @@ impl EnvStore {
             .cloned()
             .or_else(|| self.active.lock().ok()?.get(name).cloned())
     }
+    pub fn file_value(&self, name: &str) -> Option<String> {
+        self.active.lock().ok()?.get(name).cloned()
+    }
     pub fn entry(&self, name: &str) -> (Option<String>, Option<&'static str>) {
         if let Some(value) = self.process.get(name) {
             return (Some(value.clone()), Some("process_env"));
@@ -477,6 +491,18 @@ impl EnvStore {
         expected: Option<&str>,
         value: Option<&str>,
     ) -> Result<Staged<'_>, String> {
+        self.stage_change_with_companion(name, expected, value, None)
+    }
+    /// Stage a credential change and an optional companion metadata key (such as its bound
+    /// origin) inside ONE atomic `.env`/`.env.dpapi` file replacement so a crash between `.env`
+    /// and `config.toml` can never leave a secret detached from the origin it was written for.
+    pub fn stage_change_with_companion(
+        &self,
+        name: &str,
+        expected: Option<&str>,
+        value: Option<&str>,
+        companion: Option<(&str, Option<&str>)>,
+    ) -> Result<Staged<'_>, String> {
         let guard = self.writes.lock().map_err(|_| "环境文件正在保存")?;
         if self.process.contains_key(name) {
             return Err("Credential is controlled by the launch environment".into());
@@ -497,9 +523,18 @@ impl EnvStore {
                 "CONFIGURATION_FILE_CHANGED: Restart the Service and reload before saving".into(),
             );
         }
-        let next = update(&text, name, value)?;
-        if parse(&next)?.get(name).map(String::as_str) != value {
+        let mut next = update(&text, name, value)?;
+        if let Some((comp_name, comp_value)) = companion {
+            next = update(&next, comp_name, comp_value)?;
+        }
+        let parsed_next = parse(&next)?;
+        if parsed_next.get(name).map(String::as_str) != value {
             return Err("环境变量编码校验失败；未保存".into());
+        }
+        if let Some((comp_name, comp_value)) = companion {
+            if parsed_next.get(comp_name).map(String::as_str) != comp_value {
+                return Err("环境变量编码校验失败；未保存".into());
+            }
         }
         let after = self.encoding.encode(&next)?;
         private_files::write(&self.path, &after, before.as_deref())?;
@@ -513,6 +548,7 @@ impl EnvStore {
                 active,
             }),
             value: value.map(str::to_owned),
+            companion: companion.map(|(k, v)| (k.to_owned(), v.map(str::to_owned))),
         })
     }
     pub fn compare_change_with_undo(

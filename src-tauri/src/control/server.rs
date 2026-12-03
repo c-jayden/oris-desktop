@@ -101,6 +101,7 @@ fn configuration_expectation(
                         | "tts_openai"
                         | "summary"
                         | "summary_fallback"
+                        | "calendar_ics"
                 )
             }),
             None,

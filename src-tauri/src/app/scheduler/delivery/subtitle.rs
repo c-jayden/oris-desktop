@@ -10,11 +10,13 @@ fn subtitle_duration_ms(language: &str, text: &str) -> u64 {
     }
 }
 
-pub(super) async fn mark_subtitle_interrupted(core: &Core, job_id: &str) {
+pub(crate) async fn mark_subtitle_interrupted(core: &Core, job_id: &str) {
     let _ = core
         .db
         .edit_job(job_id, |j| {
-            if !j.terminal() && !j.handled && !j.deleted && j.status != "queued" {
+            // Only re-queue jobs still actively displaying/synthesizing; never overwrite
+            // explicit user actions (`interrupted`, `paused`, `skipped`, etc.).
+            if matches!(j.status.as_str(), "playing" | "synthesizing") && !j.handled && !j.deleted {
                 j.status = "queued".into();
                 j.wait_reason = Some("字幕展示被中断，等待恢复".into());
             }
@@ -89,30 +91,60 @@ pub(super) async fn deliver_subtitle_only(
             core.changed();
             return Ok(true);
         }
-        let still_active = core.runtime.lock().await.caption_job_id.as_deref() == Some(&job.id);
-        if !still_active {
+        let (still_active, user_paused) = {
+            let rt = core.runtime.lock().await;
+            (
+                rt.caption_job_id.as_deref() == Some(&job.id),
+                rt.user_paused,
+            )
+        };
+        if !still_active || user_paused {
             dismissed_early = true;
             break;
         }
         if let Ok(latest) = core.db.job(&job.id).await {
-            if latest.terminal() || latest.handled || latest.deleted {
+            if latest.terminal()
+                || latest.handled
+                || latest.deleted
+                || !matches!(latest.status.as_str(), "playing" | "synthesizing")
+            {
                 dismissed_early = true;
                 break;
             }
         }
     }
-    {
+    let ended_paused = {
         let mut rt = core.runtime.lock().await;
+        let paused = rt.user_paused;
         if rt.caption_job_id.as_deref() == Some(&job.id) {
             rt.caption_job_id = None;
         }
+        if paused && rt.paused_caption_job_id.is_none() && !dismissed_early {
+            rt.paused_caption_job_id = Some(job.id.clone());
+        }
         rt.manual_grant = None;
         rt.manual_batch_jobs.remove(&job.id);
-    }
-    if !dismissed_early {
+        paused
+    };
+    if !dismissed_early && !ended_paused {
         let _ = core.db.complete_job(&job.id).await?;
+    } else if ended_paused {
+        let _ = core
+            .db
+            .edit_job(&job.id, |j| {
+                if matches!(j.status.as_str(), "playing" | "synthesizing")
+                    && !j.handled
+                    && !j.deleted
+                {
+                    j.status = "paused".into();
+                    j.wait_reason = Some("手动暂停".into());
+                }
+                Ok(())
+            })
+            .await;
     } else {
-        // Ensure a caption interrupted by stop/requeue never stays stuck in `playing` or `synthesizing`.
+        // Ensure a caption interrupted by lock/preemption never stays stuck in `playing` or
+        // `synthesizing`, while preserving explicit `interrupted`/`skipped`/`paused` states.
         mark_subtitle_interrupted(core, &job.id).await;
     }
     core.changed();

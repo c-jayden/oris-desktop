@@ -36,8 +36,15 @@ impl Server {
         let Some(request) = request else {
             return Ok(());
         };
+        let params_obj = request.params.as_object();
+        let valid_auth_params = params_obj.is_some_and(|p| {
+            p.contains_key("token")
+                && p.keys().all(|k| matches!(k.as_str(), "token" | "client"))
+                && p.get("client")
+                    .is_none_or(|c| matches!(c.as_str(), Some("gui" | "cli")))
+        });
         if request.method != "session.authenticate"
-            || request.params.as_object().is_none_or(|p| p.len() != 1)
+            || !valid_auth_params
             || !request.params["token"]
                 .as_str()
                 .is_some_and(|token| same_token(&self.token, token))
@@ -53,6 +60,10 @@ impl Server {
             .await?;
             return Ok(());
         }
+        let is_gui = params_obj
+            .and_then(|p| p.get("client"))
+            .and_then(Value::as_str)
+            == Some("gui");
         protocol::write(
             &mut stream,
             &json!({"jsonrpc":"2.0","id":request.id,"result":{"authenticated":true,"protocol":1}}),
@@ -126,7 +137,11 @@ impl Server {
                 live.clone(),
             );
             let call = Call {
-                session: Session::new(id, live.clone()),
+                session: if is_gui {
+                    Session::new_gui(id, live.clone())
+                } else {
+                    Session::new(id, live.clone())
+                },
                 expected_settings_revision: if matches!(
                     request.method.as_str(),
                     "update_settings" | "clear_environment_override" | "adopt_legacy_theme"

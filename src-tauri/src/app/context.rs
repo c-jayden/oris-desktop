@@ -10,13 +10,28 @@ use uuid::Uuid;
 pub struct Session {
     id: Uuid,
     active: Arc<AtomicBool>,
+    gui: bool,
 }
 impl Session {
     pub fn new(id: Uuid, active: Arc<AtomicBool>) -> Self {
-        Self { id, active }
+        Self {
+            id,
+            active,
+            gui: false,
+        }
+    }
+    pub fn new_gui(id: Uuid, active: Arc<AtomicBool>) -> Self {
+        Self {
+            id,
+            active,
+            gui: true,
+        }
     }
     pub fn id(&self) -> Uuid {
         self.id
+    }
+    pub fn is_gui(&self) -> bool {
+        self.gui
     }
     pub fn is_active(&self) -> bool {
         self.active.load(Ordering::SeqCst)
@@ -46,6 +61,9 @@ pub fn active_session_id() -> Option<Uuid> {
     session()
         .filter(Session::is_active)
         .map(|session| session.id())
+}
+pub fn active_session_is_gui() -> bool {
+    session().is_some_and(|session| session.is_active() && session.is_gui())
 }
 pub fn request_active() -> bool {
     session().is_none_or(|session| session.is_active())

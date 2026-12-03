@@ -135,9 +135,10 @@ pub async fn provider_write_for_origin(
     {
         let origin_bound_slot =
             matches!(name.as_str(), "tts_openai" | "summary" | "summary_fallback");
-        // Hold settings_control across origin check, staged secret write, and atomic origin commit
+        let touches_settings = origin_bound_slot || name == "calendar_ics";
+        // Hold settings_control across origin check, staged secret write, and atomic origin/legacy commit
         // so concurrent URL updates or mid-commit failures can never attach a key to the wrong host.
-        let _settings_guard = if origin_bound_slot {
+        let _settings_guard = if touches_settings {
             Some(core.settings_control.lock().await)
         } else {
             None
@@ -161,23 +162,47 @@ pub async fn provider_write_for_origin(
             }
         }
         // Blank/whitespace input is a storage no-op that retains the old key; NEVER rebind origin on no-op.
+        let bound_origin = if origin_bound_slot && effective_change {
+            Some(if value.is_none() {
+                None
+            } else {
+                core.active_origin_for_secret_slot(&name).await
+            })
+        } else {
+            None
+        };
         let prepared_origin = if origin_bound_slot && effective_change {
             core.prepare_provider_origin_update_locked(&name, value.is_none())
                 .await?
         } else {
             None
         };
-        let next_settings = prepared_origin.as_ref().map(|(s, _)| s.clone());
+        let prepared_calendar_clear = if name == "calendar_ics" && effective_change {
+            core.prepare_calendar_ics_legacy_clear_locked().await?
+        } else {
+            None
+        };
+        let next_settings = prepared_origin
+            .as_ref()
+            .map(|(s, _)| s.clone())
+            .or(prepared_calendar_clear);
         let expected = super::context::expected_configuration("credential", &name);
         let status = core
             .db
-            .write_provider_with_settings(&name, value.clone(), expected, next_settings)
+            .write_provider_with_settings(
+                &name,
+                value.clone(),
+                expected,
+                next_settings,
+                bound_origin,
+            )
             .await?;
         if let Some((_, next_origin)) = prepared_origin {
             core.apply_provider_origin_in_memory_locked(&name, next_origin)
                 .await;
         }
         if name == "calendar_ics" && effective_change {
+            core.clear_calendar_ics_legacy_in_memory_locked().await;
             crate::integrations::calendar_ics::clear_cache();
             core.refresh_changed.notify_waiters();
         }

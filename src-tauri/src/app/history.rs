@@ -73,7 +73,12 @@ impl HistoryLock {
                 id,
                 (Instant::now() + Duration::from_secs(15 * 60), self.version),
             );
-            self.local_shortcut_holder = Some(id);
+            // Only the desktop GUI session owns the local replay shortcut grant; CLI/MCP
+            // unlocks remain scoped strictly to their own IPC connection and never hijack
+            // or revoke an active GUI shortcut grant when they disconnect.
+            if super::context::active_session_is_gui() {
+                self.local_shortcut_holder = Some(id);
+            }
         }
     }
     pub fn revoke_connection(&mut self, id: uuid::Uuid) {
@@ -102,7 +107,9 @@ impl Core {
         let mut rt = self.runtime.lock().await;
         if let Some(id) = super::context::active_session_id() {
             rt.history.revoke_connection(id);
-            rt.history.revoke_local_shortcut();
+            if super::context::active_session_is_gui() {
+                rt.history.revoke_local_shortcut();
+            }
         } else {
             rt.history.lock();
         }

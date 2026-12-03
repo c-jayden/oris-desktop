@@ -211,3 +211,38 @@ it("keeps a summary key draft bound to the credential version from its first inp
   )
   expect(input).toHaveValue("summary-fixture-draft")
 })
+
+it("syncs summary draftRevision with settings_revision returned after binding a new API key", async () => {
+  snapshot = {
+    ...previewSnapshot,
+    settings_revision: 4,
+    secret_revisions: { minimax: 1, summary: 0 },
+    settings: {
+      ...previewSnapshot.settings,
+      summary: { base_url: "https://fixture.test/v1", model: "fixture-model" },
+    },
+  }
+  vi.mocked(api.secret).mockResolvedValueOnce({
+    configured: true,
+    origin: "env_file",
+    revision: 1,
+    settings_revision: 6,
+  })
+  render(<SettingsPage initialSection="summary" />)
+  fireEvent.change(screen.getByLabelText("API Key"), {
+    target: { value: "first-time-secret" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "保存设置" }))
+  await waitFor(() => expect(api.secret).toHaveBeenCalledTimes(1))
+
+  fireEvent.change(screen.getByLabelText("模型"), {
+    target: { value: "second-save-model" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "保存设置" }))
+  await waitFor(() =>
+    expect(api.settings).toHaveBeenLastCalledWith(
+      { summary: expect.objectContaining({ model: "second-save-model" }) },
+      6
+    )
+  )
+})

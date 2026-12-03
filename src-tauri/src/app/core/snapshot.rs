@@ -69,9 +69,28 @@ impl Core {
         let summary_fallback = credential_status["summary_fallback"]["configured"] == true;
         let calendar_ics = credential_status["calendar_ics"]["configured"] == true
             || !settings.calendar_ics_url.trim().is_empty();
-        let calendar_ics_host = crate::storage::secrets::get_secret("calendar_ics")
+        #[cfg(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        ))]
+        let ics_secret = self
+            .db
+            .files
+            .as_ref()
+            .and_then(|files| files.env.get("ORIS_CALENDAR_ICS_URL"))
+            .or_else(|| {
+                crate::storage::secrets::get_secret("calendar_ics")
+                    .ok()
+                    .flatten()
+            });
+        #[cfg(not(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        )))]
+        let ics_secret = crate::storage::secrets::get_secret("calendar_ics")
             .ok()
-            .flatten()
+            .flatten();
+        let calendar_ics_host = ics_secret
             .filter(|v| !v.trim().is_empty())
             .or_else(|| {
                 (!settings.calendar_ics_url.trim().is_empty())

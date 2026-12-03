@@ -201,9 +201,28 @@ async fn calendar_tick(
         .await
         .map_err(|e| e.to_string())?;
 
-        let ics_url = crate::storage::secrets::get_secret("calendar_ics")
+        #[cfg(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        ))]
+        let ics_secret = core
+            .db
+            .files
+            .as_ref()
+            .and_then(|files| files.env.get("ORIS_CALENDAR_ICS_URL"))
+            .or_else(|| {
+                crate::storage::secrets::get_secret("calendar_ics")
+                    .ok()
+                    .flatten()
+            });
+        #[cfg(not(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        )))]
+        let ics_secret = crate::storage::secrets::get_secret("calendar_ics")
             .ok()
-            .flatten()
+            .flatten();
+        let ics_url = ics_secret
             .filter(|v| !v.trim().is_empty())
             .unwrap_or_else(|| settings.calendar_ics_url.clone());
         let ics_configured = !ics_url.trim().is_empty();

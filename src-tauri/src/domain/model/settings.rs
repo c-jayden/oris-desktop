@@ -123,7 +123,8 @@ pub struct Settings {
     pub require_headphones: bool,
     pub calendar_enabled: bool,
     // Legacy plaintext field retained for migration read-only; active ICS URL lives in secret storage.
-    #[serde(default, skip_serializing)]
+    // Omitted once empty (after migration); never exposed by `api_value()`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub calendar_ics_url: String,
     pub calendar_meeting_guard: bool,
     pub calendar_pre_meeting_minutes: u32,
@@ -186,7 +187,7 @@ impl Default for Settings {
     }
 }
 impl Settings {
-    pub fn api_value(&self) -> Value {
+    pub fn persisted_value(&self) -> Value {
         let mut normalized = self.clone();
         normalized
             .speech
@@ -213,6 +214,13 @@ impl Settings {
                     );
                 }
             }
+        }
+        value
+    }
+    pub fn api_value(&self) -> Value {
+        let mut value = self.persisted_value();
+        if let Some(object) = value.as_object_mut() {
+            object.remove("calendar_ics_url");
         }
         value
     }

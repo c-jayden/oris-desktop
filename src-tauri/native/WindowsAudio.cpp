@@ -9,6 +9,7 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cwctype>
 #include <iterator>
 #include <mutex>
@@ -213,6 +214,7 @@ bool scan_consent_tree(HKEY parent, const std::wstring &selfNeedle) {
 struct DuckedSession {
     std::wstring sessionId;
     float originalVolume = 1.0f;
+    float duckedVolume = 0.0f;
 };
 
 struct ActiveDuck {
@@ -287,7 +289,12 @@ void restore_ducked_sessions(const std::vector<DuckedSession> &toRestore) {
                 if (entry.sessionId == sid) {
                     ComPtr<ISimpleAudioVolume> volume;
                     if (SUCCEEDED(control.As(&volume)) && volume) {
-                        volume->SetMasterVolume(entry.originalVolume, nullptr);
+                        float currentVol = 0.0f;
+                        // Respect manual volume adjustments made by the user while Oris was speaking.
+                        if (SUCCEEDED(volume->GetMasterVolume(&currentVol)) &&
+                            std::fabs(currentVol - entry.duckedVolume) <= 0.02f) {
+                            volume->SetMasterVolume(entry.originalVolume, nullptr);
+                        }
                     }
                     break;
                 }
@@ -594,7 +601,7 @@ extern "C" unsigned int oris_win_begin_media_duck() {
 
             float attenuated = std::max(0.05f, current * kDuckFactor);
             if (SUCCEEDED(volume->SetMasterVolume(attenuated, nullptr))) {
-                ducked.push_back(DuckedSession{std::move(sid), current});
+                ducked.push_back(DuckedSession{std::move(sid), current, attenuated});
             }
         }
     }

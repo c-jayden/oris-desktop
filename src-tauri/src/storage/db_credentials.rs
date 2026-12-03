@@ -9,6 +9,8 @@ pub struct Status {
     pub configured: bool,
     pub origin: String,
     pub revision: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings_revision: Option<u64>,
     #[serde(skip)]
     pub mail_changed: bool,
 }
@@ -56,6 +58,7 @@ fn stamp(
         configured,
         origin: origin.into(),
         revision,
+        settings_revision: None,
         mail_changed: false,
     })
 }
@@ -165,21 +168,23 @@ impl Database {
         value: Option<String>,
         expected: Option<u64>,
     ) -> Result<Status, String> {
-        self.write_provider_with_settings(name, value, expected, None)
+        self.write_provider_with_settings(name, value, expected, None, None)
             .await
     }
 
-    /// Atomically commit a provider credential and optional updated `Settings`
-    /// (such as its bound `credential_origin`) in one SQLite transaction + staged
-    /// file checkpoint, rolling back both `.env`/DPAPI and `config.toml` on any failure.
+    /// Atomically commit a provider credential (plus its crash-safe companion origin inside the
+    /// same `.env`/`.env.dpapi` rename) and optional updated `Settings` in one SQLite transaction
+    /// + staged file checkpoint, rolling back both `.env`/DPAPI and `config.toml` on any failure.
     pub async fn write_provider_with_settings(
         &self,
         name: &str,
         value: Option<String>,
         expected: Option<u64>,
         next_settings: Option<Settings>,
+        bound_origin: Option<Option<String>>,
     ) -> Result<Status, String> {
         let variable = variable(name)?;
+        let origin_variable = crate::storage::secrets::origin_environment_name(name);
         let name = name.to_owned();
         let files: Arc<ConfigFiles> = self
             .files
@@ -193,19 +198,25 @@ impl Database {
         }
         self.call(move |conn| {
             let tx = conn.transaction().map_err(error)?;
-            let (current, old) = state(&tx, &files, &name)?;
+            let (mut current, old) = state(&tx, &files, &name)?;
             revisions::check(&tx, "credential", &name, expected)?;
             if current.origin == "process_env" {
                 return Err("Credential is controlled by the launch environment".into());
             }
             if value.as_ref().is_some_and(|value| value.trim().is_empty()) {
+                current.settings_revision = Some(super::settings_store::revision(&tx)?);
                 tx.commit().map_err(error)?;
                 return Ok(current);
             }
-            let staged = files.env.stage_change(
+            let companion = match (origin_variable, bound_origin.as_ref()) {
+                (Some(origin_var), Some(origin_val)) => Some((origin_var, origin_val.as_deref())),
+                _ => None,
+            };
+            let staged = files.env.stage_change_with_companion(
                 &variable,
                 old.as_deref(),
                 Some(value.as_deref().unwrap_or("")),
+                companion,
             )?;
             let settings_checkpoint = if next_settings.is_some() {
                 Some(files.checkpoint()?)
@@ -240,6 +251,9 @@ impl Database {
                     })?;
                     super::settings_store::store_fingerprint(&tx, &signature)?;
                     files.save_settings_intent(updated_settings, false)?;
+                    result.settings_revision = Some(next_rev);
+                } else {
+                    result.settings_revision = Some(super::settings_store::revision(&tx)?);
                 }
                 tx.commit().map_err(error)?;
                 Ok(result)

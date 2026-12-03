@@ -9,6 +9,8 @@ use active::tick_active_playback;
 use prefetch::await_inflight_prefetch;
 use prefetch::{spawn_next_part_prefetch, take_inflight_receiver, wait_inflight_receiver};
 use subtitle::deliver_subtitle_only;
+#[cfg(test)]
+pub(crate) use subtitle::mark_subtitle_interrupted;
 
 pub(super) fn speech_account_fingerprint(settings: &Settings) -> String {
     let endpoint = if settings.speech.provider == "openai" {

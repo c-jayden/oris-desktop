@@ -47,7 +47,13 @@ mod platform {
     }
     impl SharedClient {
         pub async fn connect(directory: &Path) -> Result<Self, String> {
-            let client = Client::connect(directory).await?;
+            Self::from_client(Client::connect(directory).await?)
+        }
+        #[cfg(feature = "desktop")]
+        pub async fn connect_gui(directory: &Path) -> Result<Self, String> {
+            Self::from_client(Client::connect_gui(directory).await?)
+        }
+        fn from_client(client: Client) -> Result<Self, String> {
             let (mut reader, writer) = tokio::io::split(client.into_stream());
             let writer = FramedWriter::new(writer);
             let mut failure = writer.failures();
@@ -276,6 +282,9 @@ pub struct SharedClient;
 #[cfg(not(any(unix, windows)))]
 impl SharedClient {
     pub async fn connect(_directory: &std::path::Path) -> Result<Self, String> {
+        Err("Windows named-pipe transport is not implemented yet".into())
+    }
+    pub async fn connect_gui(_directory: &std::path::Path) -> Result<Self, String> {
         Err("Windows named-pipe transport is not implemented yet".into())
     }
     pub fn connected(&self) -> bool {

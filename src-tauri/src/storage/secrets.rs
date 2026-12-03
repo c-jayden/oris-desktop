@@ -36,6 +36,15 @@ pub(crate) fn environment_name(name: &str) -> Option<String> {
     }
 }
 
+pub(crate) fn origin_environment_name(name: &str) -> Option<&'static str> {
+    match name {
+        "tts_openai" => Some("ORIS_OPENAI_TTS_API_KEY_ORIGIN"),
+        "summary" => Some("ORIS_SUMMARY_API_KEY_ORIGIN"),
+        "summary_fallback" => Some("ORIS_SUMMARY_FALLBACK_API_KEY_ORIGIN"),
+        _ => None,
+    }
+}
+
 pub fn environment_secret(name: &str) -> Option<String> {
     crate::storage::config::environment_value(name).filter(|value| !value.trim().is_empty())
 }

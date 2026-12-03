@@ -352,9 +352,9 @@ async fn global_shortcut_replay_follows_gui_unlock_and_blocks_when_locked_or_scr
         expected_configuration: None,
     };
 
-    // Configure history password inside session A (e.g. CLI) and also unlock session B (e.g. GUI).
+    // Configure history password inside session A (CLI) and unlock session B (GUI).
     let cli_session = session.clone();
-    let gui_session = Session::new(uuid::Uuid::new_v4(), Arc::new(AtomicBool::new(true)));
+    let gui_session = Session::new_gui(uuid::Uuid::new_v4(), Arc::new(AtomicBool::new(true)));
     context::CALL
         .scope(call, async {
             core.configure_history_password("correct-horse-battery".into())
@@ -362,6 +362,19 @@ async fn global_shortcut_replay_follows_gui_unlock_and_blocks_when_locked_or_scr
                 .unwrap();
         })
         .await;
+
+    // CLI-only unlock MUST NOT enable the local desktop replay shortcut!
+    {
+        let mut rt = core.runtime.lock().await;
+        rt.presence.locked = false;
+        assert!(!rt.history.is_unlocked_for_local_shortcut());
+    }
+    let err = core.replay_last_spoken().await.unwrap_err();
+    assert!(
+        err.contains("解锁"),
+        "CLI-only unlock leaked shortcut: {err}"
+    );
+
     context::CALL
         .scope(
             Call {
@@ -384,6 +397,34 @@ async fn global_shortcut_replay_follows_gui_unlock_and_blocks_when_locked_or_scr
         rt.presence.locked = false;
         assert!(rt.history.is_unlocked_for_local_shortcut());
     }
+    // A second CLI session unlocking and disconnecting must NOT hijack or revoke GUI's shortcut grant.
+    let transient_cli = Session::new(uuid::Uuid::new_v4(), Arc::new(AtomicBool::new(true)));
+    context::CALL
+        .scope(
+            Call {
+                session: transient_cli.clone(),
+                expected_settings_revision: None,
+                operation_id: None,
+                expected_configuration: None,
+            },
+            async {
+                core.unlock_history("correct-horse-battery".into())
+                    .await
+                    .unwrap();
+            },
+        )
+        .await;
+    core.runtime
+        .lock()
+        .await
+        .history
+        .revoke_connection(transient_cli.id());
+    assert!(core
+        .runtime
+        .lock()
+        .await
+        .history
+        .is_unlocked_for_local_shortcut());
     let err = core.replay_last_spoken().await.unwrap_err();
     assert!(
         err.contains("暂无可重听"),
@@ -436,40 +477,121 @@ async fn global_shortcut_replay_follows_gui_unlock_and_blocks_when_locked_or_scr
 }
 
 #[tokio::test]
-async fn calendar_ics_secret_is_write_only_and_never_leaks_full_url_into_snapshot() {
+async fn calendar_ics_secret_round_trips_through_control_server_and_never_leaks_full_url() {
     use super::*;
     use crate::app::core::Core;
 
     let dir = tempfile::tempdir().unwrap();
     let core = Core::new_for_test(dir.path()).await;
-    let session = Session::new(uuid::Uuid::new_v4(), Arc::new(AtomicBool::new(true)));
-    let call = Call {
-        session,
-        expected_settings_revision: None,
-        operation_id: None,
-        expected_configuration: None,
+    let (stop, _) = watch::channel(false);
+    let server = Arc::new(Server {
+        core: core.clone(),
+        events: Arc::new(Events::new(32)),
+        token: "test-server-owner-token-1234567890123456".into(),
+        stop,
+        workers_enabled: false,
+        leases: Arc::new(crate::control::leases::Leases::default()),
+        preview_control: tokio::sync::Mutex::new(()),
+        request_slots: Arc::new(Semaphore::new(8)),
+        safety_slots: Arc::new(Semaphore::new(4)),
+        requests: Default::default(),
+        preview_slots: Arc::new(Semaphore::new(2)),
+    });
+    let session = Session::new_gui(uuid::Uuid::new_v4(), Arc::new(AtomicBool::new(true)));
+    let sub = Arc::new(Mutex::new(None));
+
+    let rpc = |method: &str, params: Value, key: Option<&str>, expected: Option<u64>| {
+        let server = server.clone();
+        let sub = sub.clone();
+        let session = session.clone();
+        let method = method.to_owned();
+        let key = key.map(str::to_owned);
+        async move {
+            let req = Request {
+                jsonrpc: "2.0".into(),
+                id: json!(1),
+                method,
+                params,
+                request_key: key,
+                expected_revision: expected,
+            };
+            let call = Call {
+                session,
+                expected_settings_revision: None,
+                operation_id: None,
+                expected_configuration: None,
+            };
+            context::CALL
+                .scope(call, async { server.handle(&req, &sub).await })
+                .await
+        }
     };
 
-    context::CALL
-        .scope(call, async {
-            crate::app::actions::save_secret_for_origin(
-                crate::app::actions::App::new(&core),
-                "calendar_ics".into(),
-                "webcal://calendar.example.com/private/super-secret-token-xyz/basic.ics".into(),
-                None,
-            )
-            .await
-            .unwrap();
-            let snap = core.snapshot().await.unwrap();
-            assert_eq!(snap["secret_status"]["calendar_ics"], true);
-            assert!(snap["settings"].get("calendar_ics_url").is_none());
-            let encoded = snap.to_string();
-            assert!(
-                !encoded.contains("super-secret-token-xyz"),
-                "private ICS token leaked into snapshot"
-            );
-        })
-        .await;
+    // 1. Seed legacy plaintext URL first to verify unrelated theme save migrates (never drops) it.
+    {
+        let mut s = core.settings.write().await;
+        s.calendar_ics_url = "https://legacy.example.com/old-secret-999/cal.ics".into();
+    }
+    // Unrelated theme update must migrate & preserve the legacy ICS subscription (never lose it).
+    core.update_settings(json!({"theme": "dark"}))
+        .await
+        .unwrap();
+    let after_theme = core.snapshot().await.unwrap();
+    assert_eq!(after_theme["secret_status"]["calendar_ics"], true);
+    assert_eq!(after_theme["calendar_ics_host"], "legacy.example.com");
+    assert!(after_theme["settings"].get("calendar_ics_url").is_none());
+    assert!(!after_theme.to_string().contains("old-secret-999"));
+    assert!(
+        core.settings.read().await.calendar_ics_url.is_empty(),
+        "legacy field should be cleared once secret storage confirms migration"
+    );
+    let rev_before_set = after_theme["secret_revisions"]["calendar_ics"]
+        .as_u64()
+        .unwrap();
+
+    // 2. Replace via real `Server::handle` (`secrets.set`) — verifies server allowlist accepts `calendar_ics`.
+    let set_res = rpc(
+        "secrets.set",
+        json!({
+            "name": "calendar_ics",
+            "value": "webcal://calendar.example.com/private/super-secret-token-xyz/basic.ics"
+        }),
+        Some("ics-save-1"),
+        Some(rev_before_set),
+    )
+    .await
+    .expect("Server::handle must accept secrets.set for calendar_ics");
+    assert_eq!(set_res["value"]["configured"], true);
+    let rev_after_set = set_res["value"]["revision"].as_u64().unwrap();
+
+    let snap = rpc("get_snapshot", json!({}), None, None).await.unwrap();
+    assert_eq!(snap["secret_status"]["calendar_ics"], true);
+    assert_eq!(snap["calendar_ics_host"], "calendar.example.com");
+    assert!(snap["settings"].get("calendar_ics_url").is_none());
+    let encoded = snap.to_string();
+    assert!(
+        !encoded.contains("super-secret-token-xyz"),
+        "private ICS token leaked into snapshot"
+    );
+    assert!(
+        !encoded.contains("old-secret-999"),
+        "legacy ICS token leaked into snapshot"
+    );
+
+    // 3. Remove via real `Server::handle` (`secrets.remove`) — must clear both secret and legacy URL.
+    let rm_res = rpc(
+        "secrets.remove",
+        json!({ "name": "calendar_ics" }),
+        Some("ics-remove-1"),
+        Some(rev_after_set),
+    )
+    .await
+    .expect("Server::handle must accept secrets.remove for calendar_ics");
+    assert_eq!(rm_res["value"]["configured"], false);
+    assert!(core.settings.read().await.calendar_ics_url.is_empty());
+    let snap_after_rm = rpc("get_snapshot", json!({}), None, None).await.unwrap();
+    assert_eq!(snap_after_rm["secret_status"]["calendar_ics"], false);
+    assert!(snap_after_rm["calendar_ics_host"].is_null());
 }
 
 #[tokio::test]
@@ -497,56 +619,144 @@ async fn startup_env_override_pins_legacy_summary_origin_for_persisted_keys_only
         .unwrap_err();
     assert!(err.contains("已更换"), "err={err}");
 
-    // When the key itself also comes from process_env, startup does NOT block the paired env URL.
-    let mut env_key_settings = Settings::default();
-    env_key_settings.summary.base_url = "https://old-provider.example/v1".into();
-    env_key_settings.summary.credential_origin = None;
+    // Standalone legacy fallback key inheriting blank fallback_base_url MUST ALSO be pinned when
+    // process_env replaces both ORIS_SUMMARY_BASE_URL and ORIS_SUMMARY_API_KEY!
+    let mut env_primary_persisted_fb = Settings::default();
+    env_primary_persisted_fb.summary.base_url = "https://old-provider.example/v1".into();
+    env_primary_persisted_fb.summary.model = "gpt-4o-mini".into();
+    env_primary_persisted_fb.summary.fallback_enabled = true;
+    env_primary_persisted_fb.summary.fallback_reuse_key = false;
+    env_primary_persisted_fb.summary.fallback_base_url = String::new();
+    env_primary_persisted_fb.summary.fallback_model = "gpt-4o-fallback".into();
     crate::app::core::pin_legacy_origins_with(
-        &mut env_key_settings,
-        |_| "process_env".into(),
+        &mut env_primary_persisted_fb,
+        |slot| {
+            if slot == "summary" {
+                "process_env".into()
+            } else {
+                "env_file".into()
+            }
+        },
         |key| {
             (key == "ORIS_SUMMARY_BASE_URL").then(|| "https://new-env-provider.example/v1".into())
         },
     );
-    assert!(env_key_settings.summary.credential_origin.is_none());
+    assert!(env_primary_persisted_fb.summary.credential_origin.is_none());
+    assert_eq!(
+        env_primary_persisted_fb
+            .summary
+            .fallback_credential_origin
+            .as_deref(),
+        Some("https://old-provider.example")
+    );
+    env_primary_persisted_fb.summary.base_url = "https://new-env-provider.example/v1".into();
+    assert!(
+        crate::integrations::services::snapshot_fallback_credentials_with(
+            &env_primary_persisted_fb.summary,
+            |_| Ok(Some("legacy-fb-key".into())),
+        )
+        .is_none(),
+        "stale persisted fallback key must not be sent to env-overridden primary host"
+    );
+    let fb_err = crate::integrations::services::test_summary_fallback(
+        &env_primary_persisted_fb.summary,
+        "zh",
+    )
+    .await
+    .unwrap_err();
+    assert!(fb_err.contains("已更换"), "fb_err={fb_err}");
+
+    // Crash recovery heals `credential_origin` from the atomic `.env` companion origin.
+    let mut crashed = Settings::default();
+    crashed.summary.base_url = "https://new.example/v1".into();
+    crashed.summary.credential_origin = Some("https://old.example".into());
+    assert!(crate::app::core::reconcile_credential_origins_with(
+        &mut crashed,
+        |slot| if slot == "summary" {
+            "env_file".into()
+        } else {
+            "missing".into()
+        },
+        |var| (var == "ORIS_SUMMARY_API_KEY_ORIGIN").then(|| "https://new.example".into()),
+    ));
+    assert_eq!(
+        crashed.summary.credential_origin.as_deref(),
+        Some("https://new.example")
+    );
 }
 
 #[tokio::test]
-async fn global_player_skip_finalizes_subtitle_only_caption_job_without_requeue() {
+async fn global_player_skip_stop_and_pause_handle_subtitle_only_jobs_without_requeue_or_completion()
+{
     use crate::app::core::Core;
     use crate::domain::model::Incoming;
 
     let dir = tempfile::tempdir().unwrap();
     let core = Core::new_for_test(dir.path()).await;
     let source = core.db.source("local-ui").await.unwrap();
-    let job = core
-        .ingest(
-            source,
-            Incoming {
-                text: "Pure subtitle announcement".into(),
-                ..Default::default()
-            },
-            "speak",
-            None,
-        )
-        .await
-        .unwrap();
-    core.db
-        .edit_job(&job.id, |j| {
-            j.status = "playing".into();
-            j.delivery_mode = Some("subtitle_only".into());
-            Ok(())
-        })
-        .await
-        .unwrap();
-    {
-        let mut rt = core.runtime.lock().await;
-        rt.caption_job_id = Some(job.id.clone());
-        rt.playback.job_id = None;
-    }
 
+    let spawn_active_subtitle = |text: &str| {
+        let core = core.clone();
+        let source = source.clone();
+        let text = text.to_owned();
+        async move {
+            let job = core
+                .ingest(
+                    source,
+                    Incoming {
+                        text,
+                        ..Default::default()
+                    },
+                    "speak",
+                    None,
+                )
+                .await
+                .unwrap();
+            core.db
+                .edit_job(&job.id, |j| {
+                    j.status = "playing".into();
+                    j.delivery_mode = Some("subtitle_only".into());
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            {
+                let mut rt = core.runtime.lock().await;
+                rt.caption_job_id = Some(job.id.clone());
+                rt.playback.job_id = None;
+                rt.user_paused = false;
+            }
+            job
+        }
+    };
+
+    // 1. Skip -> stays `skipped` even after `mark_subtitle_interrupted` runs on teardown.
+    let job_skip = spawn_active_subtitle("Skip subtitle").await;
     core.player_action("skip").await.unwrap();
-    let updated = core.db.job(&job.id).await.unwrap();
-    assert_eq!(updated.status, "skipped");
+    crate::app::scheduler::mark_subtitle_interrupted(&core, &job_skip.id).await;
+    assert_eq!(core.db.job(&job_skip.id).await.unwrap().status, "skipped");
     assert!(core.runtime.lock().await.caption_job_id.is_none());
+
+    // 2. Stop -> stays `interrupted` (MUST NOT be rewritten back to `queued`!).
+    let job_stop = spawn_active_subtitle("Stop subtitle").await;
+    core.player_action("stop").await.unwrap();
+    crate::app::scheduler::mark_subtitle_interrupted(&core, &job_stop.id).await;
+    assert_eq!(
+        core.db.job(&job_stop.id).await.unwrap().status,
+        "interrupted"
+    );
+    assert!(core.runtime.lock().await.caption_job_id.is_none());
+
+    // 3. Pause -> clears active caption, marks `paused` (never completed/queued), and resume requeues.
+    let job_pause = spawn_active_subtitle("Pause subtitle").await;
+    core.player_action("pause").await.unwrap();
+    crate::app::scheduler::mark_subtitle_interrupted(&core, &job_pause.id).await;
+    assert_eq!(core.db.job(&job_pause.id).await.unwrap().status, "paused");
+    assert!(core.runtime.lock().await.caption_job_id.is_none());
+    assert_eq!(
+        core.runtime.lock().await.paused_caption_job_id.as_deref(),
+        Some(job_pause.id.as_str())
+    );
+    core.player_action("resume").await.unwrap();
+    assert_eq!(core.db.job(&job_pause.id).await.unwrap().status, "queued");
 }

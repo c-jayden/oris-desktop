@@ -308,20 +308,31 @@ impl Core {
         let mut rt = self.runtime.lock().await;
         let id = rt.playback.job_id.clone();
         let caption_id = rt.caption_job_id.clone();
+        let paused_caption_id = rt.paused_caption_job_id.clone();
+        let mut resume_caption_id: Option<String> = None;
+        let subtitle_only_active = caption_id
+            .clone()
+            .filter(|cid| id.as_deref() != Some(cid.as_str()));
         match action {
             "pause" => {
                 rt.user_paused = true;
                 self.player.pause()?;
                 native::hide_caption();
                 rt.playback.status = "paused".into();
+                if let Some(cap_id) = subtitle_only_active.clone() {
+                    rt.caption_job_id = None;
+                    rt.paused_caption_job_id = Some(cap_id);
+                }
             }
             "resume" => {
                 rt.user_paused = false;
+                resume_caption_id = rt.paused_caption_job_id.take();
             }
             "stop" | "skip" => {
                 self.player.stop()?;
                 native::hide_caption();
                 rt.caption_job_id = None;
+                rt.paused_caption_job_id = None;
                 rt.generation = rt.generation.wrapping_add(1);
                 rt.playback = Playback::default();
                 rt.manual_grant = None;
@@ -359,27 +370,61 @@ impl Core {
                 _ => {}
             }
         }
-        // Global skip/stop must also finalize an active subtitle-only caption job
-        // so `deliver_subtitle_only` does not treat it as an interruption and re-queue it.
-        if matches!(action, "stop" | "skip") {
-            if let Some(cap_id) = caption_id.filter(|cid| id.as_deref() != Some(cid.as_str())) {
-                let status = if action == "skip" {
-                    "skipped"
-                } else {
-                    "interrupted"
+        // Handle pure subtitle-only jobs across pause, resume, stop, and skip so they never
+        // auto-complete while paused or get re-queued after an explicit stop/skip.
+        match action {
+            "pause" => {
+                if let Some(cap_id) = subtitle_only_active {
+                    let _ = self
+                        .db
+                        .edit_job(&cap_id, |j| {
+                            if !j.terminal() && !j.handled && !j.deleted {
+                                j.status = "paused".into();
+                                j.wait_reason = Some("手动暂停".into());
+                            }
+                            Ok(())
+                        })
+                        .await;
                 }
-                .to_string();
-                let _ = self
-                    .db
-                    .edit_job(&cap_id, move |j| {
-                        if !j.terminal() && !j.handled && !j.deleted {
-                            j.status = status;
-                            j.wait_reason = None;
-                        }
-                        Ok(())
-                    })
-                    .await;
             }
+            "resume" => {
+                if let Some(cap_id) = resume_caption_id {
+                    let _ = self
+                        .db
+                        .edit_job(&cap_id, |j| {
+                            if j.status == "paused" && !j.handled && !j.deleted {
+                                j.status = "queued".into();
+                                j.wait_reason = None;
+                                j.ready_at = now_ms();
+                            }
+                            Ok(())
+                        })
+                        .await;
+                    self.delivery_wake.notify_one();
+                }
+            }
+            "stop" | "skip" => {
+                let target_cap = subtitle_only_active.or(paused_caption_id);
+                if let Some(cap_id) = target_cap {
+                    let status = if action == "skip" {
+                        "skipped"
+                    } else {
+                        "interrupted"
+                    }
+                    .to_string();
+                    let _ = self
+                        .db
+                        .edit_job(&cap_id, move |j| {
+                            if !j.terminal() && !j.handled && !j.deleted {
+                                j.status = status;
+                                j.wait_reason = None;
+                            }
+                            Ok(())
+                        })
+                        .await;
+                }
+            }
+            _ => {}
         }
         self.changed();
         Ok(())
@@ -388,7 +433,9 @@ impl Core {
         let (has_active, paused) = {
             let rt = self.runtime.lock().await;
             (
-                rt.playback.job_id.is_some(),
+                rt.playback.job_id.is_some()
+                    || rt.caption_job_id.is_some()
+                    || rt.paused_caption_job_id.is_some(),
                 rt.user_paused || rt.playback.status == "paused",
             )
         };

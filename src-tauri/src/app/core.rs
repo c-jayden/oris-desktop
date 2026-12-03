@@ -75,8 +75,51 @@ pub type SpeechPrefetchTx = tokio::sync::watch::Sender<SpeechPrefetchState>;
 pub type SpeechPrefetchRx = tokio::sync::watch::Receiver<SpeechPrefetchState>;
 
 // The app service shared by UI commands, HTTP requests, and background workers.
+/// Reconcile crash-safe companion credential origins stored atomically alongside secrets in
+/// `.env`/`.env.dpapi`. If the process crashed after replacing `.env` and before writing
+/// `config.toml`, startup immediately heals `settings.*.credential_origin` from `.env`.
+pub(crate) fn reconcile_credential_origins_with(
+    settings: &mut Settings,
+    secret_origin: impl Fn(&str) -> String,
+    file_env: impl Fn(&str) -> Option<String>,
+) -> bool {
+    let mut changed = false;
+    for slot in ["tts_openai", "summary", "summary_fallback"] {
+        let key_origin = secret_origin(slot);
+        if matches!(key_origin.as_str(), "process_env" | "env") {
+            continue;
+        }
+        let Some(origin_var) = secrets::origin_environment_name(slot) else {
+            continue;
+        };
+        let resolved = if key_origin == "missing" {
+            Some(None)
+        } else {
+            file_env(origin_var)
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+                .map(Some)
+        };
+        let Some(next) = resolved else {
+            continue;
+        };
+        let target = match slot {
+            "tts_openai" => &mut settings.speech.openai.credential_origin,
+            "summary" => &mut settings.summary.credential_origin,
+            "summary_fallback" => &mut settings.summary.fallback_credential_origin,
+            _ => continue,
+        };
+        if *target != next {
+            *target = next;
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// Pin legacy unbound credential origins before environment URL overrides are applied so a
-/// launch-time `ORIS_SUMMARY_BASE_URL` change never sends an older persisted key to a new host.
+/// launch-time `ORIS_SUMMARY_BASE_URL` change never sends an older persisted primary or
+/// standalone fallback key to a new host.
 pub(crate) fn pin_legacy_origins_before_env_override(settings: &mut Settings) {
     pin_legacy_origins_with(
         settings,
@@ -100,7 +143,84 @@ pub(crate) fn pin_legacy_origins_with(
         {
             settings.summary.credential_origin = old_origin;
         }
+        // When `fallback_base_url` is blank, the fallback endpoint inherits `summary.base_url`.
+        // Pin an existing persisted standalone `summary_fallback` key to its pre-override origin
+        // even if `summary` itself is overridden by `process_env`.
+        let old_fb_url = settings.summary.effective_fallback_base_url();
+        let new_fb_url = if settings.summary.fallback_base_url.trim().is_empty() {
+            env_url.as_str()
+        } else {
+            settings.summary.fallback_base_url.trim()
+        };
+        let old_fb_origin = OpenAiSpeechSettings::origin_of_url(&old_fb_url);
+        let new_fb_origin = OpenAiSpeechSettings::origin_of_url(new_fb_url);
+        let fb_key_origin = secret_origin("summary_fallback");
+        if old_fb_origin != new_fb_origin
+            && settings.summary.fallback_credential_origin.is_none()
+            && !matches!(fb_key_origin.as_str(), "missing" | "process_env" | "env")
+        {
+            settings.summary.fallback_credential_origin = old_fb_origin;
+        }
     }
+}
+
+/// Migrate a legacy plaintext `settings.calendar_ics_url` into secret storage once.
+/// Only clears the legacy field after secret persistence is confirmed; on failure the legacy
+/// URL stays intact so startup or a later settings save can retry cleanly without losing it.
+async fn migrate_legacy_calendar_ics(db: &Database, settings: &mut Settings) {
+    let legacy = settings.calendar_ics_url.trim().to_owned();
+    if legacy.is_empty() {
+        return;
+    }
+    #[cfg(all(
+        any(target_os = "macos", target_os = "windows"),
+        feature = "isolated-release"
+    ))]
+    if let Some(files) = db.files.as_ref() {
+        let (existing, origin) = files.env.entry("ORIS_CALENDAR_ICS_URL");
+        let already_managed = origin == Some("process_env")
+            || existing.as_deref().is_some_and(|v| !v.trim().is_empty());
+        if already_managed {
+            let mut cleared = settings.clone();
+            cleared.calendar_ics_url.clear();
+            if db
+                .save_settings_intent(&cleared, None, false, false)
+                .await
+                .is_ok()
+            {
+                settings.calendar_ics_url.clear();
+            }
+            return;
+        }
+        let Ok(normalized) = crate::integrations::calendar_ics::normalize_ics_url(&legacy) else {
+            return;
+        };
+        if normalized.is_empty() {
+            return;
+        }
+        let mut cleared = settings.clone();
+        cleared.calendar_ics_url.clear();
+        match db
+            .write_provider_with_settings(
+                "calendar_ics",
+                Some(normalized),
+                None,
+                Some(cleared),
+                None,
+            )
+            .await
+        {
+            Ok(_) => {
+                settings.calendar_ics_url.clear();
+                log::info!("LEGACY_CALENDAR_ICS_MIGRATED");
+            }
+            Err(err) => {
+                log::warn!("LEGACY_CALENDAR_ICS_MIGRATION_DEFERRED reason={err}");
+            }
+        }
+        return;
+    }
+    let _ = db;
 }
 
 pub struct Core {
@@ -201,7 +321,19 @@ impl Core {
             any(target_os = "macos", target_os = "windows"),
             feature = "isolated-release"
         ))]
-        config::validate_environment()?;
+        {
+            config::validate_environment()?;
+            if let Some(files) = db.files.as_ref() {
+                if reconcile_credential_origins_with(
+                    &mut settings,
+                    secrets::get_secret_origin,
+                    |k| files.env.file_value(k),
+                ) {
+                    let _ = db.save_settings_intent(&settings, None, false, false).await;
+                }
+            }
+        }
+        migrate_legacy_calendar_ics(&db, &mut settings).await;
         pin_legacy_origins_before_env_override(&mut settings);
         config::apply_environment(&mut settings);
         config::validate(&settings)?;

@@ -30,6 +30,7 @@ constexpr UINT_PTR kTimerCaptionDismiss = 1;
 constexpr UINT_PTR kTimerCaptionGuard = 2;
 constexpr UINT_PTR kTimerCodeExpiry = 3;
 constexpr UINT_PTR kTimerCodeGuard = 4;
+constexpr UINT_PTR kTimerClipboardExpiry = 5;
 
 constexpr COLORREF kColBg = RGB(33, 32, 40);
 constexpr COLORREF kColBorder = RGB(92, 84, 107);
@@ -109,6 +110,7 @@ std::vector<ButtonHit> codeButtons;
 int codeHoverIndex = -1;
 bool codeCopied = false;
 DWORD codeClipboardSeq = 0;
+long long codeClipboardExpiresAtMs = 0;
 std::wstring codeStatusText;
 
 HFONT fontRegular = nullptr;
@@ -246,14 +248,36 @@ bool write_clipboard_text(HWND owner, const std::wstring &value) {
 void clear_own_clipboard(HWND owner) {
     if (!owner || codeClipboardSeq == 0)
         return;
+    if (GetClipboardSequenceNumber() != codeClipboardSeq) {
+        codeClipboardSeq = 0;
+        codeClipboardExpiresAtMs = 0;
+        KillTimer(owner, kTimerClipboardExpiry);
+        return;
+    }
+    // Acquire the clipboard lock BEFORE verifying sequence/owner so a concurrent copy
+    // by the user between check and EmptyClipboard can never be erased.
+    if (!OpenClipboard(owner)) {
+        return;
+    }
     if (GetClipboardSequenceNumber() == codeClipboardSeq &&
         GetClipboardOwner() == owner) {
-        if (OpenClipboard(owner)) {
-            EmptyClipboard();
-            CloseClipboard();
-        }
+        EmptyClipboard();
     }
+    CloseClipboard();
     codeClipboardSeq = 0;
+    codeClipboardExpiresAtMs = 0;
+    KillTimer(owner, kTimerClipboardExpiry);
+}
+
+void arm_clipboard_expiry(HWND owner, long long expiresAtMs) {
+    if (!owner || codeClipboardSeq == 0)
+        return;
+    codeClipboardExpiresAtMs = expiresAtMs;
+    long long remaining = expiresAtMs - epoch_now_ms();
+    SetTimer(owner, kTimerClipboardExpiry,
+             static_cast<UINT>(std::clamp<long long>(remaining, 1000, 600000)),
+             nullptr);
+    SetTimer(owner, kTimerCodeGuard, 500, nullptr);
 }
 
 void draw_round_rect(HDC hdc, const RECT &r, int radius, COLORREF fill,
@@ -563,9 +587,13 @@ void hide_code_alert_ui(bool clearClipboard, bool clearQueue) {
     if (!codeHwnd)
         return;
     KillTimer(codeHwnd, kTimerCodeExpiry);
-    KillTimer(codeHwnd, kTimerCodeGuard);
     if (clearClipboard) {
         clear_own_clipboard(codeHwnd);
+    }
+    // Keep the guard timer alive while a copied OTP still sits in the clipboard after manual close,
+    // so both expiration and screen lock still clear it reliably.
+    if (codeClipboardSeq == 0) {
+        KillTimer(codeHwnd, kTimerCodeGuard);
     }
     if (clearQueue) {
         std::lock_guard<std::mutex> lock(stateMutex);
@@ -596,6 +624,9 @@ void perform_code_copy() {
         return;
     }
     codeCopied = write_clipboard_text(codeHwnd, activeCode.code);
+    if (codeCopied) {
+        arm_clipboard_expiry(codeHwnd, activeCode.expiresAtMs);
+    }
     codeStatusText = codeCopied ? labels.copiedStatus : labels.copyFailedStatus;
     InvalidateRect(codeHwnd, nullptr, TRUE);
 }
@@ -652,6 +683,9 @@ void present_code_alert_ui() {
         ButtonHit{RECT{24, 132, width - 24, 168}, "copy", labels.copyBtn, true});
 
     codeCopied = write_clipboard_text(codeHwnd, activeCode.code);
+    if (codeCopied) {
+        arm_clipboard_expiry(codeHwnd, activeCode.expiresAtMs);
+    }
     codeStatusText = codeCopied ? labels.copiedStatus : labels.copyFailedStatus;
     codeHoverIndex = -1;
 
@@ -799,12 +833,27 @@ LRESULT CALLBACK code_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kTimerCodeExpiry) {
             hide_code_alert_ui(true, false);
             present_code_alert_ui();
+        } else if (wp == kTimerClipboardExpiry) {
+            clear_own_clipboard(codeHwnd);
+            if (codeClipboardSeq == 0 && !IsWindowVisible(codeHwnd)) {
+                KillTimer(codeHwnd, kTimerCodeGuard);
+            }
         } else if (wp == kTimerCodeGuard) {
+            long long now = epoch_now_ms();
             if (oris_win_blocked()) {
                 hide_code_alert_ui(true, true);
-            } else if (epoch_now_ms() >= activeCode.expiresAtMs) {
-                hide_code_alert_ui(true, false);
-                present_code_alert_ui();
+            } else {
+                if (codeClipboardSeq != 0 && codeClipboardExpiresAtMs > 0 &&
+                    now >= codeClipboardExpiresAtMs) {
+                    clear_own_clipboard(codeHwnd);
+                }
+                if (IsWindowVisible(codeHwnd) && !activeCode.code.empty() &&
+                    now >= activeCode.expiresAtMs) {
+                    hide_code_alert_ui(true, false);
+                    present_code_alert_ui();
+                } else if (!IsWindowVisible(codeHwnd) && codeClipboardSeq == 0) {
+                    KillTimer(codeHwnd, kTimerCodeGuard);
+                }
             }
         }
         return 0;

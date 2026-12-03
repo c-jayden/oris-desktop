@@ -20,6 +20,16 @@ impl Client {
         self.stream
     }
     pub async fn connect(directory: &Path) -> Result<Self, String> {
+        Self::connect_with_client(directory, None).await
+    }
+    #[cfg(feature = "desktop")]
+    pub async fn connect_gui(directory: &Path) -> Result<Self, String> {
+        Self::connect_with_client(directory, Some("gui")).await
+    }
+    async fn connect_with_client(
+        directory: &Path,
+        client_role: Option<&str>,
+    ) -> Result<Self, String> {
         #[cfg(unix)]
         {
             use std::{
@@ -61,7 +71,7 @@ impl Client {
                 .map_err(|_| {
                     "Service is stopped or unavailable; no automatic start was attempted"
                 })?;
-            Self::authenticate(stream, token).await
+            Self::authenticate(stream, token, client_role).await
         }
         #[cfg(windows)]
         {
@@ -71,17 +81,25 @@ impl Client {
             let token = crate::platform::windows_credentials::read_control(&directory)?
                 .ok_or("Local connection credential unavailable; start the Service explicitly")?;
             let stream = super::windows_pipe::connect(&directory).await?;
-            Self::authenticate(stream, token).await
+            Self::authenticate(stream, token, client_role).await
         }
     }
-    async fn authenticate(stream: ControlStream, token: String) -> Result<Self, String> {
+    async fn authenticate(
+        stream: ControlStream,
+        token: String,
+        client_role: Option<&str>,
+    ) -> Result<Self, String> {
         if token.len() < 32 || token.len() > 256 || token.chars().any(char::is_control) {
             return Err("Invalid owner connection credential".into());
         }
         let mut client = Self { stream, next_id: 0 };
+        let params = match client_role {
+            Some(role) => json!({"token": token, "client": role}),
+            None => json!({"token": token}),
+        };
         tokio::time::timeout(
             Duration::from_secs(3),
-            client.call("session.authenticate", json!({"token":token}), None),
+            client.call("session.authenticate", params, None),
         )
         .await
         .map_err(|_| {

@@ -158,6 +158,11 @@ impl Core {
         let tone_patched = patch.pointer("/speech/pronunciation_dict/tone").is_some();
         let explicit_unmute = patch.get("muted").and_then(Value::as_bool) == Some(false)
             && patch.get("muted_until").is_none();
+        let mut patch = patch;
+        // Private ICS URLs are managed exclusively via the `calendar_ics` credential slot.
+        if let Some(obj) = patch.as_object_mut() {
+            obj.remove("calendar_ics_url");
+        }
         let mut value = serde_json::to_value(&base).map_err(|e| e.to_string())?;
         // Preserve an immediate mute even if an earlier persistence attempt failed.
         value["muted"] = json!(self.runtime.lock().await.muted);
@@ -168,6 +173,42 @@ impl Core {
         let old_summary_origin = old.summary.credential_origin.clone();
         let old_fallback_origin = old.summary.fallback_credential_origin.clone();
         let mut persisted: Settings = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        // Retry legacy plaintext `calendar_ics_url` migration on settings save; only drop the
+        // legacy field once secret storage is confirmed, otherwise preserve it so unrelated saves
+        // (such as changing `theme`) never silently erase an upgraded user's subscription.
+        if !old.calendar_ics_url.trim().is_empty() {
+            persisted.calendar_ics_url = old.calendar_ics_url.clone();
+            #[cfg(all(
+                any(target_os = "macos", target_os = "windows"),
+                feature = "isolated-release"
+            ))]
+            if let Some(files) = self.db.files.as_ref() {
+                let (existing, origin) = files.env.entry("ORIS_CALENDAR_ICS_URL");
+                let already_managed = origin == Some("process_env")
+                    || existing.as_deref().is_some_and(|v| !v.trim().is_empty());
+                if already_managed {
+                    persisted.calendar_ics_url.clear();
+                } else if let Ok(normalized) =
+                    crate::integrations::calendar_ics::normalize_ics_url(&old.calendar_ics_url)
+                {
+                    if !normalized.is_empty()
+                        && self
+                            .db
+                            .write_provider_with_settings(
+                                "calendar_ics",
+                                Some(normalized),
+                                None,
+                                None,
+                                None,
+                            )
+                            .await
+                            .is_ok()
+                    {
+                        persisted.calendar_ics_url.clear();
+                    }
+                }
+            }
+        }
         // Never allow client patches to forge credential origins; pin existing secrets to their original host on cross-origin URL changes.
         persisted.speech.openai.credential_origin = old_openai_origin;
         persisted.summary.credential_origin = old_summary_origin;
@@ -487,6 +528,41 @@ impl Core {
         }
         drop(guard);
         self.changed();
+    }
+    /// Prepare updated persisted Settings clearing any legacy plaintext `calendar_ics_url`
+    /// when saving or deleting the `calendar_ics` credential slot. Must hold `settings_control`.
+    pub(crate) async fn prepare_calendar_ics_legacy_clear_locked(
+        &self,
+    ) -> Result<Option<Settings>, String> {
+        let guard = self.settings.read().await;
+        #[cfg(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        ))]
+        let mut persisted = if self.db.files.is_some() {
+            self.db.settings().await?
+        } else {
+            guard.clone()
+        };
+        #[cfg(not(all(
+            any(target_os = "macos", target_os = "windows"),
+            feature = "isolated-release"
+        )))]
+        let mut persisted = guard.clone();
+        if persisted.calendar_ics_url.trim().is_empty() && guard.calendar_ics_url.trim().is_empty()
+        {
+            return Ok(None);
+        }
+        persisted.calendar_ics_url.clear();
+        Ok(Some(persisted))
+    }
+    pub(crate) async fn clear_calendar_ics_legacy_in_memory_locked(&self) {
+        let mut guard = self.settings.write().await;
+        if !guard.calendar_ics_url.is_empty() {
+            guard.calendar_ics_url.clear();
+            drop(guard);
+            self.changed();
+        }
     }
     pub async fn clear_override(&self, variable: &str) -> Result<(), String> {
         #[cfg(all(

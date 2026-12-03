@@ -73,7 +73,7 @@ impl GuiClient {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .take();
-        let client = Arc::new(SharedClient::connect(&self.data_dir).await?);
+        let client = Arc::new(SharedClient::connect_gui(&self.data_dir).await?);
         *self
             .revision
             .lock()

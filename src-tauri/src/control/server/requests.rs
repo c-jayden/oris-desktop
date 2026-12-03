@@ -613,6 +613,7 @@ impl Server {
                                 | "minimax_custom"
                                 | "tts_openai"
                                 | "summary_fallback"
+                                | "calendar_ics"
                         )
                     }),
                 )),

@@ -101,10 +101,10 @@ impl Database {
             let checkpoint=files.as_ref().map(|files|files.checkpoint()).transpose()?;
             #[cfg(all(any(target_os="macos",target_os="windows"),feature="isolated-release"))]
             if let Some(files)=&files{files.save_settings_intent(&settings,finish_legacy_theme)?;}else{
-                tx.execute("INSERT INTO meta VALUES('settings',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[encode(&settings.api_value())?]).map_err(error)?;
+                tx.execute("INSERT INTO meta VALUES('settings',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[encode(&settings.persisted_value())?]).map_err(error)?;
             }
             #[cfg(not(all(any(target_os="macos",target_os="windows"),feature="isolated-release")))]
-            tx.execute("INSERT INTO meta VALUES('settings',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[encode(&settings.api_value())?]).map_err(error)?;
+            tx.execute("INSERT INTO meta VALUES('settings',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[encode(&settings.persisted_value())?]).map_err(error)?;
             if start_notifications {
                 let started=now_ms().to_string();
                 for key in ["notification_enabled_at", "notification_cursor"] {

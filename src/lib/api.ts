@@ -162,10 +162,12 @@ export const api = {
     }),
   recheckNotifications: () => command<void>("recheck_notifications"),
   removeSecret: (name: string, revision = 0) =>
-    command<{ configured: boolean; origin: string; revision: number } | void>(
-      "remove_secret_revision",
-      { name, revision }
-    ),
+    command<{
+      configured: boolean
+      origin: string
+      revision: number
+      settings_revision?: number
+    } | void>("remove_secret_revision", { name, revision }),
   openLogs: () => command<void>("open_logs_folder"),
   openConfig: () => command<void>("open_config_folder"),
   clearOverride: (variable: string, expected_revision?: number) =>
@@ -219,15 +221,17 @@ export const api = {
     revision = 0,
     expected_origin?: string
   ) =>
-    command<{ configured: boolean; origin: string; revision: number } | void>(
-      "save_secret_revision",
-      {
-        name,
-        value,
-        revision,
-        ...(expected_origin ? { expected_origin } : {}),
-      }
-    ),
+    command<{
+      configured: boolean
+      origin: string
+      revision: number
+      settings_revision?: number
+    } | void>("save_secret_revision", {
+      name,
+      value,
+      revision,
+      ...(expected_origin ? { expected_origin } : {}),
+    }),
   createSource: (name: string, kind: SourceKind) =>
     command<{ source: Source; token: string | null }>("create_source", {
       name,

@@ -1,5 +1,5 @@
 use super::*;
-fn fixture(development: bool, contract: u32) -> (tempfile::TempDir, PathBuf, Manifest) {
+fn fixture(development: bool, contract: u32) -> (tempfile::TempDir, std::path::PathBuf, Manifest) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let mut manifest = Manifest {

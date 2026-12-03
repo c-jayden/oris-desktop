@@ -51,6 +51,7 @@ pub fn text(language: &str, key: &str, args: &[&str]) -> String {
     output.push_str(rest);
     output
 }
+#[cfg(any(target_os = "macos", test))]
 pub fn native_catalog(language: &str) -> serde_json::Value {
     let keys = [
         "跳过",

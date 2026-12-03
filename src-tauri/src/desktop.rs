@@ -1,10 +1,7 @@
 //! GUI process: window lifecycle and a private Rust-to-Service bridge only.
-use crate::{
-    app::{
-        commands,
-        gui_client::{GuiClient, WindowState},
-    },
-    storage,
+use crate::app::{
+    commands,
+    gui_client::{GuiClient, WindowState},
 };
 #[cfg(target_os = "macos")]
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -231,7 +228,9 @@ pub fn run() {
             #[cfg(not(all(windows, feature = "isolated-release")))]
             let data = match std::env::var_os("ORIS_SERVICE_DATA_DIR") {
                 Some(path) => PathBuf::from(path),
-                None => storage::paths::data_dir(app.handle()).map_err(std::io::Error::other)?,
+                None => {
+                    crate::storage::paths::data_dir(app.handle()).map_err(std::io::Error::other)?
+                }
             };
             if !data.is_absolute() {
                 return Err("Service connection path must be absolute".into());

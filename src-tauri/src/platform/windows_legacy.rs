@@ -6,7 +6,6 @@ use std::{
     io::{Read, Seek, SeekFrom},
     mem::size_of,
     path::{Path, PathBuf},
-    ptr,
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError, ERROR_NO_MORE_FILES, HANDLE, INVALID_HANDLE_VALUE},

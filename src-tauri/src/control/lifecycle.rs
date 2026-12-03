@@ -72,7 +72,7 @@ pub async fn start(directory: &Path, options: StartOptions) -> Result<Value, Str
     };
     spec.validate()?;
     #[cfg(all(windows, feature = "isolated-release"))]
-    if let Some(_) = crate::platform::windows_binding::read(directory)? {
+    if crate::platform::windows_binding::read(directory)?.is_some() {
         let binding = crate::platform::windows_binding::load(directory)?;
         if binding.spec() != spec || options.no_workers && binding.workers || options.platform_ui {
             return Err("Installed Windows lifecycle options differ from ownership".into());

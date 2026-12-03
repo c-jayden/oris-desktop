@@ -1,6 +1,7 @@
 // One location for app-owned state; bundled resources and OS credentials stay separate.
 use std::path::PathBuf;
 
+#[cfg(not(windows))]
 pub fn home() -> Result<PathBuf, String> {
     let path = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -58,6 +59,7 @@ pub fn service_data_dir() -> Result<PathBuf, String> {
         .ok_or("Explicit Service data directory is not initialized".into())
 }
 
+#[cfg(not(windows))]
 pub fn mac_data_dir() -> Result<PathBuf, String> {
     if let Some(path) = SERVICE_DATA.get() {
         return Ok(path.clone());
@@ -72,7 +74,7 @@ pub fn mac_data_dir() -> Result<PathBuf, String> {
     }
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(all(feature = "desktop", not(all(windows, feature = "isolated-release"))))]
 pub fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     #[cfg(all(target_os = "macos", feature = "isolated-release"))]
     {

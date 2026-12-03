@@ -284,7 +284,7 @@ pub fn forget_identity() -> Result<(), String> {
         *OWNER_CACHE
             .lock()
             .map_err(|_| "Identity cache unavailable")? = Some(Ok(None));
-        return Ok(());
+        Ok(())
     }
     #[cfg(all(target_os = "macos", feature = "isolated-release"))]
     {

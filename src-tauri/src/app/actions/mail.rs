@@ -23,10 +23,12 @@ pub async fn mail_setup(
             .into_iter()
             .find(|s| s.id == draft.id)
         {
-            let c: MailConfig =
+            let _config: MailConfig =
                 serde_json::from_value(old.config).map_err(|_| "现有邮箱配置无效")?;
             #[cfg(all(target_os = "macos", feature = "isolated-release"))]
-            if crate::storage::env_file::global()?.origin(&c.secret_env) == Some("process_env") {
+            if crate::storage::env_file::global()?.origin(&_config.secret_env)
+                == Some("process_env")
+            {
                 return Err("授权码由启动环境提供，请在启动环境中修改".into());
             }
         }

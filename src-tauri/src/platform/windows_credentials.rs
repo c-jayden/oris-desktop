@@ -2,11 +2,11 @@
 //! Names and blob format remain compatible with the earlier native adapter.
 use super::windows_files as files;
 use sha2::{Digest, Sha256};
-use std::{
-    path::PathBuf,
-    ptr,
-    sync::{Mutex, MutexGuard},
-};
+use std::ptr;
+#[cfg(test)]
+use std::sync::MutexGuard;
+#[cfg(any(not(feature = "isolated-release"), test))]
+use std::{path::PathBuf, sync::Mutex};
 use windows_sys::Win32::{
     Foundation::LocalFree,
     Security::Cryptography::{
@@ -14,8 +14,10 @@ use windows_sys::Win32::{
     },
 };
 
+#[cfg(any(not(feature = "isolated-release"), test))]
 static IO: Mutex<()> = Mutex::new(());
 const LIMIT: u64 = 65536;
+#[cfg(any(not(feature = "isolated-release"), test))]
 fn path(name: &str) -> Result<PathBuf, String> {
     if name.is_empty() || name.len() > 200 || name.chars().any(char::is_control) {
         return Err("Invalid credential name".into());
@@ -30,6 +32,7 @@ fn path(name: &str) -> Result<PathBuf, String> {
         hex::encode(Sha256::digest(name.as_bytes()))
     )))
 }
+#[cfg(any(not(feature = "isolated-release"), test))]
 fn prepare(path: &std::path::Path) -> Result<(), String> {
     let root = path.parent().ok_or("Invalid credential directory")?;
     // Restrict only managed directories. A query never creates a missing store.
@@ -129,12 +132,14 @@ pub fn open_environment(bytes: &[u8]) -> Result<Vec<u8>, String> {
     clear.fill(0);
     result
 }
+#[cfg(any(not(feature = "isolated-release"), test))]
 pub fn read_protected(name: &str) -> Result<Option<Vec<u8>>, String> {
     let _guard = IO.lock().map_err(|_| "Credential storage is busy")?;
     files::read(&path(name)?, LIMIT)?
         .map(|bytes| protect(&bytes, true))
         .transpose()
 }
+#[cfg(any(not(feature = "isolated-release"), test))]
 fn validate(value: &[u8]) -> Result<(), String> {
     if value.is_empty() || value.len() > 32768 {
         Err("Credential must contain 1-32768 bytes".into())
@@ -142,6 +147,7 @@ fn validate(value: &[u8]) -> Result<(), String> {
         Ok(())
     }
 }
+#[cfg(any(not(feature = "isolated-release"), test))]
 pub fn write_protected(name: &str, value: &[u8]) -> Result<(), String> {
     validate(value)?;
     let _guard = IO.lock().map_err(|_| "Credential storage is busy")?;
@@ -150,6 +156,7 @@ pub fn write_protected(name: &str, value: &[u8]) -> Result<(), String> {
     let before = files::read(&path, LIMIT)?;
     files::write(&path, &protect(value, false)?, before.as_deref())
 }
+#[cfg(not(feature = "isolated-release"))]
 pub fn delete_protected(name: &str) -> Result<(), String> {
     let _guard = IO.lock().map_err(|_| "Credential storage is busy")?;
     let path = path(name)?;
@@ -161,6 +168,7 @@ pub fn delete_protected(name: &str) -> Result<(), String> {
 /// An unpublished file mutation holds the credential writer lock through its DB
 /// transaction. Only ciphertext is retained for restoration. Owners/references
 /// and active session leases still have to be checked by the calling DB worker.
+#[cfg(test)]
 pub struct Staged {
     _guard: MutexGuard<'static, ()>,
     path: PathBuf,
@@ -168,6 +176,7 @@ pub struct Staged {
     after: Option<Vec<u8>>,
     pending: bool,
 }
+#[cfg(test)]
 impl Staged {
     pub fn publish(mut self) {
         self.pending = false;
@@ -185,6 +194,7 @@ impl Staged {
         }
     }
 }
+#[cfg(test)]
 impl Drop for Staged {
     fn drop(&mut self) {
         if self.pending && self.restore().is_err() {
@@ -192,6 +202,7 @@ impl Drop for Staged {
         }
     }
 }
+#[cfg(test)]
 pub fn stage_protected(
     name: &str,
     expected: Option<&[u8]>,
@@ -232,6 +243,74 @@ pub fn stage_protected(
         pending: true,
     })
 }
+fn seal_scoped(bytes: &[u8], marker: &[u8], maximum: usize) -> Result<Vec<u8>, String> {
+    if bytes.len() > maximum {
+        return Err("Protected payload exceeds its bound".into());
+    }
+    let mut clear = marker.to_vec();
+    clear.extend_from_slice(bytes);
+    let result = protect(&clear, false);
+    clear.fill(0);
+    result
+}
+fn open_scoped(bytes: &[u8], marker: &[u8], maximum: usize) -> Result<Vec<u8>, String> {
+    let mut clear = protect(bytes, true)?;
+    let result = match clear.strip_prefix(marker) {
+        Some(value) if value.len() <= maximum => Ok(value.to_vec()),
+        _ => Err("Protected payload purpose/version is invalid".into()),
+    };
+    clear.fill(0);
+    result
+}
+pub fn seal_identity(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    seal_scoped(bytes, b"ORIS_IDENTITY_V1\n", 8192)
+}
+pub fn open_identity(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    open_scoped(bytes, b"ORIS_IDENTITY_V1\n", 8192)
+}
+pub fn read_control(directory: &std::path::Path) -> Result<Option<String>, String> {
+    files::read(&directory.join("control/owner.dpapi"), 65536)?
+        .map(|bytes| {
+            String::from_utf8(open_scoped(&bytes, b"ORIS_CONTROL_V1\n", 256)?)
+                .map_err(|_| "Invalid owner credential text".into())
+        })
+        .transpose()
+}
+pub fn ensure_control(directory: &std::path::Path) -> Result<String, String> {
+    if let Some(token) = read_control(directory)? {
+        return Ok(token);
+    }
+    let token = format!(
+        "oris_{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    files::write(
+        &directory.join("control/owner.dpapi"),
+        &seal_scoped(token.as_bytes(), b"ORIS_CONTROL_V1\n", 256)?,
+        None,
+    )?;
+    Ok(token)
+}
+
+pub fn read_legacy_at(root: &std::path::Path, name: &str) -> Result<Option<Vec<u8>>, String> {
+    if name.is_empty() || name.len() > 200 || name.chars().any(char::is_control) {
+        return Err("Invalid legacy credential identity".into());
+    }
+    files::validate(root)?;
+    if !root.exists() {
+        return Ok(None);
+    }
+    files::owned_path(root, true)?;
+    let file = root.join(format!(
+        "{}.dpapi",
+        hex::encode(Sha256::digest(name.as_bytes()))
+    ));
+    files::read(&file, LIMIT)?
+        .map(|bytes| protect(&bytes, true))
+        .transpose()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,72 +381,4 @@ mod tests {
         assert!(staged.rollback().is_err());
         assert_eq!(files::read(&target, LIMIT).unwrap().unwrap(), b"external");
     }
-}
-
-fn seal_scoped(bytes: &[u8], marker: &[u8], maximum: usize) -> Result<Vec<u8>, String> {
-    if bytes.len() > maximum {
-        return Err("Protected payload exceeds its bound".into());
-    }
-    let mut clear = marker.to_vec();
-    clear.extend_from_slice(bytes);
-    let result = protect(&clear, false);
-    clear.fill(0);
-    result
-}
-fn open_scoped(bytes: &[u8], marker: &[u8], maximum: usize) -> Result<Vec<u8>, String> {
-    let mut clear = protect(bytes, true)?;
-    let result = match clear.strip_prefix(marker) {
-        Some(value) if value.len() <= maximum => Ok(value.to_vec()),
-        _ => Err("Protected payload purpose/version is invalid".into()),
-    };
-    clear.fill(0);
-    result
-}
-pub fn seal_identity(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    seal_scoped(bytes, b"ORIS_IDENTITY_V1\n", 8192)
-}
-pub fn open_identity(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    open_scoped(bytes, b"ORIS_IDENTITY_V1\n", 8192)
-}
-pub fn read_control(directory: &std::path::Path) -> Result<Option<String>, String> {
-    files::read(&directory.join("control/owner.dpapi"), 65536)?
-        .map(|bytes| {
-            String::from_utf8(open_scoped(&bytes, b"ORIS_CONTROL_V1\n", 256)?)
-                .map_err(|_| "Invalid owner credential text".into())
-        })
-        .transpose()
-}
-pub fn ensure_control(directory: &std::path::Path) -> Result<String, String> {
-    if let Some(token) = read_control(directory)? {
-        return Ok(token);
-    }
-    let token = format!(
-        "oris_{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    );
-    files::write(
-        &directory.join("control/owner.dpapi"),
-        &seal_scoped(token.as_bytes(), b"ORIS_CONTROL_V1\n", 256)?,
-        None,
-    )?;
-    Ok(token)
-}
-
-pub fn read_legacy_at(root: &std::path::Path, name: &str) -> Result<Option<Vec<u8>>, String> {
-    if name.is_empty() || name.len() > 200 || name.chars().any(char::is_control) {
-        return Err("Invalid legacy credential identity".into());
-    }
-    files::validate(root)?;
-    if !root.exists() {
-        return Ok(None);
-    }
-    files::owned_path(root, true)?;
-    let file = root.join(format!(
-        "{}.dpapi",
-        hex::encode(Sha256::digest(name.as_bytes()))
-    ));
-    files::read(&file, LIMIT)?
-        .map(|bytes| protect(&bytes, true))
-        .transpose()
 }

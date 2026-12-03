@@ -1,10 +1,17 @@
 // Read macOS notifications and combine the database and visible-banner results.
+#[cfg(any(not(windows), test))]
 use plist::Value as Plist;
+#[cfg(any(not(windows), test))]
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+#[cfg(any(not(windows), test))]
+use serde_json::json;
+use serde_json::Value;
+#[cfg(any(not(windows), test))]
 use std::collections::{HashMap, HashSet, VecDeque};
+#[cfg(any(not(windows), test))]
 use std::io::Cursor;
+#[cfg(any(not(windows), test))]
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -48,6 +55,7 @@ impl NotificationBatch {
 }
 
 // Try known macOS storage locations; the location can change between OS versions.
+#[cfg(not(windows))]
 fn candidates() -> Vec<PathBuf> {
     let Some(home) = std::env::var_os("HOME") else {
         return vec![];
@@ -74,6 +82,7 @@ fn candidates() -> Vec<PathBuf> {
     paths
 }
 
+#[cfg(any(not(windows), test))]
 fn open_readonly(path: &Path) -> Result<Connection, String> {
     let connection = Connection::open_with_flags(
         path,
@@ -114,7 +123,7 @@ fn cached_access(age: Duration) -> Value {
 fn probe_access_status() -> Value {
     #[cfg(target_os = "windows")]
     {
-        return super::windows_notifications::access_status();
+        super::windows_notifications::access_status()
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -126,6 +135,7 @@ fn probe_access_status() -> Value {
     }
 }
 
+#[cfg(any(not(windows), test))]
 fn inspect_paths(paths: &[PathBuf], accessibility: bool) -> Value {
     let mut denied = false;
     let mut readable = false;
@@ -165,6 +175,7 @@ fn inspect_paths(paths: &[PathBuf], accessibility: bool) -> Value {
     diagnostic(reason, accessibility, readable)
 }
 
+#[cfg(any(not(windows), test))]
 fn diagnostic(reason: &str, accessibility: bool, readable: bool) -> Value {
     let database = reason == "readable";
     let message = match reason {
@@ -181,12 +192,10 @@ fn diagnostic(reason: &str, accessibility: bool, readable: bool) -> Value {
 pub fn collect_since(timestamp_ms: i64) -> Result<NotificationBatch, String> {
     #[cfg(target_os = "windows")]
     {
-        return super::windows_notifications::collect_since(timestamp_ms).map(|items| {
-            NotificationBatch {
-                items,
-                diagnostics: CollectionDiagnostics::default(),
-            }
-        });
+        super::windows_notifications::collect_since(timestamp_ms).map(|items| NotificationBatch {
+            items,
+            diagnostics: CollectionDiagnostics::default(),
+        })
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -248,6 +257,7 @@ pub fn collect_since(timestamp_ms: i64) -> Result<NotificationBatch, String> {
     }
 }
 
+#[cfg(any(not(windows), test))]
 fn columns(connection: &Connection, table: &str) -> Result<HashSet<String>, String> {
     // Table names are hard-coded by this module, never notification content.
     let mut statement = connection
@@ -261,6 +271,7 @@ fn columns(connection: &Connection, table: &str) -> Result<HashSet<String>, Stri
 }
 
 // Use a consistent snapshot so a live system write does not mix old and new data.
+#[cfg(any(not(windows), test))]
 fn read_database(
     path: &Path,
     since: i64,
@@ -307,6 +318,7 @@ fn read_snapshot(connection: &Connection, since: i64) -> Result<Vec<CapturedNoti
     read_snapshot_diagnosed(connection, since, &mut CollectionDiagnostics::default())
 }
 
+#[cfg(any(not(windows), test))]
 fn read_snapshot_diagnosed(
     connection: &Connection,
     since: i64,
@@ -455,6 +467,7 @@ fn read_snapshot_diagnosed(
     Ok(output)
 }
 
+#[cfg(any(not(windows), test))]
 fn notification_timestamp(value: f64) -> i64 {
     if !value.is_finite() || value <= 0.0 {
         return 0;
@@ -472,6 +485,7 @@ fn notification_timestamp(value: f64) -> i64 {
 }
 
 // Follow references inside Apple archived data to find the actual notification values.
+#[cfg(any(not(windows), test))]
 fn expand_archive(value: &Plist) -> Plist {
     let Some(dict) = value.as_dictionary() else {
         return value.clone();
@@ -527,6 +541,7 @@ fn expand_archive(value: &Plist) -> Plist {
         .unwrap_or_else(|| value.clone())
 }
 
+#[cfg(any(not(windows), test))]
 fn find_text(value: &Plist, keys: &[&str], depth: usize) -> Option<String> {
     if depth > 12 {
         return None;
@@ -549,12 +564,14 @@ fn find_text(value: &Plist, keys: &[&str], depth: usize) -> Option<String> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg(any(not(windows), test))]
 enum CaptureChannel {
     Database,
     Accessibility,
     Other,
 }
 
+#[cfg(any(not(windows), test))]
 fn channel(id: &str) -> CaptureChannel {
     if id.starts_with("db-") {
         CaptureChannel::Database
@@ -566,12 +583,14 @@ fn channel(id: &str) -> CaptureChannel {
 }
 
 #[derive(PartialEq, Eq)]
+#[cfg(any(not(windows), test))]
 struct NotificationContent {
     source: String,
     title: String,
     body: String,
 }
 
+#[cfg(any(not(windows), test))]
 struct RecentDelivery {
     original_id: String,
     canonical_id: String,
@@ -583,10 +602,12 @@ struct RecentDelivery {
 }
 
 #[derive(Default)]
+#[cfg(any(not(windows), test))]
 struct NotificationDedupe {
     recent: VecDeque<RecentDelivery>,
 }
 
+#[cfg(any(not(windows), test))]
 impl NotificationDedupe {
     fn collect(
         &mut self,
@@ -699,6 +720,7 @@ impl NotificationDedupe {
 }
 
 // Combine repeated observations from the database and visible notifications.
+#[cfg(not(windows))]
 fn deduplicate(items: Vec<CapturedNotification>) -> Vec<CapturedNotification> {
     static DEDUPE: OnceLock<Mutex<NotificationDedupe>> = OnceLock::new();
     DEDUPE

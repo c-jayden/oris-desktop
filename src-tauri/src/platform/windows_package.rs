@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
-    path::{Path, PathBuf},
+    path::Path,
 };
 pub const HOST: &str = "com.jaydenh.oris.release";
 pub const CLIENT: &str = "com.jaydenh.oris.release.client";

@@ -127,7 +127,7 @@ fn identifier(value: &str) -> Result<std::ffi::CString, String> {
 pub fn devices() -> Result<Value, String> {
     #[cfg(target_os = "windows")]
     {
-        return super::windows_camera::devices();
+        super::windows_camera::devices()
     }
     #[cfg(target_os = "macos")]
     unsafe {
@@ -141,7 +141,7 @@ pub fn start_preview(device_id: &str) -> Result<Value, String> {
     let device_id = resolve_device(device_id)?;
     #[cfg(target_os = "windows")]
     {
-        return super::windows_camera::start_preview(&device_id);
+        super::windows_camera::start_preview(&device_id)
     }
     #[cfg(target_os = "macos")]
     {
@@ -167,7 +167,7 @@ pub fn start_preview(device_id: &str) -> Result<Value, String> {
 pub fn frame(session_id: &str) -> Result<Value, String> {
     #[cfg(target_os = "windows")]
     {
-        return super::windows_camera::frame(session_id);
+        super::windows_camera::frame(session_id)
     }
     #[cfg(target_os = "macos")]
     {
@@ -189,7 +189,7 @@ pub fn frame(session_id: &str) -> Result<Value, String> {
 pub fn stop_preview(session_id: Option<&str>) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        return super::windows_camera::stop_preview(session_id);
+        super::windows_camera::stop_preview(session_id)
     }
     #[cfg(target_os = "macos")]
     {
@@ -200,7 +200,9 @@ pub fn stop_preview(session_id: Option<&str>) -> Result<(), String> {
             );
         }
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let _ = session_id;
-    Ok(())
+    #[cfg(not(windows))]
+    {
+        let _ = session_id;
+        Ok(())
+    }
 }

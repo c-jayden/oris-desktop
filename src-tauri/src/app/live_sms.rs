@@ -283,7 +283,7 @@ async fn tick(core: &Arc<Core>, source: &Source) -> Result<(), String> {
             continue;
         }
         match sms_policy::decide(&message, &analysis, now_ms()) {
-            Decision::Code(code) => {
+            Decision::Code(_code) => {
                 core.db
                     .sms_finish(&source.id, &message.guid, "code", None)
                     .await?;
@@ -299,8 +299,8 @@ async fn tick(core: &Arc<Core>, source: &Source) -> Result<(), String> {
                             format!("sms:{}:{}", source.id, token_hash(&message.guid)),
                             sms_policy::source_label(&message),
                             "登录或身份验证".into(),
-                            code.code,
-                            code.expires_at,
+                            _code.code,
+                            _code.expires_at,
                         );
                     }
                 }

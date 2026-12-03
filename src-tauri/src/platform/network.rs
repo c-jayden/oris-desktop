@@ -1,5 +1,5 @@
 // Enumerate active local IPv4 interfaces; listing an address is not a reachability claim.
-use serde_json::{json, Value};
+use serde_json::Value;
 #[cfg(target_os = "macos")]
 pub fn addresses(port: u16) -> Vec<Value> {
     let mut output = Vec::new();
@@ -23,7 +23,7 @@ pub fn addresses(port: u16) -> Vec<Value> {
                 let name = unsafe { std::ffi::CStr::from_ptr(entry.ifa_name) }
                     .to_string_lossy()
                     .into_owned();
-                output.push(json!({"interface":name,"address":ip.to_string(),"url":format!("http://{ip}:{port}"),"private":ip.is_private()}));
+                output.push(serde_json::json!({"interface":name,"address":ip.to_string(),"url":format!("http://{ip}:{port}"),"private":ip.is_private()}));
             }
         }
         current = entry.ifa_next;

@@ -4,12 +4,15 @@ use super::{db::Database, env_file::EnvStore, private_files, replay_fence};
 use rusqlite::{types::ValueRef, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-#[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::{
     collections::BTreeMap,
     fs,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
+};
+#[cfg(unix)]
+use std::{
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    path::Component,
 };
 #[cfg(unix)]
 pub struct OwnerLock {
@@ -71,7 +74,7 @@ pub fn path(path: &Path, regular: bool) -> Result<(), String> {
         if !regular {
             crate::platform::windows_files::inspect_directory(path)?;
         }
-        return crate::platform::windows_files::owned_path(path, !regular);
+        crate::platform::windows_files::owned_path(path, !regular)
     }
     #[cfg(unix)]
     {
@@ -423,7 +426,7 @@ pub async fn prepare(directory: &Path) -> Result<Report, String> {
     let _lock = crate::instance::acquire_lock(directory)
         .map_err(|_| "Executor is running; stop it before installation preparation")?;
     let previous = receipt(directory)?;
-    let legacy_guard = hold_legacy(directory, previous.clone())?;
+    let _legacy_guard = hold_legacy(directory, previous.clone())?;
     let c = open(directory)?;
     integrity(&c)?;
     if replay_fence::read(directory)?.is_some() {
@@ -435,7 +438,7 @@ pub async fn prepare(directory: &Path) -> Result<Report, String> {
     let control = directory.join("control");
     private_files::directory(&control)?;
     #[cfg(unix)]
-    let legacy_data_dir = legacy_guard.as_ref().map(|guard| guard.directory.clone());
+    let legacy_data_dir = _legacy_guard.as_ref().map(|guard| guard.directory.clone());
     #[cfg(windows)]
     let legacy_data_dir = previous
         .as_ref()
@@ -655,10 +658,10 @@ fn hold_legacy(directory: &Path, receipt: Option<Receipt>) -> Result<Option<Owne
                 "Legacy data changed after migration; explicit reconciliation required".into(),
             );
         }
-        return Ok(Some(OwnerLock {
+        Ok(Some(OwnerLock {
             _data: data,
             _executable: executable,
-        }));
+        }))
     }
     #[cfg(unix)]
     {

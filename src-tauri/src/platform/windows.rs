@@ -180,4 +180,5 @@ pub fn installed_applications() -> Result<Value, String> {
 }
 
 // Shared with the independent clients; no C++ or WebView initialization needed.
+#[cfg(not(feature = "isolated-release"))]
 pub use super::windows_credentials::{delete_protected, read_protected, write_protected};

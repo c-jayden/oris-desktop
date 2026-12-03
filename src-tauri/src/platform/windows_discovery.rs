@@ -232,7 +232,7 @@ mod native {
             return Err("Cannot publish another user's installed default".into());
         }
         let root = &guard.root;
-        let (before, current) = read_at(&root)?;
+        let (before, current) = read_at(root)?;
         if !plan.writable(current.as_ref())? {
             return Ok(());
         }

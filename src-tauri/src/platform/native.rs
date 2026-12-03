@@ -127,7 +127,7 @@ pub fn permissions() -> PermissionReport {
     }
     #[cfg(target_os = "windows")]
     {
-        return PermissionReport {
+        PermissionReport {
             camera: super::windows_camera::permission_status().into(),
             accessibility: true,
             input_monitoring: true,
@@ -135,7 +135,7 @@ pub fn permissions() -> PermissionReport {
             full_disk_detail:
                 "Windows notification access is requested separately when that source is enabled."
                     .into(),
-        };
+        }
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     PermissionReport {
@@ -241,7 +241,7 @@ pub fn set_block_callback(callback: extern "C" fn()) {
 pub fn snapshot() -> Value {
     #[cfg(target_os = "windows")]
     {
-        return super::windows::snapshot();
+        super::windows::snapshot()
     }
     #[cfg(target_os = "macos")]
     unsafe {
@@ -301,7 +301,7 @@ pub fn set_notifications_enabled(enabled: bool) {
 pub fn installed_applications() -> Result<Value, String> {
     #[cfg(target_os = "windows")]
     {
-        return super::windows::installed_applications();
+        super::windows::installed_applications()
     }
     #[cfg(target_os = "macos")]
     unsafe {
@@ -317,7 +317,7 @@ pub fn installed_applications() -> Result<Value, String> {
 pub fn choose_script() -> Result<Value, String> {
     #[cfg(target_os = "windows")]
     {
-        return super::windows::choose_script();
+        super::windows::choose_script()
     }
     #[cfg(target_os = "macos")]
     unsafe {
@@ -376,7 +376,7 @@ pub fn open_settings(pane: &str) -> Result<(), String> {
         if handle.0 as isize <= 32 {
             return Err("Could not open Windows Settings".into());
         }
-        return Ok(());
+        Ok(())
     }
     #[cfg(target_os = "macos")]
     {
@@ -448,11 +448,11 @@ pub fn open_external_link(value: &str) -> Result<(), String> {
                 SW_SHOWNORMAL,
             )
         };
-        return if handle.0 as isize > 32 {
+        if handle.0 as isize > 32 {
             Ok(())
         } else {
             Err("无法打开默认浏览器".into())
-        };
+        }
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -464,10 +464,10 @@ pub fn capabilities() -> Value {
     #[cfg(target_os = "windows")]
     {
         let notifications = super::windows_notifications::access_status();
-        return json!({"platform":"windows", "camera_assist":true,
+        json!({"platform":"windows", "camera_assist":true,
             "notifications":notifications["available"].as_bool().unwrap_or(false),
             "notification_status":notifications["status"].as_str().unwrap_or("unknown"),
-            "input_activity":true,"history_face_unlock":true});
+            "input_activity":true,"history_face_unlock":true})
     }
     #[cfg(target_os = "macos")]
     {
@@ -487,7 +487,7 @@ pub fn capabilities() -> Value {
 pub fn request_notification_permission() -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        return super::windows_notifications::request_permission();
+        super::windows_notifications::request_permission()
     }
     #[cfg(target_os = "macos")]
     {

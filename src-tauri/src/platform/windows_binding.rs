@@ -533,13 +533,6 @@ pub fn staged_for_publication(
     Err("Another binding transition is pending; it was not replaced".into())
 }
 #[cfg(windows)]
-pub fn commit_stopped(
-    data: &Path,
-    default_guard: Option<&super::windows_discovery::Guard>,
-) -> Result<Binding, String> {
-    commit_stopped_with_identity_retry(data, false, default_guard)
-}
-#[cfg(windows)]
 pub fn commit_stopped_with_identity_retry(
     data: &Path,
     retry_identity: bool,

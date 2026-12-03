@@ -26,6 +26,7 @@ pub struct EnvStore {
 // Only its durable encoding differs; rollback always retains original disk bytes.
 #[derive(Clone, Copy)]
 enum Encoding {
+    #[cfg(not(windows))]
     Plain,
     #[cfg(any(windows, test))]
     Protected {
@@ -49,6 +50,7 @@ impl Encoding {
     }
     fn file_name(self) -> &'static str {
         match self {
+            #[cfg(not(windows))]
             Self::Plain => ".env",
             #[cfg(any(windows, test))]
             Self::Protected { .. } => ".env.dpapi",
@@ -56,6 +58,7 @@ impl Encoding {
     }
     fn limit(self) -> u64 {
         match self {
+            #[cfg(not(windows))]
             Self::Plain => 1024 * 1024,
             #[cfg(any(windows, test))]
             Self::Protected { .. } => 2 * 1024 * 1024,
@@ -66,6 +69,7 @@ impl Encoding {
             return Ok(String::new());
         };
         let clear = match self {
+            #[cfg(not(windows))]
             Self::Plain => bytes.to_vec(),
             #[cfg(any(windows, test))]
             Self::Protected { open, .. } => open(bytes)?,
@@ -80,6 +84,7 @@ impl Encoding {
             return Err("Environment document exceeds its size bound".into());
         }
         let bytes = match self {
+            #[cfg(not(windows))]
             Self::Plain => text.as_bytes().to_vec(),
             #[cfg(any(windows, test))]
             Self::Protected { seal, .. } => seal(text.as_bytes())?,
@@ -518,6 +523,7 @@ impl EnvStore {
     pub fn set(&self, name: &str, value: &str) -> Result<(), String> {
         self.change(name, Some(value), false).map(|_| ())
     }
+    #[cfg(any(not(windows), test))]
     pub fn insert_missing(&self, name: &str, value: &str) -> Result<bool, String> {
         self.change(name, Some(value), true)
     }

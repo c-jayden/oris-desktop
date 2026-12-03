@@ -349,7 +349,7 @@ impl SessionHost for NativeHost {
             let snapshot = native::snapshot();
             status["session_observer_active"] = snapshot["session_observer_active"].clone();
             status["session_blocked"] = json!(native::session_blocked());
-            return status;
+            status
         }
         #[cfg(not(windows))]
         status

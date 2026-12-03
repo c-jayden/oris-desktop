@@ -26,7 +26,7 @@ impl Drop for Apartment {
 }
 struct Scheduler {
     folder: ITaskFolder,
-    service: ITaskService,
+    _service: ITaskService,
     _apartment: Apartment,
 }
 fn native<T>(value: windows::core::Result<T>) -> Result<T, String> {
@@ -60,7 +60,7 @@ impl Scheduler {
             let folder = native(service.GetFolder(&BSTR::from("\\")))?;
             Ok(Self {
                 _apartment: apartment,
-                service,
+                _service: service,
                 folder,
             })
         }

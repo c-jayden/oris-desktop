@@ -28,15 +28,6 @@ pub fn endpoint(identity: &Identity, data: &Path) -> Result<String, String> {
         &hash[..32]
     ))
 }
-pub fn credential_name(data: &Path) -> Result<String, String> {
-    if !data.is_absolute() {
-        return Err("Credential dataset path must be absolute".into());
-    }
-    Ok(format!(
-        "service-control:{}",
-        hex_digest(data.to_string_lossy().as_bytes())
-    ))
-}
 fn hex_digest(value: &[u8]) -> String {
     format!("{:x}", Sha256::digest(value))
 }
@@ -85,9 +76,6 @@ impl Listener {
         let name = endpoint(&owner, &data)?;
         let next = create(&name, &owner, true)?;
         Ok(Self { name, owner, next })
-    }
-    pub fn name(&self) -> &str {
-        &self.name
     }
     pub async fn accept(&mut self) -> Result<NamedPipeServer, String> {
         loop {

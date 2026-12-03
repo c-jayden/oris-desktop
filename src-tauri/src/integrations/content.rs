@@ -41,7 +41,7 @@ pub fn context_key(
         .unwrap_or_default(),
     )
 }
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos", feature = "isolated-release"))]
 pub async fn summarize(
     db: &Database,
     attempt: &SummaryAttempt,
@@ -606,7 +606,7 @@ where
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos", feature = "isolated-release"))]
 pub async fn translate(
     db: &Database,
     job: &Job,

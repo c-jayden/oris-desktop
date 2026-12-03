@@ -130,6 +130,13 @@ fn subtitle_fallback_honors_four_modes_and_never_bypasses_lock_or_away() {
     assert!(super::core::subtitle_fallback_notice(&settings, &runtime, false).is_none());
     assert!(super::core::subtitle_fallback_notice(&settings, &runtime, true).is_some());
 
+    runtime.muted = true;
+    assert!(super::core::subtitle_fallback_notice(&settings, &runtime, false).is_some());
+    settings.caption_mode = "off".into();
+    assert!(super::core::subtitle_fallback_notice(&settings, &runtime, false).is_none());
+    assert!(gate(&settings, &runtime, &job(false), false).is_some());
+    runtime.muted = false;
+    assert!(gate(&settings, &runtime, &job(false), false).is_none());
     settings.caption_mode = "when_muted_or_unavailable".into();
     runtime.muted = true;
     assert!(super::core::subtitle_fallback_notice(&settings, &runtime, false).is_some());

@@ -52,7 +52,18 @@ pub(super) async fn deliver_subtitle_only(
     if !native::captions_supported() {
         return Ok(false);
     }
-    let duration_ms = subtitle_duration_ms(&settings.output_language, &job.text);
+    let muted = {
+        let rt = core.runtime.lock().await;
+        crate::app::core::audio_muted(settings, &rt)
+    };
+    // Keep the queue slot through the countdown so a burst cannot replace the caption after one second.
+    let countdown_delay_ms = if muted { 1_000 } else { 0 };
+    let duration_ms = if muted {
+        countdown_delay_ms + 5_000
+    } else {
+        subtitle_duration_ms(&settings.output_language, &job.text)
+    };
+    let started = Instant::now();
     let presented = native::show_caption(
         &job.id,
         &job.source_name,
@@ -60,7 +71,7 @@ pub(super) async fn deliver_subtitle_only(
         true,
         Some(notice),
         job.kind == "reminder",
-        duration_ms,
+        countdown_delay_ms,
     );
     if !presented {
         return Ok(false);
@@ -93,7 +104,6 @@ pub(super) async fn deliver_subtitle_only(
         )
         .await;
     core.changed();
-    let started = Instant::now();
     let mut dismissed_early = false;
     while started.elapsed() < Duration::from_millis(duration_ms) {
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -136,7 +146,9 @@ pub(super) async fn deliver_subtitle_only(
         release_subtitle_runtime(&mut rt, &job.id, dismissed_early)
     };
     if !dismissed_early && !ended_paused {
-        native::finish_caption(&job.id);
+        if !muted {
+            native::finish_caption(&job.id);
+        }
         let _ = core.db.complete_job(&job.id).await?;
     } else if ended_paused {
         let _ = core

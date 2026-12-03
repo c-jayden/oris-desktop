@@ -93,7 +93,7 @@ export function OutputCaptionControls({
           options={[
             {
               value: "always",
-              label: t("始终开启（播报同步显示，欠费自动纯字幕）"),
+              label: t("始终开启（播报同步显示，静音或欠费时显示纯字幕）"),
             },
             {
               value: "when_muted_or_unavailable",

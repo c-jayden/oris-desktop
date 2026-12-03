@@ -95,6 +95,14 @@ pub fn automatic_block_reason_with_options(
         .or_else(|| run_chain(SOFT_DELIVERY_GATES, settings, rt, opts))
 }
 
+pub fn audio_muted(settings: &Settings, rt: &Runtime) -> bool {
+    rt.muted
+        || settings.muted
+        || config::temp_mute_active(settings, now_ms())
+        || rt.presence.output_muted
+        || settings.speech.volume <= 0.0
+}
+
 /// Determine whether a queued job should be delivered as a non-activating pure-subtitle capsule.
 /// Hard non-audio gates (lock, away, quiet hours, Focus, manual mode, user pause) are NEVER bypassed.
 pub fn subtitle_fallback_notice(
@@ -116,12 +124,11 @@ pub fn subtitle_fallback_notice(
     if billing_blocked {
         return Some("语音余额或额度不足，已切换为纯字幕显示".into());
     }
+    if settings.caption_mode == "always" && audio_muted(settings, rt) {
+        return Some("当前静音，已切换为纯字幕显示".into());
+    }
     if settings.caption_mode == "when_muted_or_unavailable" {
-        let audio_blocked = rt.muted
-            || settings.muted
-            || config::temp_mute_active(settings, now_ms())
-            || rt.presence.output_muted
-            || settings.speech.volume <= 0.0
+        let audio_blocked = audio_muted(settings, rt)
             || (settings.pause_during_meetings && rt.presence.microphone_busy)
             || (settings.pause_during_camera && rt.presence.camera_busy)
             || (settings.calendar_enabled

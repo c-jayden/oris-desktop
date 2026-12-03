@@ -709,6 +709,11 @@ LRESULT CALLBACK caption_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 captionRemainingMs = 0;
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
+            if (activeCaption.subtitleOnly && activeCaption.durationMs && !captionPinned &&
+                !captionRemainingMs && age >= activeCaption.durationMs) {
+                captionRemainingMs = 5000;
+                captionTimerStartTick = now;
+            }
             if (captionRemainingMs) {
                 DWORD elapsed = now - captionTimerStartTick;
                 if (!PtInRect(&rect, pt) && !captionEditing) {

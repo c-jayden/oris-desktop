@@ -215,8 +215,11 @@ private final class OrisCaptionView: NSView {
       window.alphaValue = fade * fade * (3 - 2 * fade)
       if window.frame.contains(NSEvent.mouseLocation) { pinned = true }
     }
+    if payload.subtitle_only && payload.duration_ms > 0 && age * 1000 >= Double(payload.duration_ms) {
+      finish()
+    }
     if finishedAt != nil {
-      if !pinned && !editing { remaining -= now - lastTick }
+      if !pinned && !editing { remaining -= max(0, now - lastTick) }
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       ring.strokeEnd = pinned ? 0 : CGFloat(max(0, remaining / 5))

@@ -255,6 +255,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $env:ORIS_OPENCV_PREFIX = "$PWD\.native-build\opencv-4.12.0-windows-x64-install"
+          $env:PATH = "$(Resolve-Path 'src-tauri/resources/native-windows');$env:PATH"
           cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --features isolated-release --lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

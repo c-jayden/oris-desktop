@@ -130,7 +130,8 @@ fn build_windows() {
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
     let executable_dir = out
         .ancestors()
-        .nth(3)
+        .find(|path| path.file_name().is_some_and(|name| name == "build"))
+        .and_then(Path::parent)
         .expect("Cargo target profile directory");
     let mut copied = 0;
     for entry in std::fs::read_dir(&bindir).expect("OpenCV runtime directory is missing") {

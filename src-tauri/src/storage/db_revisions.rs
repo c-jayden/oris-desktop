@@ -155,11 +155,11 @@ impl Database {
         expected: Option<u64>,
     ) -> Result<(), String> {
         let (kind, id) = (kind.to_owned(), id.to_owned());
-        #[cfg(all(target_os = "macos", feature = "isolated-release"))]
+        #[cfg(all(any(target_os = "macos", windows), feature = "isolated-release"))]
         let files = self.files.clone();
         self.call(move |c| {
             let tx = c.transaction().map_err(error)?;
-            #[cfg(all(target_os = "macos", feature = "isolated-release"))]
+            #[cfg(all(any(target_os = "macos", windows), feature = "isolated-release"))]
             if kind == "source" {
                 if let Some(files) = files {
                     mail_credentials::refresh(&tx, &files, Some(&id), None)?;

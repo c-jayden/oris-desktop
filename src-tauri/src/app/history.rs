@@ -183,9 +183,7 @@ impl Core {
         if !super::context::request_active()
             || rt.history.version != version
             || rt.presence.locked
-            || crate::platform::native::snapshot()["locked"]
-                .as_bool()
-                .unwrap_or(true)
+            || self.host.screen_locked()
         {
             return Err("系统状态已改变，请重新解锁".into());
         }
@@ -214,9 +212,7 @@ impl Core {
             || result["applied"] != true
             || rt.presence.locked
             || rt.history.version != version
-            || crate::platform::native::snapshot()["locked"]
-                .as_bool()
-                .unwrap_or(true)
+            || self.host.screen_locked()
         {
             return Err("未完成本人识别，请重试或使用密码".into());
         }

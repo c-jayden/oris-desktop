@@ -4,6 +4,11 @@ use std::{path::PathBuf, sync::Arc};
 
 pub trait SessionHost: Send + Sync {
     fn changed(&self);
+    fn screen_locked(&self) -> bool {
+        crate::platform::native::snapshot()["locked"]
+            .as_bool()
+            .unwrap_or(true)
+    }
     fn runtime_changed(&self) {
         self.changed();
     }

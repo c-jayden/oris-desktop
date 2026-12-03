@@ -471,6 +471,9 @@ impl Core {
     pub async fn new_for_test(dir: &std::path::Path) -> Arc<Self> {
         struct NoopHost;
         impl super::host::SessionHost for NoopHost {
+            fn screen_locked(&self) -> bool {
+                false
+            }
             fn changed(&self) {}
             fn dispatch(&self, _task: Box<dyn FnOnce() + Send>) -> Result<(), String> {
                 Ok(())

@@ -150,11 +150,7 @@ mod tests {
         let (root, db, _env, source) = fixture(Some("old-value")).await;
         let configuration = std::fs::read(root.path().join("config.toml")).unwrap();
         drop(db);
-        std::fs::write(
-            root.path().join(".env"),
-            "ORIS_FIXTURE_MAIL_PASSWORD=new-value\n",
-        )
-        .unwrap();
+        EnvStore::fixture_write(root.path(), "ORIS_FIXTURE_MAIL_PASSWORD=new-value\n");
         let path = root.path().join("fixture.sqlite");
         let db = Database::open(&path)
             .unwrap()

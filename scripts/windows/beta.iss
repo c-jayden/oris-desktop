@@ -1,0 +1,24 @@
+[Setup]
+AppId=ORIS.Windows.Beta
+AppName=ORIS Beta
+AppVersion={#GetEnv("ORIS_BETA_TAG")}
+DefaultDirName={localappdata}\Programs\ORIS Beta
+DefaultGroupName=ORIS Beta
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+MinVersion=10.0.22000
+DisableProgramGroupPage=yes
+UninstallDisplayIcon={app}\oris-desktop.exe
+OutputDir={#GetEnv("RUNNER_TEMP")}
+OutputBaseFilename=ORIS-{#GetEnv("ORIS_BETA_TAG")}-Windows-x64-Setup
+Compression=lzma2
+SolidCompression=yes
+
+[Files]
+Source: "{#GetEnv("ORIS_BETA_PAYLOAD")}\*"; DestDir: "{app}"; Excludes: "development-artifacts.json"; Flags: recursesubdirs createallsubdirs ignoreversion
+
+[Icons]
+Name: "{group}\ORIS Beta"; Filename: "{app}\oris-service.exe"; Parameters: "--launch-beta"; IconFilename: "{app}\oris-desktop.exe"; WorkingDir: "{app}"
+
+[Run]
+Filename: "{app}\oris-service.exe"; Parameters: "--launch-beta"; Description: "Open ORIS Beta"; Flags: postinstall nowait skipifsilent

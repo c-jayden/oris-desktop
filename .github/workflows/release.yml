@@ -6,8 +6,13 @@ on:
   push:
     tags:
       - "v*"
+      - "!v*-beta.*"  # Windows beta installers are built and tested before tagging.
   workflow_dispatch:
     inputs:
+      windows_beta:
+        description: "Build and verify a Windows beta installer only"
+        type: boolean
+        default: false
       build_id:
         description: "Optional explicit ORIS_BUILD_ID override"
         required: false
@@ -45,6 +50,7 @@ jobs:
           pnpm build
 
   package-macos:
+    if: inputs.windows_beta != true
     name: Build macOS Release Artifacts
     needs: verify-frontend
     runs-on: macos-latest
@@ -171,13 +177,14 @@ jobs:
       - name: Build and assemble Windows x64 ORIS bundle
         shell: pwsh
         env:
+          RELEASE_BUILD_ID: ${{ inputs.build_id || github.ref_name }}
           RUSTC_WRAPPER: sccache
           SCCACHE_GHA_ENABLED: "true"
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $env:ORIS_OPENCV_PREFIX = "$PWD\.native-build\opencv-4.12.0-windows-x64-install"
-          $buildId = if ("${{ inputs.build_id }}") { "${{ inputs.build_id }}" } else { "${{ github.ref_name }}" }
+          $buildId = $env:RELEASE_BUILD_ID
           $outDir = Join-Path $env:RUNNER_TEMP "release\ORIS-windows"
           if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
           python scripts/windows/build-service-dev.py --output $outDir --build-id $buildId
@@ -196,3 +203,43 @@ jobs:
           name: oris-windows-x64-${{ github.ref_name }}
           path: ${{ runner.temp }}/ORIS-windows-*.zip
           retention-days: 14
+
+      - name: Build and smoke-test the Windows beta installer
+        if: inputs.windows_beta
+        shell: pwsh
+        env:
+          ORIS_BETA_TAG: ${{ inputs.build_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:ORIS_BETA_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$') { throw "Invalid beta version" }
+          $env:ORIS_BETA_PAYLOAD = Join-Path $env:RUNNER_TEMP "release\ORIS-windows"
+          $compiler = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          & $compiler scripts/windows/beta.iss
+          if ($LASTEXITCODE) { throw "Installer compilation failed" }
+          $setup = Join-Path $env:RUNNER_TEMP "ORIS-$env:ORIS_BETA_TAG-Windows-x64-Setup.exe"
+          $app = Join-Path $env:RUNNER_TEMP "ORIS beta setup test"
+          $installed = Start-Process $setup -ArgumentList "/VERYSILENT /NORESTART /DIR=`"$app`"" -PassThru -Wait
+          if ($installed.ExitCode -ne 0) { throw "Silent installation failed" }
+          foreach ($entry in @('oris-desktop.exe', 'oris-service.exe', 'oris.exe')) {
+            $file = Join-Path $app $entry
+            $manifest = Get-Content (Join-Path $app ([IO.Path]::ChangeExtension($entry, 'runtime.json'))) -Raw | ConvertFrom-Json
+            if ((Get-FileHash $file).Hash -ne $manifest.sha256 -or $manifest.identity.build_id -ne $env:ORIS_BETA_TAG) { throw "Installed role mismatch: $entry" }
+          }
+          $cli = Join-Path $app 'oris.exe'
+          $data = Join-Path $env:RUNNER_TEMP "oris-beta-smoke-data"
+          & $cli --data-dir $data service start --resources (Join-Path $app 'resources') --service-binary (Join-Path $app 'oris-service.exe') --gui-app (Join-Path $app 'oris-desktop.exe') --no-workers
+          if ($LASTEXITCODE) { throw "Installed service failed to start" }
+          try {
+            $status = & $cli --data-dir $data service status | ConvertFrom-Json
+            if ($LASTEXITCODE -or $status.state -ne 'ready') { throw "Service did not become ready" }
+          } finally { & $cli --data-dir $data service stop }
+          $uninstalled = Start-Process (Join-Path $app 'unins000.exe') -ArgumentList '/VERYSILENT /NORESTART' -PassThru -Wait
+          if ($uninstalled.ExitCode -ne 0 -or (Test-Path $cli)) { throw "Silent uninstall failed" }
+
+      - name: Upload tested Windows beta installer
+        if: inputs.windows_beta
+        uses: actions/upload-artifact@v4
+        with:
+          name: oris-windows-beta-setup
+          path: ${{ runner.temp }}/ORIS-*-Windows-x64-Setup.exe
+          if-no-files-found: error

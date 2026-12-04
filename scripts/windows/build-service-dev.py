@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import uuid
 import sys
 
@@ -42,24 +43,27 @@ def main():
         build_environment(root)
         subprocess.run(command, cwd=root, env=environment, check=True)
 
-    override = json.dumps({"identifier": "com.jaydenh.oris.release.client"})
-    # Tauri may rebuild all bins with desktop features. Headless bins are rebuilt
-    # last, then each executable must report its actual compiled role/features.
-    run(
-        [
-            "pnpm.cmd",
-            "exec",
-            "tauri",
-            "build",
-            "--target",
-            "x86_64-pc-windows-msvc",
-            "--no-bundle",
-            "--features",
-            "isolated-release",
-            "--config",
-            override,
-        ]
-    )
+    # Use a file so cmd.exe does not reinterpret the JSON quotes.
+    with tempfile.TemporaryDirectory() as temporary:
+        config = Path(temporary) / "beta.conf.json"
+        config.write_text(json.dumps({"identifier": "com.jaydenh.oris.release.client"}), encoding="utf-8")
+        # Tauri may rebuild all bins with desktop features. Headless bins are rebuilt
+        # last, then each executable must report its actual compiled role/features.
+        run(
+            [
+                "pnpm.cmd",
+                "exec",
+                "tauri",
+                "build",
+                "--target",
+                "x86_64-pc-windows-msvc",
+                "--no-bundle",
+                "--features",
+                "isolated-release",
+                "--config",
+                str(config),
+            ]
+        )
     run(
         [
             "cargo",
@@ -138,6 +142,7 @@ def main():
         root / "src-tauri/icons/tray-pending/72x72.png",
         resources / "code-alert-mark.png",
     )
+    shutil.copytree(root / "src-tauri/resources/native-windows/native-licenses", resources / "native-licenses")
     contracts = {value["installation_contract"] for value in identities.values()}
     if len(contracts) != 1:
         raise RuntimeError("Built executable installation contracts differ.")

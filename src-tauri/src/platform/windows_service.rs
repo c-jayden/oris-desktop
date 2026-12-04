@@ -20,8 +20,8 @@ pub fn run(arguments: Vec<String>) -> Result<(), String> {
     if arguments == ["--uninstall"] {
         return crate::platform::windows_uninstall::launch_ui();
     }
-    if arguments.is_empty() {
-        let result = launch_installed();
+    if arguments.is_empty() || arguments == ["--launch-beta"] {
+        let result = launch_client(!arguments.is_empty());
         if result.is_err() {
             use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
             let title: Vec<u16> = "ORIS".encode_utf16().chain(Some(0)).collect();
@@ -268,14 +268,33 @@ pub fn run(arguments: Vec<String>) -> Result<(), String> {
     outcome
 }
 
-fn launch_installed() -> Result<(), String> {
-    let data = crate::platform::windows_discovery::default_directory("service")?;
+fn launch_client(beta: bool) -> Result<(), String> {
+    let (data, options) = if beta {
+        let exe = std::env::current_exe().map_err(|_| "Cannot locate beta installation")?;
+        let app = exe
+            .parent()
+            .ok_or("Beta installation directory unavailable")?;
+        (
+            crate::platform::windows_discovery::local_data_directory()?.join("ORIS Beta Data"),
+            crate::control::lifecycle::StartOptions {
+                resources: Some(app.join("resources")),
+                gui_app: Some(app.join("oris-desktop.exe")),
+                service_binary: Some(exe),
+                ..Default::default()
+            },
+        )
+    } else {
+        (
+            crate::platform::windows_discovery::default_directory("service")?,
+            Default::default(),
+        )
+    };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| "Cannot initialize installed application launcher")?;
     runtime.block_on(async {
-        crate::control::lifecycle::start(&data, Default::default()).await?;
+        crate::control::lifecycle::start(&data, options).await?;
         let mut client = crate::control::client::Client::connect(&data).await?;
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         loop {

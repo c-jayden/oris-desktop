@@ -171,6 +171,7 @@ jobs:
         with:
           workspaces: src-tauri
           key: release-windows
+          cache-on-failure: true
 
       - run: pnpm install --frozen-lockfile
 
@@ -230,7 +231,10 @@ jobs:
           $cli = Join-Path $app 'oris.exe'
           $data = Join-Path $env:RUNNER_TEMP "oris-beta-smoke-data"
           & $cli --data-dir $data service start --resources (Join-Path $app 'resources') --service-binary (Join-Path $app 'oris-service.exe') --gui-app (Join-Path $app 'oris-desktop.exe') --no-workers
-          if ($LASTEXITCODE) { throw "Installed service failed to start" }
+          if ($LASTEXITCODE) {
+            Get-Content (Join-Path $data 'logs/service-process.log') -Tail 20 -ErrorAction SilentlyContinue
+            throw "Installed service failed to start"
+          }
           try {
             $status = & $cli --data-dir $data service status | ConvertFrom-Json
             if ($LASTEXITCODE -or $status.state -ne 'ready') { throw "Service did not become ready" }

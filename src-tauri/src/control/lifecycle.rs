@@ -178,7 +178,7 @@ pub async fn start(directory: &Path, options: StartOptions) -> Result<Value, Str
         ))
         .stderr(Stdio::from(log))
         .spawn()
-        .map_err(|_| "Cannot start configured Service executable")?;
+        .map_err(|e| format!("Cannot start configured Service executable: {e}"))?;
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         if let Some(status) = child

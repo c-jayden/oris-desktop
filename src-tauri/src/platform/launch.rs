@@ -61,8 +61,11 @@ impl LaunchSpec {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
+            use windows_sys::Win32::System::Threading::{
+                CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW,
+            };
             command
-                .creation_flags(0x00000200 | 0x01000000 | 0x08000000)
+                .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
                 .current_dir(
                     self.service_binary
                         .parent()
@@ -133,7 +136,8 @@ impl LaunchSpec {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         use std::os::windows::process::CommandExt;
-        command.creation_flags(0x00000200 | 0x01000000 | 0x08000000);
+        use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
         command.spawn().map_err(|_| {
             "Cannot launch independent client; inspect the native runtime/container"
         })?;

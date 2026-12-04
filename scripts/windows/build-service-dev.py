@@ -34,6 +34,7 @@ def main():
     if not output.is_absolute() or output.exists():
         parser.error("Output must be a new absolute directory.")
     environment = build_environment(root)
+    environment["CARGO_INCREMENTAL"] = "0"  # Both builds use the release profile.
     build_id = (args.build_id or os.environ.get("ORIS_BUILD_ID") or "").strip() or str(
         uuid.uuid4()
     )
@@ -46,7 +47,10 @@ def main():
     # Use a file so cmd.exe does not reinterpret the JSON quotes.
     with tempfile.TemporaryDirectory() as temporary:
         config = Path(temporary) / "beta.conf.json"
-        config.write_text(json.dumps({"identifier": "com.jaydenh.oris.release.client"}), encoding="utf-8")
+        config.write_text(
+            json.dumps({"identifier": "com.jaydenh.oris.release.client"}),
+            encoding="utf-8",
+        )
         # Tauri may rebuild all bins with desktop features. Headless bins are rebuilt
         # last, then each executable must report its actual compiled role/features.
         run(
@@ -142,7 +146,10 @@ def main():
         root / "src-tauri/icons/tray-pending/72x72.png",
         resources / "code-alert-mark.png",
     )
-    shutil.copytree(root / "src-tauri/resources/native-windows/native-licenses", resources / "native-licenses")
+    shutil.copytree(
+        root / "src-tauri/resources/native-windows/native-licenses",
+        resources / "native-licenses",
+    )
     contracts = {value["installation_contract"] for value in identities.values()}
     if len(contracts) != 1:
         raise RuntimeError("Built executable installation contracts differ.")

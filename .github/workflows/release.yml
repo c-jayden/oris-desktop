@@ -205,6 +205,7 @@ jobs:
           retention-days: 14
 
       - name: Build and smoke-test the Windows beta installer
+        timeout-minutes: 5
         if: inputs.windows_beta
         shell: pwsh
         env:
@@ -218,8 +219,9 @@ jobs:
           if ($LASTEXITCODE) { throw "Installer compilation failed" }
           $setup = Join-Path $env:RUNNER_TEMP "ORIS-$env:ORIS_BETA_TAG-Windows-x64-Setup.exe"
           $app = Join-Path $env:RUNNER_TEMP "ORIS beta setup test"
-          $installed = Start-Process $setup -ArgumentList "/VERYSILENT /NORESTART /DIR=`"$app`"" -PassThru -Wait
-          if ($installed.ExitCode -ne 0) { throw "Silent installation failed" }
+          $setupLog = Join-Path $env:RUNNER_TEMP 'beta-install.log'
+          $installed = Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /LOG=`"$setupLog`" /DIR=`"$app`"" -PassThru -Wait
+          if ($installed.ExitCode -ne 0) { Get-Content $setupLog -Tail 20; throw "Silent installation failed ($($installed.ExitCode))" }
           foreach ($entry in @('oris-desktop.exe', 'oris-service.exe', 'oris.exe')) {
             $file = Join-Path $app $entry
             $manifest = Get-Content (Join-Path $app ([IO.Path]::ChangeExtension($entry, 'runtime.json'))) -Raw | ConvertFrom-Json
@@ -233,7 +235,7 @@ jobs:
             $status = & $cli --data-dir $data service status | ConvertFrom-Json
             if ($LASTEXITCODE -or $status.state -ne 'ready') { throw "Service did not become ready" }
           } finally { & $cli --data-dir $data service stop }
-          $uninstalled = Start-Process (Join-Path $app 'unins000.exe') -ArgumentList '/VERYSILENT /NORESTART' -PassThru -Wait
+          $uninstalled = Start-Process (Join-Path $app 'unins000.exe') -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
           if ($uninstalled.ExitCode -ne 0 -or (Test-Path $cli)) { throw "Silent uninstall failed" }
 
       - name: Upload tested Windows beta installer

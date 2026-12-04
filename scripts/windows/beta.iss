@@ -6,7 +6,8 @@ DefaultDirName={localappdata}\Programs\ORIS Beta
 DefaultGroupName=ORIS Beta
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
-MinVersion=10.0.22000
+; Windows 11 desktop and the Windows Server 2022 build runner.
+MinVersion=10.0.20348
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\oris-desktop.exe
 OutputDir={#GetEnv("RUNNER_TEMP")}

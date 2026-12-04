@@ -1,8 +1,8 @@
-# macOS Service package (refactor in progress)
+# macOS Service package
 
-This records the older release workflow. Current Service installation and
-acceptance are described in [HANDOFF.md](service-refactor/HANDOFF.md) and
-[MAC_CUTOVER.md](service-refactor/MAC_CUTOVER.md).
+See [INSTALLATION.md](service-refactor/INSTALLATION.md) for the Service
+installation layout and [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) for the
+release checklist.
 
 Run `pnpm release:mac` on this Mac to build an optimized, signed Service `.app`
 with a nested embedded GUI client and a separate headless CLI, then create and
@@ -39,14 +39,10 @@ tool stubs; those results are not a signed optimized-build acceptance run.
 
 Production startup requires a prepared dataset and a ready signed installation
 binding. Package assembly/read-only inspection do not install the app or load a
-supervisor. The native CLI installer/cutover is documented separately and has only
-synthetic fixture acceptance; no real installed upgrade was performed. Use the isolated
-commands in [the development runbook](service-refactor/DEVELOPMENT.md) and follow
-[the installation contract](service-refactor/INSTALLATION.md) for the new layout,
-offline data preparation and replay protection. The command-by-command
-[cutover runbook](service-refactor/MAC_CUTOVER.md) covers data selection, stopped
-publication, forward reconciliation and latest-data compatible rollback. Do not replace the installed app
-as a substitute for the pending installer and signed-host acceptance.
+supervisor. Follow [the installation contract](service-refactor/INSTALLATION.md)
+for the service layout, offline data preparation and replay protection. Do not
+replace the installed app as a substitute for the pending installer and
+signed-host acceptance.
 
 The following installation/storage notes describe the **previous GUI-hosted
 standalone release**. They are historical compatibility context and are not an

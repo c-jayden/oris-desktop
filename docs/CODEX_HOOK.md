@@ -2,7 +2,7 @@
 
 HTTP is the external integration boundary. Occasional completion speech needs
 only a reusable source token and `/v1/speak`; it does not require installing a
-hook or creating a one-use source. See the [HTTP quick start](../README.md#local-http-api).
+hook or creating a one-use source. See the [HTTP quick start](../README.en.md#local-http-api).
 The GUI and CLI continue to use their private owner connection internally.
 
 ## Metadata-only completion template

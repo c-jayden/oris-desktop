@@ -1,7 +1,0 @@
-{
-  "source_sha256": "bd6b08969b0ab012b68d03fe79ac4136370537251350c643f831b82130d4165e",
-  "checks": {
-    "portable_inventory_roles_paths_tamper_and_preview_tests_pass": true
-  },
-  "scope": "Actual package contract module; certificate/identity readers are explicitly injected test simulations. No Windows trust, MSIX API, SDK, native process or installation is accepted."
-}

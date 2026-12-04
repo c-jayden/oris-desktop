@@ -138,8 +138,8 @@ there is no additional controller layer or shared form framework. Action names c
 `scripts/audit-action-contracts.py` checks their coverage.
 
 Windows installation and native modules remain gated at runtime contract zero.
-See [TODO.md](service-refactor/TODO.md) for the unresolved native and lifecycle
-audits before enabling production execution.
+See [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) for the remaining native
+acceptance items before enabling production execution.
 
 Large regression modules are stored beside their implementation behind the same
 `cfg(test)` boundaries. Moving them does not reduce the test suite. Request guards

@@ -45,5 +45,15 @@ codex-hook.json
 # Local formatter cache
 .ruff_cache/
 
+# Local verification, acceptance and AI tool outputs
+docs/verification-*/
+docs/verification-*.json
+docs/service-refactor/verification/
+.claude/
+.codex/
+Thumbs.db
+*.tmp
+*.bak
+
 # Standalone tests of the library patch use the main shared target cache.
 src-tauri/patches/imap-proto/Cargo.lock

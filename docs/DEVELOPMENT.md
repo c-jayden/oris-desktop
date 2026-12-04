@@ -52,9 +52,9 @@ node --test scripts/release-mac.check.mjs
 
 Run headless executable builds after desktop builds, because the same target
 paths can otherwise contain binaries built with the desktop feature enabled.
-See [isolated runtime checks](service-refactor/DEVELOPMENT.md) for fixture commands,
-[installation](service-refactor/MAC_CUTOVER.md) for later reviewed publication, and
-[TODO.md](service-refactor/TODO.md) for unaccepted native/platform scenarios.
+See [INSTALLATION.md](service-refactor/INSTALLATION.md) for platform
+installation contracts and [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) for
+release and platform acceptance checklists.
 
 ## Editor diagnostics
 
@@ -82,16 +82,12 @@ References: [Zed Rust configuration](https://zed.dev/docs/languages/rust),
 ## Documentation entry points
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): current executable and data ownership.
-- [HANDOFF.md](service-refactor/HANDOFF.md): accepted Mac delivery and artifact provenance.
-- [TODO.md](service-refactor/TODO.md): one register for deferred work.
-- [ACTIONS.md](service-refactor/ACTIONS.md) and its JSON register: compatibility coverage.
 - [INSTALLATION.md](service-refactor/INSTALLATION.md): platform installation contracts.
-- Dated acceptance documents and verification JSON: historical evidence, not proof
-  that the current source or installed package has passed the same check.
-
-The superseded running STATE log and old RESUME/IMPLEMENTATION_STATUS/static-review
-snapshots were removed during maintenance. Their relevant current outcomes remain
-in HANDOFF and TODO; raw pre-cleanup content is in the external review backup.
+- [MAC_RELEASE.md](MAC_RELEASE.md): macOS standalone build and packaging notes.
+- [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md): pre-release and platform acceptance checklist.
+- [REMINDER_PLANS.md](REMINDER_PLANS.md): reminder plan contract and JSON schema.
+- [CODEX_HOOK.md](CODEX_HOOK.md): local HTTP API completion hook template.
+- [IMAP_DIAGNOSTICS.md](IMAP_DIAGNOSTICS.md): IMAP connection diagnostics.
 
 ## Earlier cleanup verification on 2026-10-23
 
@@ -137,9 +133,7 @@ Apple Development identity, private synthetic data and temporary application
 paths. No real installation, credential, source or reminder was changed.
 
 Test fixture trees were removed after confirming shutdown and absence of fixture
-application registrations. Historical fixture paths in individual reports no
-longer identify retained data. See `service-refactor/verification/maintenance-regression.json`
-for the source checkpoint and exact scope. The Cargo future-compatibility warning
+application registrations. The Cargo future-compatibility warning
 for `imap-proto 0.10.2` remains an upstream dependency follow-up.
 
 ## Application and backend module separation

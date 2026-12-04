@@ -112,7 +112,7 @@ When publishing via `git tag vX.Y.Z && git push origin vX.Y.Z`, configure these 
 
 ## 3. Windows Native Acceptance Checklist
 
-Before changing Windows from development/contract-0 mode to public production support (see `docs/service-refactor/TODO.md` for detailed audit items):
+Before changing Windows from development/contract-0 mode to public production support:
 
 - [ ] Complete source audits for PowerShell helper lifecycle races, NSIS temporary self-copy races, and old-source retirement after handoff.
 - [ ] Build on native Windows with MSVC / Windows SDK / C++ / RC / Tauri toolchain.

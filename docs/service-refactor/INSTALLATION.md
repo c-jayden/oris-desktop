@@ -1,7 +1,7 @@
 # Installation and identity contract
 
-For the reviewable macOS command sequence and stop conditions, see
-[MAC_CUTOVER.md](MAC_CUTOVER.md). This contract does not authorize real-user cutover.
+For macOS standalone packaging and release checklists, see
+[MAC_RELEASE.md](../MAC_RELEASE.md) and [RELEASE_CHECKLIST.md](../RELEASE_CHECKLIST.md).
 
 ## macOS layout decision
 

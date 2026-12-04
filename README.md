@@ -1,286 +1,80 @@
 # ORIS Desktop
 
-A local-first desktop AI message briefing and voice notification assistant built around a single independent Rust Service, a CLI, and a Tauri 2 GUI client.
-See [the code map](docs/ARCHITECTURE.md), [developer checks](docs/DEVELOPMENT.md),
-[the accepted delivery](docs/service-refactor/HANDOFF.md), and
-[remaining platform and release work](docs/service-refactor/TODO.md).
+<p align="center">
+  <strong>中文</strong> | <a href="./README.en.md">English</a>
+</p>
 
-The desktop voice endpoint for Jayden H's personal assistant, ORIS. It accepts
-what the assistant wants to say, selected notifications, new IMAP mail and
-authenticated external events. One persistent SQLite queue controls AI summarization,
-verification-code extraction, MiniMax TTS synthesis, and playback.
+<p align="center">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-lightgrey.svg" alt="Platform: macOS | Windows" />
+  <a href="https://github.com/c-jayden/oris-desktop/releases"><img src="https://img.shields.io/github/v/release/c-jayden/oris-desktop?include_prereleases&label=Release" alt="Release" /></a>
+</p>
 
-Built with Tauri 2, Rust (Axum + SQLite), React, TypeScript, Tailwind CSS v4 and shadcn/ui.
-See [PRODUCT.md](PRODUCT.md) for the approved behavior and
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the code map.
+本地优先的桌面 AI 消息简报与语音播报助手，由单一独立 Rust 后台服务（`oris-service`）、命令行工具（`oris`）与 Tauri 2 桌面端构成。
 
-For a standalone Mac build that coexists with the existing development install,
-use `pnpm release:mac`. See [docs/MAC_RELEASE.md](docs/MAC_RELEASE.md) for isolated
-data/credentials under `~/.oris`, the separate API port, safe startup migration,
-installation and verification details. The isolated Mac build ignores
-`ORIS_ENV_FILE` and reads `~/.oris/.env`; the legacy/default build keeps the
-environment lookup described below.
+## 核心特性
 
-**Platform status:** ORIS officially targets **macOS** and **Windows 10/11 (x64)**. Linux desktop packaging is not officially supported (though the Rust core and pluggable provider/calendar architecture remain portable for community adapters). macOS and Windows share full feature parity across floating non-activating captions, verification-code popups, WASAPI/CoreAudio sensing (mute, built-in speaker vs. headphones, microphone meeting detection, media ducking), camera-in-use & system Focus/DND guards, read-only ICS calendar subscriptions, DPAPI/local credentials, Media Foundation/AVFoundation camera presence, and native notifications.
+- **多源消息聚合**：统一接入本地 HTTP API / Webhook、只读 IMAP 邮件与系统通知，通过 SQLite 持久化队列可靠调度。
+- **AI 摘要与验证码弹窗**：自动将零散消息汇总为语音简报；识别到验证码时通过独立悬浮窗展示，不在语音中直接读出。
+- **在位感知与免打扰**：结合键鼠活跃度与可选本地摄像头检测（YuNet / SFace）判断在位状态，配合静音、会议检测与免打扰时段，实现「离开暂存、回来汇总」。
+- **自然语言定时提醒**：支持单次、每日与间隔提醒计划，可手动配置或通过 AI 解析自然语言生成预览并创建。
+- **语音播报与悬浮字幕**：内置 MiniMax TTS 语音合成、自定义发音词典与非抢焦悬浮字幕。
 
-## Speaking behavior
+## 支持平台
 
-Choose a mode in Settings:
+- **macOS**（Apple Silicon）
+- **Windows 10 / 11**（x64）
 
-| Mode | Presence and playback |
-| --- | --- |
-| Activity | Recent keyboard/mouse activity permits automatic speech; after the configured idle threshold, hold new speech until activity returns. |
-| Camera assistance | Activity remains the primary signal. After the idle threshold, a local owner check can confirm continued presence; repeat after the same interval. |
-| Manual | Queue messages until an explicit local play or check-and-speak action. |
+> Linux 暂不提供官方桌面打包，但 Rust 核心服务架构保持跨平台兼容。
 
-The default idle threshold is 120 seconds, configurable from 15 to 3,600 seconds.
-A camera is optional. Camera failures do not prevent receiving messages or using
-activity/manual mode. The former independent identity-cache timeout does not
-govern speech.
+## 快速开始
 
-- Returning or unmuting prepares a briefing of accumulated event messages.
-  Original `/v1/speak` requests keep their exact wording.
-- Missing or failed summary AI leaves a visible pending item for retry; it never
-  causes automatic full-text reading. Original reading is an explicit local action.
-- Mute stops sound while reception continues. Lock/sleep also stops sound.
-  Quiet schedules and meeting protection can defer automatic speech.
-- Global shortcuts and tray actions offer check-and-speak and mute. Checks wake
-  current mail/notification collectors; API/webhook sources still await pushes.
-- The client history password is optional and independent of speech. A configured
-  lock hides message content and protected configuration until password or an
-  explicit enrolled-owner camera check succeeds.
-- Playback completion does not mean a task was handled or the user heard it.
-  Unfinished playback after process restart remains visibly interrupted.
+### 1. 下载安装
 
-There is no public/private playback distinction or additional cloud-processing
-confirmation. Legacy sensitivity fields remain readable for compatibility but
-are normalized to `normal`.
+前往 [GitHub Releases](https://github.com/c-jayden/oris-desktop/releases) 下载对应平台的最新构建包（当前为 Beta 阶段）。
 
-## Configuration
+### 2. 基础配置
 
-`.env.example` documents environment settings. Do not assume a real `.env`
-exists in a fresh checkout. MiniMax is sufficient for exact/manual speech;
-AI-generated event briefings also require the summary endpoint, model and key.
-IMAP accounts are optional. No other application's credentials are copied.
+- **语音播报**：在应用设置中填入 MiniMax API Key 即可使用原文播报与手动播放。
+- **AI 摘要与提醒解析**：在设置中配置兼容 OpenAI 接口的摘要模型（`/v1` 或 `/chat/completions`）。
+- **邮件与通知**：IMAP 邮箱与系统通知均为可选功能，按需开启与授权。开发环境变量可参考 [`.env.example`](./.env.example)。
 
-For default/development builds, place configuration in the application's data
-directory, or supply `ORIS_ENV_FILE` with an absolute path. On macOS the data
-directory is `~/Library/Application Support/com.jaydenh.oris`. Credentials can
-also use macOS Keychain or Windows DPAPI-backed local storage. Environment
-configuration is loaded at startup and takes precedence; restart after edits.
+## 本地 HTTP API
 
-The standalone Mac release instead uses `~/.oris/config.toml` for ordinary
-settings and `~/.oris/.env` for secrets, with GUI saves applied immediately.
-Normal use does not access Keychain; legacy release credentials migrate once
-with existing authorization, and denied items require explicit retry. Private
-files are permission-restricted, not Keychain-encrypted. See
-[the standalone release guide](docs/MAC_RELEASE.md).
-
-Permissions are checked by feature. Camera permission belongs to camera
-assistance; notification access belongs to collection. No all-permissions screen
-blocks the workspace, mail or the API. Closing the main window keeps the tray
-process running and locks protected history; Quit stops background work.
-
-## Platform preparation
-
-### macOS
-
-Target: Apple Silicon, macOS 26+, Xcode command-line tools, CMake, Python 3,
-Rust 1.95+, a Node version compatible with Vite 8, and pnpm 12.
-
-Use OpenCV 4.x through `ORIS_OPENCV_PREFIX`, the prepared project prefix,
-Homebrew `opencv@4`, or the accepted unversioned prefix. The historical Mac
-installation used OpenCV 4.14.0; that is not a statement about this Windows host.
-`pnpm native:prepare` provides the optional project-local preparation path.
-
-The project Tauri wrapper signs macOS development and packaged binaries with an
-existing Apple Development identity, or the explicit `ORIS_DEV_SIGNING_IDENTITY`
-/ `APPLE_SIGNING_IDENTITY` value. It does not create certificates or grant
-Keychain/system permissions. See [docs/UX_REVIEW.md](docs/UX_REVIEW.md).
-
-### Windows
-
-Target: Windows 11 x64, Visual Studio C++ build tools, Windows SDK with C++/WinRT,
-Rust MSVC, CMake, Node and pnpm. Source includes Windows input/session sensing,
-DPAPI credentials, native Media Foundation camera capture and notification
-adapters (pending on-device acceptance).
-
-API, mail, speech, input sensing and camera code do not require notification
-package identity. Windows notification listening additionally needs the signed
-external-location identity package and OS consent; an unpackaged launch reports
-`package_identity_required`. See
-[scripts/windows/README.md](scripts/windows/README.md) for native preparation,
-identity packaging and remaining installer acceptance.
-
-## Integrations
-
-### MiniMax and summaries
-
-MiniMax defaults: `speech-2.8-hd`, `Chinese (Mandarin)_Gentleman`, speed `1.2`,
-pitch `-1`. Pronunciation uses one `word/reading` rule per line; `ORIS/Oris`
-is the default. Original messages are not rewritten by pronunciation rules.
-
-MiniMax credentials are scoped to the destination origin (scheme, host, and
-port). Save a key in Voice Settings for each gateway. Changing paths on the
-same origin keeps the key, and switching back to a saved origin restores its
-credential. Official regional slots migrate to their fixed origins. A legacy
-general or custom key migrates only when its saved connection proof matches;
-otherwise enter the key for the destination shown in Settings.
-
-For a temporary custom gateway, set `ORIS_MINIMAX_BASE_URL`,
-`ORIS_MINIMAX_API_KEY` and `ORIS_MINIMAX_API_KEY_ORIGIN` in the service launch
-environment. Set the last variable to the intended gateway origin. Changing
-the base URL alone cannot authorize a key for a different host.
-
-Summary AI accepts a compatible base URL ending at `/v1` or
-`/chat/completions`. Per-source summaries apply to ordinary events, while
-return briefings combine claimed event originals. Responses must cite actual
-event IDs; briefing responses must cover every claimed event. A logical briefing
-can have multiple bounded segments. Failures preserve originals for retry.
-
-### IMAP and notifications
-
-IMAP uses implicit TLS, EXAMINE and BODY.PEEK. First connection establishes a
-new-mail baseline; attachments are not downloaded and unread flags are preserved.
-Cursors include the mailbox fingerprint, UIDVALIDITY and UID. Refresh wakes the
-single existing worker by interrupting its IDLE socket, not by starting a second
-cursor writer.
-
-macOS collection uses supported notification database snapshots and Accessibility
-banners. Windows uses notifications retained by the OS listener. Unsupported
-adapters, missing permissions and package identity limitations remain visible.
-Neither route promises every application's messages or internal chat history.
-Avoid enabling both IMAP and the same mail client's notification source if they
-produce duplicate alerts.
-
-YuNet/SFace owner comparison runs locally. Preview and enrollment use the selected
-camera, do not store raw images, and stop when their session ends. A regular camera
-is not Face ID, Windows Hello or a liveness guarantee.
-
-### Reminders and audible playback
-
-The Reminders page manages one-time, daily multi-time and interval plans. Create
-manually in the side panel or describe the plan in natural language to the
-configured AI. Missing details prompt clarification, and a readable preview
-precedes creation. Plans support occurrence counts, end
-times, pause/resume and cancellation of future reminders. Each occurrence remains
-independently snoozable and completable; speech never establishes task completion.
-
-Schedules and occurrence creation are transactional and survive restarts.
-Daily plans retain their IANA timezone; intervals retain their original anchor.
-Missed slots do not create a burst of historical speech. Existing external plans
-are not imported or changed. Voice replies are not part of this interface.
-See [reminder plans and the batch API](docs/REMINDER_PLANS.md) for the shared JSON
-contract, including unresolved relative-time anchors and source-scoped deduplication.
-
-On macOS, the default output's mute/zero-volume state blocks automatic and manual
-speech, as does zero ORIS speech volume. Muting during playback requeues the
-unfinished segment. ORIS never changes system volume. Restoring sound still
-respects presence, lock, meeting and quiet-hour rules.
-
-### Fixed scripts
-
-Optional rules select a fixed executable and arguments for `message.received`,
-`summary.ready`, `speech.completed` or `presence.returned`. Message text is
-JSON on stdin, never an executable command. Runs have time/output limits and
-visible results. These hooks are not a durable assistant execution engine.
-
-## Local HTTP API
-
-Default address: `http://127.0.0.1:17653`. Use the actual address shown in
-**Connections → External requests**, since an installation can use another port.
-The HTTP API is the external integration boundary. GUI/CLI owner commands keep
-their existing private local transport; they are not forwarded through HTTP.
-
-### Occasional speech
-
-Use **Add source** to create a reusable integration. **Token & examples** reads
-the existing credential without rotating it and can copy a complete speech
-example. New external sources start with AI and batching disabled. Enable the
-local listener in Connection settings if it is off. Credentials remain private;
-legacy hash-only credentials cannot be reconstructed from their hash.
-
-Every route requires a source Bearer token, including health checks.
-Browser-origin requests are rejected. Authentication uses token hashes; the
-source credential is retained separately in the private local configuration.
-No anonymous endpoint is provided. Reception continues while muted, away or
-history-locked, but playback still obeys presence, quiet hours and system locks.
+默认监听 `http://127.0.0.1:17653`（实际地址以应用内 **连接 → 外部请求** 为准）。在应用内新增来源获取 Bearer Token 后即可推送消息：
 
 ```sh
-# Set ORIS_HTTP_TOKEN privately; never paste it into a report or repository.
-ORIS_HTTP_BASE="http://127.0.0.1:17653"
-# Generate once for a NEW logical message. Keep it unchanged when retrying curl.
-REQUEST_ID="$(uuidgen)"
-curl --fail-with-body "$ORIS_HTTP_BASE/v1/speak" \
+curl --fail-with-body "http://127.0.0.1:17653/v1/speak" \
   -H "Authorization: Bearer $ORIS_HTTP_TOKEN" \
-  -H "Idempotency-Key: $REQUEST_ID" \
-  -H 'Content-Type: application/json' \
-  --data '{"text":"Code cleanup is complete.","ttl_seconds":3600}'
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  --data '{"text":"构建已完成。","ttl_seconds":3600}'
 ```
 
-`/v1/speak` preserves the exact text and bypasses event AI/batching. A `202`
-response with `job_id` confirms persistence, not audio completion. Query the ID
-with the same source token:
+- `/v1/speak`：按原文直接播报，不经过事件摘要合并。
+- `/v1/events`：提交结构化事件，按来源策略进行 AI 摘要与合并。
 
-```sh
-curl --fail-with-body "$ORIS_HTTP_BASE/v1/jobs/$JOB_ID" \
-  -H "Authorization: Bearer $ORIS_HTTP_TOKEN"
-curl --fail-with-body -X POST "$ORIS_HTTP_BASE/v1/jobs/$JOB_ID/cancel" \
-  -H "Authorization: Bearer $ORIS_HTTP_TOKEN"
-```
+## 本地开发
 
-The response retains `job_id`, `status`, `wait_reason`, `error`, `handled`,
-`created_at` and `updated_at`, and includes `expires_at`, `playback_completed`,
-`completed_at` and `playback_history`. Times are Unix milliseconds.
-`playback_completed: true` and `completed_at` report a saved successful playback;
-an earlier unknown history is explicitly marked in `playback_history`.
-Cancellation covers buffered, preparing and queued work and prevents late AI
-results from reviving it. It cannot undo scripts or other effects that already ran.
-It cancels the whole returned batch ID when requests
-were combined. A completed/expired/skipped job remains terminal; cancellation
-returns its actual status and `cancelled: false` instead of rewriting history.
-Records can become unavailable after configured history retention.
-
-### Long-term integrations
-
-Create a dedicated source when a tool needs its own credentials, filters or AI
-policy. Post structured content to `/v1/events` with a stable `event_id` derived
-from the caller's event, and optionally a `conversation_id`. It is queued for
-source-controlled organization; disabling AI retains it without automatically
-reading the raw body. Newly created sources default to batching off. Explicitly
-disabling batching also disables legacy conversation merging. Older sources
-with no saved batching flag retain their legacy global merge-window behavior.
-
-Use either `Idempotency-Key` or `event_id` consistently. The header takes
-precedence if both are supplied. Retrying the same source, ID and payload returns
-the original job; changing content with the same ID returns `409`. Use a new ID
-for a new event, not a fixed example ID for every request. An uncertain HTTP
-outcome is a retry of the same intent, not a reason to generate another ID.
-
-Text is limited to 10,000 characters and requests to 256 KB. TTL defaults to
-24 hours and finite values are capped at seven days; explicit `null` retains
-the existing no-expiry behavior. Combined requests use the earliest finite
-member expiry, including repeated content. The whole batch expires at that
-point, before preparation or playback; originals remain subject to history
-retention. A newly arriving request does not revive an expired batch.
-
-See [Codex hook variants](docs/CODEX_HOOK.md) for the distinction between exact
-completion notices and integrations that forward content for AI organization.
-
-## Development, testing and distribution
+技术栈：Tauri 2 · Rust (Axum + SQLite) · React 19 · TypeScript · Tailwind CSS v4
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm check
-pnpm lint:rust
-python3 scripts/cargo-low-disk.py test --no-default-features --features isolated-release --lib
-# Use a disposable Service dataset for GUI development.
-ORIS_SERVICE_DATA_DIR=/absolute/fixture pnpm tauri dev --features isolated-release
-pnpm tauri build --features isolated-release
+pnpm check            # 前端类型、Lint、i18n、格式与单测检查
+pnpm lint:rust        # Rust Clippy 检查
+pnpm tauri dev        # 启动桌面开发环境
+pnpm tauri build      # 构建桌面安装包
 ```
 
-Run the relevant platform preparation first. Real speech, timing, camera recognition,
-permissions, Windows package registration and installer upgrade/removal require
-on-device acceptance.
-See [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) and
-[current delivery and deferred work](docs/service-refactor/HANDOFF.md).
+## 相关文档
+
+- [产品行为规范](./PRODUCT.md)
+- [代码架构说明](./docs/ARCHITECTURE.md)
+- [开发与校验指南](./docs/DEVELOPMENT.md)
+- [macOS 独立发布指南](./docs/MAC_RELEASE.md)
+- [Windows 打包与原生依赖](./scripts/windows/README.md)
+- [更新日志](./CHANGELOG.md)
+
+## 开源协议
+
+本项目基于 [MIT License](./LICENSE) 开源。内置本地人脸模型与原生依赖的第三方许可信息见 [MODEL_LICENSES.md](./src-tauri/resources/MODEL_LICENSES.md)。

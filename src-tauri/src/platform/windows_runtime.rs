@@ -437,7 +437,18 @@ mod retained_tests {
             .with_files(&old, env.clone())
             .await
             .unwrap();
-        db.set_meta("retained_fixture", "existing history")
+        let source = db.source("local-ui").await.unwrap();
+        let (job, _) = db
+            .ingest(
+                source,
+                crate::domain::model::Incoming {
+                    text: "existing history".into(),
+                    ..Default::default()
+                },
+                "speak".into(),
+                None,
+                0,
+            )
             .await
             .unwrap();
         db.close().await.unwrap();
@@ -459,8 +470,8 @@ mod retained_tests {
         let conn = rusqlite::Connection::open(old.join("oris.sqlite")).unwrap();
         assert_eq!(
             conn.query_row(
-                "SELECT value FROM meta WHERE key='retained_fixture'",
-                [],
+                "SELECT json_extract(data,'$.text') FROM jobs WHERE id=?1",
+                [job.id],
                 |row| row.get::<_, String>(0)
             )
             .unwrap(),

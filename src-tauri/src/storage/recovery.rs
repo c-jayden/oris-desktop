@@ -220,6 +220,8 @@ pub(crate) fn copy_tree(
         if source == root
             && [
                 "instance.lock",
+                #[cfg(windows)]
+                "windows-install.lock",
                 "oris.sqlite",
                 "oris.sqlite-wal",
                 "oris.sqlite-shm",

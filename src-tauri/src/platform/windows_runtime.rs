@@ -437,7 +437,24 @@ mod retained_tests {
             .with_files(&old, env.clone())
             .await
             .unwrap();
-        let source = db.source("local-ui").await.unwrap();
+        let source = db
+            .save_source(
+                &crate::domain::model::Source {
+                    revision: 0,
+                    id: "fixture".into(),
+                    name: "Fixture".into(),
+                    kind: "webhook".into(),
+                    enabled: true,
+                    summary_enabled: false,
+                    sensitivity: "normal".into(),
+                    token_hint: None,
+                    config: serde_json::json!({}),
+                    created_at: 1,
+                },
+                None,
+            )
+            .await
+            .unwrap();
         let (job, _) = db
             .ingest(
                 source,

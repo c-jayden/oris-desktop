@@ -188,8 +188,9 @@ def assemble(
         signing = ["--force", "--sign", signing_identity]
         if not development:
             signing += ["--options", "runtime", "--timestamp"]
-        for library in sorted((payload / "native").glob("*.dylib")):
-            run("/usr/bin/codesign", *signing, library)
+        for directory in [payload / "native", client_payload]:
+            for library in sorted(directory.glob("*.dylib")):
+                run("/usr/bin/codesign", *signing, library)
         run("/usr/bin/codesign", *signing, executable / "oris")
         run("/usr/bin/codesign", *signing, "--deep", helpers / "ORISClient.app")
         entitlements = resources.parent / "native/Entitlements.plist"

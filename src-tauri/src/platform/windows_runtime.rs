@@ -26,11 +26,95 @@ fn path_key(path: &Path) -> String {
         .trim_end_matches('\\')
         .to_uppercase()
 }
+fn profile_data() -> Result<PathBuf, String> {
+    Ok(super::windows_discovery::profile_directory()?.join(".oris"))
+}
+
+// Existing beta.1 users keep their actual database, including DPAPI keys and the WAL.
+fn choose_user_data(profile: PathBuf, legacy: PathBuf) -> Result<PathBuf, String> {
+    match (profile.try_exists().map_err(|e| e.to_string())?, legacy.try_exists().map_err(|e| e.to_string())?) {
+        (true, true) => Err("同时发现 .oris 和 ORIS Beta Data 两份数据。请先确认要保留使用哪一份；两个目录均未改动。".into()),
+        (_, true) => Ok(legacy),
+        _ => Ok(profile),
+    }
+}
+
+pub fn user_data_directory() -> Result<PathBuf, String> {
+    choose_user_data(
+        profile_data()?,
+        super::windows_discovery::local_data_directory()?.join("ORIS Beta Data"),
+    )
+}
+
+pub(super) fn owned_user_state(directory: &Path) -> Result<bool, String> {
+    let Some(bytes) = files::read(&directory.join("control/windows-development.json"), 8192)?
+    else {
+        return Ok(false);
+    };
+    let state: Development =
+        serde_json::from_slice(&bytes).map_err(|_| "Invalid ORIS dataset marker")?;
+    if state.schema != 1
+        || state.data_dir
+            != directory
+                .canonicalize()
+                .map_err(|_| "Data directory unavailable")?
+        || state.user_sid != windows_security::current_identity()?.user_sid
+        || uuid::Uuid::parse_str(&state.dataset_id).is_err()
+    {
+        return Err("Dataset ownership does not match the current user and path".into());
+    }
+    Ok(true)
+}
+
+pub fn prepare_user_launch() -> Result<PathBuf, String> {
+    if super::windows_discovery::registered_directory()?.is_some() {
+        return Err("正式版 ORIS 已接管数据，请打开已安装的正式版。".into());
+    }
+    let data = user_data_directory()?;
+    if super::windows_binding::read(&data)?.is_some()
+        || super::windows_preparation::read(&data)?.is_some()
+    {
+        return Err("This dataset is managed by the installed ORIS service. Open the installed application.".into());
+    }
+    if !owned_user_state(&data)? {
+        if data != profile_data()? {
+            return Err("Existing beta directory has no ORIS ownership marker".into());
+        }
+        let _guard = files::installation_lock(&data)?;
+        if !owned_user_state(&data)? {
+            for entry in fs::read_dir(&data).map_err(|e| e.to_string())? {
+                let entry = entry.map_err(|e| e.to_string())?;
+                if entry.file_name() == "windows-install.lock" {
+                    continue;
+                }
+                if entry.file_name() == "control"
+                    && files::inspect_directory(&entry.path()).is_ok()
+                    && fs::read_dir(entry.path())
+                        .map_err(|e| e.to_string())?
+                        .next()
+                        .is_none()
+                {
+                    continue;
+                }
+                return Err(
+                    "Existing .oris data needs explicit recovery; nothing was overwritten".into(),
+                );
+            }
+            write_owner(&data.canonicalize().map_err(|e| e.to_string())?)?;
+        }
+    }
+    preflight(&data)
+}
+
+pub fn is_retained_user_data(data: &Path) -> Result<bool, String> {
+    Ok(owned_user_state(data)? && path_key(data) == path_key(&user_data_directory()?))
+}
+
 pub fn validate_development_path(directory: &Path) -> Result<(), String> {
     files::validate(directory)?;
     windows_security::current_identity()?;
     // Reject known real/legacy locations before creating folders or reading data.
-    let mut reserved = vec![];
+    let mut reserved = vec![profile_data()?];
     for key in ["APPDATA", "LOCALAPPDATA"] {
         if let Some(root) = std::env::var_os(key) {
             for id in ["com.jaydenh.oris", "com.jaydenh.oris.release"] {
@@ -72,7 +156,9 @@ fn preflight_inner(directory: &Path) -> Result<PathBuf, String> {
                 .into(),
         );
     }
-    validate_development_path(directory)?;
+    if path_key(directory) != path_key(&profile_data()?) || !owned_user_state(directory)? {
+        validate_development_path(directory)?;
+    }
     if directory.exists() {
         files::inspect_directory(directory)?;
         if fs::symlink_metadata(directory.join("control/windows-development.json")).is_err()
@@ -100,30 +186,20 @@ fn preflight_inner(directory: &Path) -> Result<PathBuf, String> {
     let directory = directory
         .canonicalize()
         .map_err(|_| "Cannot resolve Windows dataset")?;
-    let marker = directory.join("control/windows-development.json");
-    if let Some(bytes) = files::read(&marker, 8192)? {
-        let state: Development = serde_json::from_slice(&bytes)
-            .map_err(|_| "Invalid Windows development ownership; no migration attempted")?;
-        if state.schema != 1
-            || state.data_dir != directory
-            || state.user_sid != windows_security::current_identity()?.user_sid
-            || uuid::Uuid::parse_str(&state.dataset_id).is_err()
-        {
-            return Err("Windows dataset ownership does not match this user/path".into());
-        }
-    } else if [
-        "oris.sqlite",
-        "oris.sqlite-wal",
-        "config.toml",
-        "security.json",
-        "files-initialized",
-        ".env",
-        ".env.dpapi",
-        "codex-hook.json",
-        "identity",
-    ]
-    .iter()
-    .any(|name| fs::symlink_metadata(directory.join(name)).is_ok())
+    if !owned_user_state(&directory)?
+        && [
+            "oris.sqlite",
+            "oris.sqlite-wal",
+            "config.toml",
+            "security.json",
+            "files-initialized",
+            ".env",
+            ".env.dpapi",
+            "codex-hook.json",
+            "identity",
+        ]
+        .iter()
+        .any(|name| fs::symlink_metadata(directory.join(name)).is_ok())
     {
         return Err(
             "Existing Windows data requires explicit migration; refusing development adoption"
@@ -162,23 +238,25 @@ pub fn offline_directory(directory: &Path) -> Result<PathBuf, String> {
 }
 pub fn claim(directory: &Path) -> Result<(), String> {
     let directory = preflight(directory)?;
-    let marker = directory.join("control/windows-development.json");
-    if files::read(&marker, 8192)?.is_none() {
-        let state = Development {
-            schema: 1,
-            user_sid: windows_security::current_identity()?.user_sid,
-            dataset_id: uuid::Uuid::new_v4().to_string(),
-            data_dir: directory,
-            no_workers: false,
-            platform_ui: false,
-        };
-        files::write(
-            &marker,
-            &serde_json::to_vec(&state).map_err(|_| "Cannot encode development ownership")?,
-            None,
-        )?;
+    if !owned_user_state(&directory)? {
+        write_owner(&directory)?;
     }
     Ok(())
+}
+fn write_owner(directory: &Path) -> Result<(), String> {
+    let state = Development {
+        schema: 1,
+        user_sid: windows_security::current_identity()?.user_sid,
+        dataset_id: uuid::Uuid::new_v4().to_string(),
+        data_dir: directory.to_owned(),
+        no_workers: false,
+        platform_ui: false,
+    };
+    files::write(
+        &directory.join("control/windows-development.json"),
+        &serde_json::to_vec(&state).map_err(|_| "Cannot encode development ownership")?,
+        None,
+    )
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -336,4 +414,60 @@ pub fn publish_exclusive(stage: &Path, target: &Path) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod retained_tests {
+    use super::*;
+    #[tokio::test]
+    async fn beta_and_signed_install_reuse_one_dataset_without_replacing_its_contents() {
+        use crate::storage::{db::Database, env_file::EnvStore};
+        let root = tempfile::tempdir().unwrap();
+        let shared = root.path().join(".oris");
+        let old = root.path().join("ORIS Beta Data");
+        let selected = || choose_user_data(shared.clone(), old.clone());
+        assert_eq!(selected().unwrap(), shared);
+        claim(&old).unwrap();
+        let old = old.canonicalize().unwrap();
+        assert_eq!(selected().unwrap().canonicalize().unwrap(), old);
+        let env = EnvStore::open(&old, Default::default()).unwrap();
+        env.set("ORIS_TEST_KEEP", "fixture").unwrap();
+        let db = Database::open(&old.join("oris.sqlite"))
+            .unwrap()
+            .with_files(&old, env.clone())
+            .await
+            .unwrap();
+        db.set_meta("retained_fixture", "existing history")
+            .await
+            .unwrap();
+        db.close().await.unwrap();
+        let config = fs::read(old.join("config.toml")).unwrap();
+        let key_file = fs::read(env.data_path()).unwrap();
+        let signer = "a".repeat(64);
+        super::super::windows_preparation::prepare_retained(&old, &signer)
+            .await
+            .unwrap();
+        super::super::windows_preparation::prepare_retained(&old, &signer)
+            .await
+            .unwrap();
+        assert_eq!(
+            super::super::windows_preparation::for_install(&old, &signer).unwrap(),
+            old
+        );
+        assert_eq!(fs::read(old.join("config.toml")).unwrap(), config);
+        assert_eq!(fs::read(env.data_path()).unwrap(), key_file);
+        let conn = rusqlite::Connection::open(old.join("oris.sqlite")).unwrap();
+        assert_eq!(
+            conn.query_row(
+                "SELECT value FROM meta WHERE key='retained_fixture'",
+                [],
+                |row| row.get::<_, String>(0)
+            )
+            .unwrap(),
+            "existing history"
+        );
+        assert!(!shared.exists());
+        fs::create_dir(&shared).unwrap();
+        assert!(selected().is_err());
+    }
 }

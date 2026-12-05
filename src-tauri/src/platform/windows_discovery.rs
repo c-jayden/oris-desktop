@@ -143,7 +143,7 @@ mod native {
             }
         }
     }
-    pub fn known_folder(id: &windows_sys::core::GUID) -> Result<PathBuf, String> {
+    fn folder_path(id: &windows_sys::core::GUID) -> Result<PathBuf, String> {
         windows_security::current_identity()?;
         let mut text = Text(ptr::null_mut());
         let status = unsafe {
@@ -162,10 +162,18 @@ mod native {
         let value = String::from_utf16(unsafe { std::slice::from_raw_parts(text.0, size) })
             .map_err(|_| "Local application folder is not Unicode")?;
         let base = PathBuf::from(value);
-        files::owned_path(&base, true)?;
+        files::inspect_directory(&base)?;
         let base = base
             .canonicalize()
             .map_err(|_| "Local application folder cannot be resolved")?;
+        Ok(base)
+    }
+    pub fn profile_directory() -> Result<PathBuf, String> {
+        folder_path(&windows_sys::Win32::UI::Shell::FOLDERID_Profile)
+    }
+    pub fn known_folder(id: &windows_sys::core::GUID) -> Result<PathBuf, String> {
+        let base = folder_path(id)?;
+        files::owned_path(&base, true)?;
         Ok(base)
     }
     pub fn local_data_directory() -> Result<PathBuf, String> {
@@ -262,6 +270,9 @@ mod native {
             .1
             .is_some_and(|entry| entry.package == package))
     }
+    pub fn registered_directory() -> Result<Option<PathBuf>, String> {
+        Ok(read_at(&root()?)?.1.map(|entry| entry.data_dir))
+    }
     pub fn default_directory(role: &str) -> Result<PathBuf, String> {
         let (_, entry) = read_at(&root()?)?;
         let entry = entry
@@ -311,7 +322,8 @@ mod native {
 #[cfg(windows)]
 pub use native::{
     capture, client_directory, default_directory, installation_lock, known_folder,
-    local_data_directory, publish, remove, uses_package, Guard,
+    local_data_directory, profile_directory, publish, registered_directory, remove, uses_package,
+    Guard,
 };
 
 #[cfg(test)]

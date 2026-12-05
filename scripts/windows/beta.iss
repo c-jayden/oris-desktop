@@ -19,7 +19,7 @@ SolidCompression=yes
 Source: "{#GetEnv("ORIS_BETA_PAYLOAD")}\*"; DestDir: "{app}"; Excludes: "development-artifacts.json"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{group}\ORIS Beta"; Filename: "{app}\oris-service.exe"; Parameters: "--launch-beta"; IconFilename: "{app}\oris-desktop.exe"; WorkingDir: "{app}"
+Name: "{group}\ORIS Beta"; Filename: "{app}\oris-service.exe"; Parameters: "--launch-user"; IconFilename: "{app}\oris-desktop.exe"; WorkingDir: "{app}"
 
 [Run]
-Filename: "{app}\oris-service.exe"; Parameters: "--launch-beta"; Description: "Open ORIS Beta"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\oris-service.exe"; Parameters: "--launch-user"; Description: "Open ORIS Beta"; Flags: postinstall nowait skipifsilent

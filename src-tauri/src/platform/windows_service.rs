@@ -20,16 +20,15 @@ pub fn run(arguments: Vec<String>) -> Result<(), String> {
     if arguments == ["--uninstall"] {
         return crate::platform::windows_uninstall::launch_ui();
     }
-    if arguments.is_empty() || arguments == ["--launch-beta"] {
+    if arguments.is_empty() || arguments == ["--launch-beta"] || arguments == ["--launch-user"] {
         let result = launch_client(!arguments.is_empty());
-        if result.is_err() {
+        if let Err(error) = &result {
             use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
             let title: Vec<u16> = "ORIS".encode_utf16().chain(Some(0)).collect();
-            let text: Vec<u16> =
-                "ORIS could not open. Check the installation and Service logs, then try again."
-                    .encode_utf16()
-                    .chain(Some(0))
-                    .collect();
+            let text: Vec<u16> = format!("ORIS could not open.\n\n{error}")
+                .encode_utf16()
+                .chain(Some(0))
+                .collect();
             // Only an explicit primary app launch shows UI. Background task
             // failures retain diagnostics and never open this dialog.
             unsafe {
@@ -275,7 +274,7 @@ fn launch_client(beta: bool) -> Result<(), String> {
             .parent()
             .ok_or("Beta installation directory unavailable")?;
         (
-            crate::platform::windows_discovery::local_data_directory()?.join("ORIS Beta Data"),
+            windows_runtime::prepare_user_launch()?,
             crate::control::lifecycle::StartOptions {
                 resources: Some(app.join("resources")),
                 gui_app: Some(app.join("oris-desktop.exe")),

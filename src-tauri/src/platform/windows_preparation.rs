@@ -116,6 +116,38 @@ mod native {
         };
         store(data, &value)
     }
+    pub async fn prepare_retained(data: &Path, signer: &str) -> Result<(), String> {
+        let _install = files::installation_lock(data)?;
+        if let Some(value) = read(data)? {
+            if value.signer_sha256 != signer {
+                return Err("Prepared signer changed".into());
+            }
+            if value.phase == "prepared" {
+                return Ok(());
+            }
+        } else {
+            crate::control::lifecycle::stop(data).await?;
+            let _owner =
+                crate::instance::acquire_lock(data).map_err(|_| "Stop ORIS before upgrading")?;
+            if !super::super::windows_runtime::owned_user_state(data)? {
+                return Err("User dataset changed before upgrade".into());
+            }
+            files::owned_path(&data.join("oris.sqlite"), false)?;
+            let value = Prepared {
+                schema: 1,
+                preparation_id: uuid::Uuid::new_v4().to_string(),
+                user_sid: windows_security::current_identity()?.user_sid,
+                data_dir: data.canonicalize().map_err(|e| e.to_string())?,
+                phase: "preparing".into(),
+                database_id: None,
+                signer_sha256: signer.into(),
+            };
+            store(data, &value)?;
+        }
+        // This checkpoints and backs up the same database before recording its identity.
+        recovery::prepare(data).await?;
+        finish(data)
+    }
     pub fn finish(data: &Path) -> Result<(), String> {
         let mut value = read(data)?.ok_or("Production preparation marker missing")?;
         let receipt = recovery::validate(data)?;
@@ -247,7 +279,9 @@ mod native {
     }
 }
 #[cfg(windows)]
-pub use native::{claim, destination, finish, for_install, initialize, offline, publish, read};
+pub use native::{
+    claim, destination, finish, for_install, initialize, offline, prepare_retained, publish, read,
+};
 #[cfg(test)]
 mod tests {
     use super::*;

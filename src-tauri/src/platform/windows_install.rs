@@ -172,6 +172,12 @@ async fn data_for_install(
                 "Legacy inputs apply only to first migration, never an installed upgrade".into(),
             );
         }
+        if options.legacy.is_none()
+            && binding::read(data)?.is_none()
+            && windows_runtime::is_retained_user_data(data)?
+        {
+            windows_preparation::prepare_retained(data, signer).await?;
+        }
         let prepared = windows_preparation::for_install(data, signer)?;
         if let Some(input) = &options.legacy {
             legacy_matches(&prepared, input)?;

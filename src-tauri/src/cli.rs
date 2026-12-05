@@ -204,7 +204,14 @@ pub fn run(arguments: Vec<String>) -> Result<(), String> {
                 }
                 #[cfg(all(windows, feature = "isolated-release"))]
                 {
-                    crate::platform::windows_discovery::default_directory("cli")?
+                    if words.as_slice() == ["service", "install"] && !development_package {
+                        match crate::platform::windows_discovery::registered_directory()? {
+                            Some(data) => data,
+                            None => crate::platform::windows_runtime::user_data_directory()?,
+                        }
+                    } else {
+                        crate::platform::windows_discovery::default_directory("cli")?
+                    }
                 }
                 #[cfg(not(all(any(target_os = "macos", windows), feature = "isolated-release")))]
                 {

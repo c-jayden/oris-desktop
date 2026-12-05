@@ -6,11 +6,10 @@ on:
   push:
     tags:
       - "v*"
-      - "!v*-beta.*"  # Windows beta installers are built and tested before tagging.
   workflow_dispatch:
     inputs:
       windows_beta:
-        description: "Build and verify a Windows beta installer only"
+        description: "Also build and verify the Windows beta installer"
         type: boolean
         default: false
       build_id:
@@ -50,7 +49,6 @@ jobs:
           pnpm build
 
   package-macos:
-    if: inputs.windows_beta != true
     name: Build macOS Release Artifacts
     needs: verify-frontend
     runs-on: macos-latest
@@ -207,10 +205,10 @@ jobs:
 
       - name: Build and smoke-test the Windows beta installer
         timeout-minutes: 5
-        if: inputs.windows_beta
+        if: inputs.windows_beta || (github.ref_type == 'tag' && contains(github.ref_name, '-beta.'))
         shell: pwsh
         env:
-          ORIS_BETA_TAG: ${{ inputs.build_id }}
+          ORIS_BETA_TAG: ${{ inputs.build_id || github.ref_name }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:ORIS_BETA_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$') { throw "Invalid beta version" }
@@ -243,7 +241,7 @@ jobs:
           if ($uninstalled.ExitCode -ne 0 -or (Test-Path $cli)) { throw "Silent uninstall failed" }
 
       - name: Upload tested Windows beta installer
-        if: inputs.windows_beta
+        if: inputs.windows_beta || (github.ref_type == 'tag' && contains(github.ref_name, '-beta.'))
         uses: actions/upload-artifact@v4
         with:
           name: oris-windows-beta-setup
